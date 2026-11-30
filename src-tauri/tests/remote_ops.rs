@@ -6,7 +6,7 @@
 mod common;
 
 use common::TempRepo;
-use gitcat_lib::git_remote::{current_upstream, fetch, force_push, pull, push, push_branch, reset_branch_to_upstream};
+use gitcat_lib::git_remote::{current_upstream, fetch, force_push, pull, pull_from, push, push_branch, reset_branch_to_upstream};
 
 /// A bare "origin" + a local clone of it (remote already configured, one
 /// commit already pushed) — the shared starting point for every test here.
@@ -477,4 +477,81 @@ fn push_branch_with_existing_upstream_pushes_new_commits() {
     assert!(res.ok, "push_branch failed: {}", res.message);
     assert_eq!(origin.rev("feature"), Some(new_tip));
     assert_ne!(feature_tip, origin.rev("feature").unwrap(), "sanity: origin actually moved past the first push");
+}
+
+#[test]
+fn pull_from_fast_forwards_from_non_upstream_remote_without_changing_upstream() {
+    let (_origin, local) = origin_and_clone("pull_from_second_remote");
+
+    // Add a second remote ("gitea") starting from the same base commit, then
+    // advance it from a third clone while `origin` stays behind.
+    let gitea = TempRepo::init_bare("pull_from_second_remote-gitea");
+    local.must(&["remote", "add", "gitea", &gitea.path()]);
+    local.must(&["push", "-q", "gitea", "main"]);
+
+    let gitea_writer = second_clone(&gitea, "pull_from_second_remote");
+    let gitea_tip = gitea_writer.commit("gitea.txt", "from gitea\n", "gitea commit");
+    gitea_writer.must(&["push", "-q", "origin", "main"]);
+
+    let res = tauri::async_runtime::block_on(pull_from(local.path(), "gitea".to_string(), "main".to_string()));
+    assert!(res.ok, "pull_from failed: {}", res.message);
+    assert_eq!(local.rev("HEAD"), Some(gitea_tip));
+    assert!(res.backup_ref.is_some(), "pull_from moves local HEAD, so it must snapshot first");
+    assert!(res.message.contains("gitea/main"), "expected source in success message, got: {}", res.message);
+
+    // Current branch's upstream must stay `origin/main` — a one-off pull never
+    // rewrites tracking config.
+    let up = tauri::async_runtime::block_on(current_upstream(local.path())).expect("current_upstream");
+    assert_eq!(up.as_deref(), Some("origin/main"));
+}
+
+#[test]
+fn pull_from_pulls_a_differently_named_remote_branch() {
+    let (_origin, local) = origin_and_clone("pull_from_other_branch");
+
+    let gitea = TempRepo::init_bare("pull_from_other_branch-gitea");
+    local.must(&["remote", "add", "gitea", &gitea.path()]);
+    local.must(&["push", "-q", "gitea", "main"]);
+
+    let gitea_writer = second_clone(&gitea, "pull_from_other_branch");
+    gitea_writer.must(&["checkout", "-q", "-b", "release/v2"]);
+    let release_tip = gitea_writer.commit("rel.txt", "v2\n", "release commit");
+    gitea_writer.must(&["push", "-q", "origin", "release/v2"]);
+
+    let res = tauri::async_runtime::block_on(pull_from(local.path(), "gitea".to_string(), "release/v2".to_string()));
+    assert!(res.ok, "pull_from failed: {}", res.message);
+    assert_eq!(local.rev("HEAD"), Some(release_tip));
+}
+
+#[test]
+fn pull_from_refuses_on_divergence_ff_only() {
+    let (_origin, local) = origin_and_clone("pull_from_diverge");
+
+    let gitea = TempRepo::init_bare("pull_from_diverge-gitea");
+    local.must(&["remote", "add", "gitea", &gitea.path()]);
+    local.must(&["push", "-q", "gitea", "main"]);
+
+    let gitea_writer = second_clone(&gitea, "pull_from_diverge");
+    gitea_writer.commit("gitea.txt", "theirs\n", "their commit");
+    gitea_writer.must(&["push", "-q", "origin", "main"]);
+
+    let local_tip = local.commit("local.txt", "mine\n", "my commit");
+
+    let res = tauri::async_runtime::block_on(pull_from(local.path(), "gitea".to_string(), "main".to_string()));
+    assert!(!res.ok, "diverged pull_from must be refused (--ff-only)");
+    assert_eq!(local.rev("HEAD"), Some(local_tip), "refused pull_from must leave HEAD untouched");
+    assert!(local.is_clean(), "refused pull_from must leave working tree clean");
+}
+
+#[test]
+fn pull_from_validates_remote_and_branch_names() {
+    let (_origin, local) = origin_and_clone("pull_from_validate");
+
+    let bad_remote = tauri::async_runtime::block_on(pull_from(local.path(), "--upload-pack=evil".to_string(), "main".to_string()));
+    assert!(!bad_remote.ok);
+    assert!(bad_remote.message.contains("flag"), "expected flag refusal, got: {}", bad_remote.message);
+
+    let bad_branch = tauri::async_runtime::block_on(pull_from(local.path(), "origin".to_string(), "--rebase".to_string()));
+    assert!(!bad_branch.ok);
+    assert!(bad_branch.message.contains("flag"), "expected flag refusal, got: {}", bad_branch.message);
 }

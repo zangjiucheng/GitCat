@@ -958,6 +958,16 @@ async pull(path: string) : Promise<RemoteResult> {
     return await TAURI_INVOKE("pull", { path });
 },
 /**
+ * One-off fast-forward pull from an explicit `<remote>` and `<branch>` into
+ * the current branch (`git pull --ff-only --end-of-options <remote> <branch>`),
+ * without modifying the current branch's configured upstream. Takes the same
+ * pre-op safety snapshot as [`pull`] and refuses on divergence.
+ * JS call: `invoke("pull_from", { path, remote, branch })`.
+ */
+async pullFrom(path: string, remote: string, branch: string) : Promise<RemoteResult> {
+    return await TAURI_INVOKE("pull_from", { path, remote, branch });
+},
+/**
  * Run `git maintenance run --auto` in `path`, off-thread. `Ok(())` on success;
  * `Err(git's stderr)` otherwise (the caller logs it and simply tries again on a
  * later idle tick). `--auto` keeps this safe to call on a timer — git decides
@@ -1003,6 +1013,16 @@ async fetchStream(path: string, remote: string | null) : Promise<RemoteResult> {
  */
 async pullStream(path: string) : Promise<RemoteResult> {
     return await TAURI_INVOKE("pull_stream", { path });
+},
+/**
+ * Streaming twin of [`pull_from`]: identical behaviour — snapshots first,
+ * stays `--ff-only`, leaves the current branch's upstream untouched — but
+ * forces `--progress` and emits `"sync-progress"` events (phase `"pull"`)
+ * for the live-progress modal.
+ * JS call: `invoke("pull_from_stream", { path, remote, branch })`.
+ */
+async pullFromStream(path: string, remote: string, branch: string) : Promise<RemoteResult> {
+    return await TAURI_INVOKE("pull_from_stream", { path, remote, branch });
 },
 /**
  * The current branch's configured upstream, as a shorthand remote-tracking
