@@ -637,6 +637,99 @@ pub async fn pull_stream(app: AppHandle<Wry>, path: String) -> RemoteResult {
     .await
 }
 
+/// The body of `pull_from`/`pull_from_stream`: one-off fast-forward pull from
+/// an explicit `<remote>` and `<branch>` into the current branch without
+/// modifying the current branch's configured upstream. Snapshots first and uses
+/// the same cancel cleanup as [`pull_core`].
+pub fn pull_from_core(path: &str, remote: &str, branch: &str, progress: bool, ctx: OpCtx<'_>) -> RemoteResult {
+    if let Err(e) = validate_remote_name(remote) {
+        return RemoteResult::err(e);
+    }
+    if let Err(e) = validate_branch_name(branch) {
+        return RemoteResult::err(e);
+    }
+    let repo = match open_repo(path) {
+        Ok(r) => r,
+        Err(w) => return w,
+    };
+    let backup = match take_snapshot(&repo) {
+        Ok(b) => b,
+        Err(e) => return RemoteResult::err(ierrp("err_remote.snapshot_failed", &[("detail", &e)])),
+    };
+    drop(repo);
+    let args: Vec<&str> = if progress {
+        vec!["pull", "--ff-only", "--progress", "--end-of-options", remote, branch]
+    } else {
+        vec!["pull", "--ff-only", "--end-of-options", remote, branch]
+    };
+    let pre = pre_op_if_cancellable(path, &ctx);
+    let skip = ctx.skip_lock_cleanup;
+    match run_git_op(path, &args, ctx) {
+        Ok(out) if out.ok => {
+            let msg = if out.stdout.contains("Already up to date") {
+                "Already up to date.".to_string()
+            } else {
+                format!("Pulled {remote}/{branch} (snapshot {}).", short_backup(&backup))
+            };
+            RemoteResult::ok(msg, Some(backup))
+        }
+        Ok(out) => RemoteResult::err(git_error_message(path, &out)),
+        Err(RunError::Cancelled) => {
+            let report = cleanup_after_cancel(path, pre.as_ref(), skip, true);
+            let snapshot = short_backup(&backup);
+            let locks = report.removed_locks.join(", ");
+            let msg = match (report.removed_locks.is_empty(), report.aborted) {
+                (true, None) => ierrp("err_remote.pull_cancelled", &[("snapshot", &snapshot)]),
+                (false, None) => ierrp("err_remote.pull_cancelled_locks", &[("snapshot", &snapshot), ("locks", &locks)]),
+                (true, Some(op)) => ierrp("err_remote.pull_cancelled_aborted", &[("snapshot", &snapshot), ("op", op)]),
+                (false, Some(op)) => ierrp(
+                    "err_remote.pull_cancelled_locks_aborted",
+                    &[("snapshot", &snapshot), ("locks", &locks), ("op", op)],
+                ),
+            };
+            RemoteResult::cancelled(msg, Some(backup))
+        }
+        Err(e) => RemoteResult::err(e.to_ierr("err_remote.run_git_failed")),
+    }
+}
+
+/// One-off fast-forward pull from an explicit `<remote>` and `<branch>` into
+/// the current branch (`git pull --ff-only --end-of-options <remote> <branch>`),
+/// without modifying the current branch's configured upstream. A background
+/// job, like [`pull`].
+/// JS call: `invoke("pull_from", { path, remote, branch })`.
+#[tauri::command]
+#[specta::specta]
+pub async fn pull_from(app: AppHandle<Wry>, path: String, remote: String, branch: String) -> RemoteResult {
+    crate::blocking::run_blocking(move || {
+        let label = format!("{remote}/{branch}");
+        let job = jobs::begin(&app, JobKind::Pull, &path, &label, true);
+        let skip = || job.others_on_repo();
+        let res = pull_from_core(&path, &remote, &branch, false, OpCtx { cancel: Some(job.token()), skip_lock_cleanup: Some(&skip), ..Default::default() });
+        job.finish(res.outcome());
+        res
+    })
+    .await
+}
+
+/// Streaming twin of [`pull_from`]: identical behaviour — snapshots first,
+/// stays `--ff-only`, leaves the current branch's upstream untouched — but
+/// forces `--progress`, emits `"sync-progress"` events (phase `"pull"`), and
+/// reports stalls for the live-progress modal.
+/// JS call: `invoke("pull_from_stream", { path, remote, branch })`.
+#[tauri::command]
+#[specta::specta]
+pub async fn pull_from_stream(app: AppHandle<Wry>, path: String, remote: String, branch: String) -> RemoteResult {
+    crate::blocking::run_blocking(move || {
+        let label = format!("{remote}/{branch}");
+        let job = jobs::begin(&app, JobKind::Pull, &path, &label, false);
+        let res = stream_op(&app, &job, "pull", |ctx| pull_from_core(&path, &remote, &branch, true, ctx));
+        job.finish(res.outcome());
+        res
+    })
+    .await
+}
+
 /// The current branch's configured upstream, as a shorthand remote-tracking
 /// name (e.g. "origin/main") — exactly what a pull-with-merge/rebase-strategy
 /// flow needs to hand to `merge_start`/`rebase_start` (see git_merge.rs /

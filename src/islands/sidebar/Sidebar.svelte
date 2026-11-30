@@ -2,6 +2,7 @@
   import { sidebarCtrl, submoduleAction, submoduleCanOpen, SUBMODULES_ALL, SUBMODULES_SYNC_ALL, buildRefRows, remoteHead, compareRefLabels } from "./sidebar.svelte.ts";
   import type { RefSection } from "./sidebar.svelte.ts";
   import { remotesCtrl } from "../remotes/remotes.svelte.ts";
+  import { pullFromCtrl, splitRemoteRef } from "../pullfrom/pullfrom.svelte.ts";
   import { dashboardCtrl } from "../dashboard/dashboard.svelte.ts";
   import { forcePushCtrl } from "../forcepush/forcepush.svelte.ts";
   import { snapshotPreviewCtrl } from "../snapshotpreview/snapshotpreview.svelte.ts";
@@ -1102,6 +1103,9 @@
   <div class="ref-pop" bind:this={remoteMenuEl} style="left:{rm.x}px;top:{rm.y}px">
     <!-- Same capture-before-close rationale as the branch menu above. -->
     <button title={t("sidebar.checkout_remote")} onclick={() => { const name = rm.name, pos = { x: rm.x, y: rm.y }; sidebarCtrl.closeRemoteMenu(); sidebarCtrl.checkoutRemote(name, pos); }}>{t("sidebar.checkout")}</button>
+    {#if sidebarCtrl.head}
+      <button onclick={() => { const split = splitRemoteRef(rm.name, pullFromCtrl.configuredRemotes); sidebarCtrl.closeRemoteMenu(); if (split) bridge.doPullFrom(split.remote, split.branch); }}>{t("sidebar.pull_into_current", { branch: sidebarCtrl.head })}</button>
+    {/if}
     <button onclick={() => { const name = rm.name; const x = rm.x, y = rm.y; sidebarCtrl.closeRemoteMenu(); sidebarCtrl.openMergeMenu(name, x, y); }}>{t("sidebar.merge_into_current")}</button>
     <button onclick={() => { const name = rm.name; sidebarCtrl.closeRemoteMenu(); sidebarCtrl.rebaseOnto(name); }}>{t("sidebar.rebase_onto")}</button>
     <button onclick={() => { const name = rm.name; sidebarCtrl.closeRemoteMenu(); sidebarCtrl.interactiveRebaseOnto(name); }}>{t("sidebar.interactive_rebase_onto")}</button>

@@ -117,6 +117,7 @@ export default {
   // Checkout confirm.
   switch_to_confirm: "Switch to <b>{name}</b>?",
   switch: "Switch",
+  pull_into_current: "Pull into {branch} (fast-forward)",
   // Tag menu.
   push_to_origin: "Push to origin",
   // Submodule menu.
