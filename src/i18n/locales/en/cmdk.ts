@@ -58,6 +58,8 @@ export default {
   repo_files_h: "Edit .gitignore or .mailmap without leaving GitCat",
   multi_merge: "Merge Multiple Branches",
   multi_merge_h: "Pick several branches and merge them all into the current branch at once",
+  pull_from: "Pull from…",
+  pull_from_h: "Fast-forward pull from any configured remote and branch without changing upstream",
   pull_merge: "Pull (Merge)",
   pull_merge_h: "Fetch, then merge the upstream branch into the current branch",
   pull_rebase: "Pull (Rebase)",

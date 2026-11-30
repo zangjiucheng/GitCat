@@ -225,6 +225,9 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
 .sync-actions .tb-btn{border:none;border-radius:0;background:transparent}
 .sync-actions .tb-btn:not(:last-child){border-right:1px solid var(--border)}
 .sync-actions .tb-btn:hover{background:var(--panel)}
+.sync-actions .tb-btn.tb-caret{padding:6px 4px;gap:0;color:var(--muted)}
+.sync-actions .tb-btn.tb-caret:hover{color:var(--text)}
+.sync-actions .tb-btn.tb-caret .tb-ic{width:11px;height:11px}
 .tb-btn{display:flex;align-items:center;gap:6px;padding:6px 10px;background:var(--elevated);
   border:1px solid var(--border);border-radius:var(--r-control);font-weight:600;white-space:nowrap;
   transition:border-color .12s,background-color .12s}
@@ -566,6 +569,20 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
    below apply to. Everything else (buttons, disabled state, the branch/tag
    sub-form) reuses `.ref-pop`/`.nb-form`/`.nb-input`/`.nb-row`/`.mut` verbatim. */
 .ref-pop.cm-pop{min-width:230px}
+.ref-pop.pf-pop{width:290px;max-width:calc(100vw - 16px);padding:4px 4px 6px}
+.pf-filter{padding:4px 6px}
+.pf-list{max-height:220px;overflow:auto;display:flex;flex-direction:column;gap:1px}
+.pf-group-label{padding:5px 10px 2px;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.pf-item{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%}
+.pf-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.pf-badge{flex:none;font-size:10px;padding:1px 5px;border-radius:var(--r-pill);background:var(--elevated);border:1px solid var(--border);color:var(--muted)}
+.pf-sep{height:1px;background:var(--border);margin:4px 4px}
+.pf-empty{padding:8px 10px;font-size:11.5px}
+.pf-custom{display:flex;align-items:center;gap:4px;padding:4px 6px 2px}
+.pf-remote-sel{flex:0 0 auto;max-width:96px;padding:4px 6px;font-size:11.5px}
+.pf-branch-inp{flex:1;min-width:0;padding:4px 7px;font-size:11.5px}
+.ref-pop button.pf-go{flex:none;padding:4px 9px;font-size:11.5px;font-weight:600;background:var(--elevated);border:1px solid var(--border)}
+.ref-pop button.pf-go:hover:not([disabled]){border-color:var(--muted)}
 .cm-head{padding:4px 10px 7px;margin-bottom:2px;border-bottom:1px solid var(--border);font-size:11px;line-height:1.35}
 .cm-head .sha{color:var(--text)}
 .cm-head .subject{display:block;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -2337,6 +2354,9 @@ body.diff-only .modal-foot{display:none}
         <button class="tb-btn" id="pullBtn" data-i18n-title="topbar.pull_tip" title="Pull (fast-forward only)">
           <svg class="tb-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.2v7.3"/><path d="M4.8 7.2 8 10.4l3.2-3.2"/><path d="M3.2 13h9.6"/></svg>
           <span data-i18n="topbar.pull">Pull</span>
+        </button>
+        <button class="tb-btn tb-caret" id="pullMenuBtn" data-i18n-title="topbar.pull_from_tip" data-i18n-aria="topbar.pull_from_aria" title="Pull from another remote or branch…" aria-label="Pull from another remote or branch" aria-haspopup="menu">
+          <svg class="tb-ic" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
         </button>
         <button class="tb-btn" id="pushBtn" data-i18n-title="topbar.push_tip" title="Push">
           <svg class="tb-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 12.8V5.5"/><path d="M4.8 7.8 8 4.6l3.2 3.2"/><path d="M3.2 13h9.6"/></svg>

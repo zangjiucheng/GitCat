@@ -131,6 +131,7 @@ export {
   // entry points share one implementation.
   doFetch,
   doPull,
+  doPullFrom,
   doPush,
   // Settings island (src/islands/settings) calls this for its theme picker —
   // applies "system"/"light"/"dark" to the DOM AND persists via

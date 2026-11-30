@@ -142,6 +142,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
         // calls it.
         git_remote::fetch,
         git_remote::pull,
+        git_remote::pull_from,
         // Optional background repo housekeeping (`git maintenance run --auto`),
         // fired by the frontend's idle timer when autoMaintenanceEnabled is on.
         maintenance::run_git_maintenance,
@@ -150,6 +151,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
         // Fetch/Pull can show a live progress modal (see doFetch/doPull).
         git_remote::fetch_stream,
         git_remote::pull_stream,
+        git_remote::pull_from_stream,
         git_remote::current_upstream,
         // Hard-reset a local branch to match its configured upstream,
         // discarding local commits/changes on it — the sidebar branch-row

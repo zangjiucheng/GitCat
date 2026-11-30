@@ -536,6 +536,87 @@ pub async fn pull_stream(app: AppHandle<Wry>, path: String) -> RemoteResult {
     .await
 }
 
+/// One-off fast-forward pull from an explicit `<remote>` and `<branch>` into
+/// the current branch (`git pull --ff-only --end-of-options <remote> <branch>`),
+/// without modifying the current branch's configured upstream. Takes the same
+/// pre-op safety snapshot as [`pull`] and refuses on divergence.
+/// JS call: `invoke("pull_from", { path, remote, branch })`.
+#[tauri::command]
+#[specta::specta]
+pub async fn pull_from(path: String, remote: String, branch: String) -> RemoteResult {
+    crate::blocking::run_blocking(move || {
+        if let Err(e) = validate_remote_name(&remote) {
+            return RemoteResult::err(e);
+        }
+        if let Err(e) = validate_branch_name(&branch) {
+            return RemoteResult::err(e);
+        }
+        let repo = match open_repo(&path) {
+            Ok(r) => r,
+            Err(w) => return w,
+        };
+        let backup = match take_snapshot(&repo) {
+            Ok(b) => b,
+            Err(e) => return RemoteResult::err(ierrp("err_remote.snapshot_failed", &[("detail", &e)])),
+        };
+        match run_git(&path, &["pull", "--ff-only", "--end-of-options", &remote, &branch]) {
+            Ok(out) if out.ok => {
+                let msg = if out.stdout.contains("Already up to date") {
+                    "Already up to date.".to_string()
+                } else {
+                    format!("Pulled {remote}/{branch} (snapshot {}).", short_backup(&backup))
+                };
+                RemoteResult::ok(msg, Some(backup))
+            }
+            Ok(out) => RemoteResult::err(git_error_message(&path, &out)),
+            Err(e) => RemoteResult::err(e),
+        }
+    })
+    .await
+}
+
+/// Streaming twin of [`pull_from`]: identical behaviour — snapshots first,
+/// stays `--ff-only`, leaves the current branch's upstream untouched — but
+/// forces `--progress` and emits `"sync-progress"` events (phase `"pull"`)
+/// for the live-progress modal.
+/// JS call: `invoke("pull_from_stream", { path, remote, branch })`.
+#[tauri::command]
+#[specta::specta]
+pub async fn pull_from_stream(app: AppHandle<Wry>, path: String, remote: String, branch: String) -> RemoteResult {
+    crate::blocking::run_blocking(move || {
+        if let Err(e) = validate_remote_name(&remote) {
+            return RemoteResult::err(e);
+        }
+        if let Err(e) = validate_branch_name(&branch) {
+            return RemoteResult::err(e);
+        }
+        let repo = match open_repo(&path) {
+            Ok(r) => r,
+            Err(w) => return w,
+        };
+        let backup = match take_snapshot(&repo) {
+            Ok(b) => b,
+            Err(e) => return RemoteResult::err(ierrp("err_remote.snapshot_failed", &[("detail", &e)])),
+        };
+        let mut emit = |line: &str| {
+            crate::event_util::emit_on_main(&app, "sync-progress", SyncProgress { phase: "pull".into(), line: line.to_string() });
+        };
+        match run_git_streaming(&path, &["pull", "--ff-only", "--progress", "--end-of-options", &remote, &branch], &mut emit) {
+            Ok(out) if out.ok => {
+                let msg = if out.stdout.contains("Already up to date") {
+                    "Already up to date.".to_string()
+                } else {
+                    format!("Pulled {remote}/{branch} (snapshot {}).", short_backup(&backup))
+                };
+                RemoteResult::ok(msg, Some(backup))
+            }
+            Ok(out) => RemoteResult::err(git_error_message(&path, &out)),
+            Err(e) => RemoteResult::err(e),
+        }
+    })
+    .await
+}
+
 /// The current branch's configured upstream, as a shorthand remote-tracking
 /// name (e.g. "origin/main") — exactly what a pull-with-merge/rebase-strategy
 /// flow needs to hand to `merge_start`/`rebase_start` (see git_merge.rs /

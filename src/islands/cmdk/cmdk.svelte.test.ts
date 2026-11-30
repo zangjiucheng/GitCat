@@ -95,7 +95,7 @@ describe("filter", () => {
     setBackendGraph([{ sha: "aaa1111", subject: "Add feature", an: { n: "Dev" }, refs: [] }]);
     cmdkCtrl.show();
     const kinds = cmdkCtrl.results.map((r: any) => r.type);
-    expect(kinds.filter((t) => t === "action").length).toBe(31);
+    expect(kinds.filter((t) => t === "action").length).toBe(32);
     expect(kinds.filter((t) => t === "commit").length).toBe(1);
   });
 

@@ -23,6 +23,7 @@ export default {
   new_branch: "New Branch…",
   fetch: "Fetch",
   pull: "Pull",
+  pull_from: "Pull from…",
   push: "Push",
   refresh: "Refresh",
   toggle_theme: "Toggle Theme",

@@ -2,6 +2,7 @@
   import { sidebarCtrl, submoduleAction, submoduleCanOpen, SUBMODULES_ALL, SUBMODULES_SYNC_ALL, buildRefRows, remoteHead, compareRefLabels } from "./sidebar.svelte.ts";
   import type { RefSection } from "./sidebar.svelte.ts";
   import { remotesCtrl } from "../remotes/remotes.svelte.ts";
+  import { pullFromCtrl, splitRemoteRef } from "../pullfrom/pullfrom.svelte.ts";
   import { dashboardCtrl } from "../dashboard/dashboard.svelte.ts";
   import { forcePushCtrl } from "../forcepush/forcepush.svelte.ts";
   import { snapshotPreviewCtrl } from "../snapshotpreview/snapshotpreview.svelte.ts";
@@ -1084,6 +1085,15 @@
         else sidebarCtrl.checkout(name, pos);
       }}>{t("sidebar.switch")}</button
     >
+    {#if cc.remote && sidebarCtrl.head}
+      <button
+        onclick={() => {
+          const split = splitRemoteRef(cc.name, pullFromCtrl.configuredRemotes);
+          sidebarCtrl.closeCheckoutConfirm();
+          if (split) bridge.doPullFrom(split.remote, split.branch);
+        }}>{t("sidebar.pull_into_current", { branch: sidebarCtrl.head })}</button
+      >
+    {/if}
   </div>
 {/if}
 
