@@ -15,5 +15,6 @@ fn main() {
     // before Tauri starts and before instance_focus could forward the launch
     // to an already-open window (see cli.rs).
     gitcat_lib::cli::handle_non_launch_args();
+    gitcat_lib::shell_env::adopt_login_shell_path();
     gitcat_lib::run()
 }
