@@ -36,19 +36,23 @@ fn short(oid: Oid) -> String {
 /// block). An executable is invoked identically by both. See the example's
 /// own header.
 ///
-/// Found relative to this test binary rather than by guessing a target dir:
-/// `cargo test` builds examples, and `target/<profile>/examples/` is a
-/// sibling of the `deps/` this binary lives in — which stays correct under
-/// CARGO_TARGET_DIR, `--release`, and cross-compilation alike.
+/// Found by walking ancestors of this test binary rather than assuming a fixed
+/// depth: Cargo < 1.100 places test binaries in `target/<profile>/deps/`,
+/// whereas Cargo >= 1.100's `build-dir` layout puts them deeper under
+/// `target/<profile>/build/<pkg>/<hash>/out/`. Walking ancestors finds
+/// `target/<profile>/examples/bisect_judge` under both layouts — and stays
+/// correct under `CARGO_TARGET_DIR`, `--release`, and cross-compilation alike.
 fn judge_exe() -> String {
-    let mut p = std::env::current_exe().expect("the test binary knows its own path");
-    p.pop();
-    if p.file_name().and_then(|n| n.to_str()) == Some("deps") {
-        p.pop();
-    }
-    p.push("examples");
-    p.push(if cfg!(windows) { "bisect_judge.exe" } else { "bisect_judge" });
-    assert!(p.exists(), "bisect_judge example not built at {p:?} — `cargo test` should have built it");
+    let exe = std::env::current_exe().expect("the test binary knows its own path");
+    let bin = if cfg!(windows) { "bisect_judge.exe" } else { "bisect_judge" };
+    let p = exe
+        .ancestors()
+        .skip(1)
+        .map(|dir| dir.join("examples").join(bin))
+        .find(|candidate| candidate.exists())
+        .unwrap_or_else(|| {
+            panic!("bisect_judge example not built under any ancestor of {exe:?} — `cargo test` should have built it")
+        });
     // Quoted: a checkout can sit under a path with spaces, and both shells
     // read a double-quoted first token as one program name.
     format!("\"{}\"", p.display())
