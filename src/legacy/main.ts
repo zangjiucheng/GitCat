@@ -2673,7 +2673,7 @@ let syncBusy=false;
 // The running op's own button stays clickable: it brings back the progress
 // modal if it was hidden (see syncBusyClick). The other two are disabled.
 function setSyncButtonsBusy(activeId,busyLabel){
-  ["fetchBtn","pullBtn","pushBtn"].forEach(id=>{
+  ["fetchBtn","pullBtn","pullMenuBtn","pushBtn"].forEach(id=>{
     const b=$("#"+id); if(!b) return;
     if(id===activeId){
       b.dataset.label=b.innerHTML; b.innerHTML='<span class="spinner"></span> '+busyLabel;
@@ -2682,7 +2682,7 @@ function setSyncButtonsBusy(activeId,busyLabel){
   });
 }
 function clearSyncButtonsBusy(){
-  ["fetchBtn","pullBtn","pushBtn"].forEach(id=>{
+  ["fetchBtn","pullBtn","pullMenuBtn","pushBtn"].forEach(id=>{
     const b=$("#"+id); if(!b) return;
     b.disabled=false;
     if(b.dataset.label){ b.innerHTML=b.dataset.label; delete b.dataset.label; }
@@ -2745,6 +2745,24 @@ async function doPull(){
     if(res&&res.ok){ await reloadGraph(true); Tama.set("celebrate"); Tama.say(be(res.message)||t("legacy.pulled"),3200); cheer(be(res.message)||t("legacy.pulled"),tamaPose("happy")); }
     // A cancel can land mid-merge; reload so the graph shows whatever state
     // the cleanup left (normally exactly the pre-pull one).
+    else if(res&&res.cancelled){ await reloadGraph(true); syncCancelled(res); }
+    else Tama.warn(be(res&&res.message)||t("legacy.pull_failed"));
+  }catch(e){ syncProgressCtrl.settle(false,be(String(e))); Tama.warn(t("legacy.pull_failed_reason",{error:e})); console.error(e); }
+  finally{ syncBusy=false; clearSyncButtonsBusy(); }
+}
+async function doPullFrom(remote,branch){
+  const source=`${remote}/${branch}`;
+  if(!IN_TAURI){ await demoSync("pullBtn",t("topbar.pulling_from",{source}),"pull",()=>{ Tama.set("celebrate"); Tama.say(t("legacy.pulled_from_demo",{source}),3200); cheer(t("legacy.cheer_pulled_from_demo",{source}),tamaPose("happy")); }); return; }
+  if(!CUR_REPO){ Tama.warn(t("legacy.open_repo_first")); return; }
+  if(syncBusy){ syncBusyClick(); return; } syncBusy=true;
+  setSyncButtonsBusy("pullBtn",t("topbar.pulling"));
+  Tama.set("syncing"); Tama.say(t("legacy.pulling_from",{source}));
+  const repo=CUR_REPO;
+  await syncProgressCtrl.begin(t("topbar.pulling_from",{source}),"pull",repo);
+  try{
+    const res=await tinvoke("pull_from_stream",{path:repo,remote,branch});
+    syncProgressCtrl.settle(!!(res&&res.ok),be(res&&res.message)||"",!!(res&&res.cancelled));
+    if(res&&res.ok){ await reloadGraph(true); Tama.set("celebrate"); Tama.say(be(res.message)||t("legacy.pulled"),3200); cheer(be(res.message)||t("legacy.pulled"),tamaPose("happy")); }
     else if(res&&res.cancelled){ await reloadGraph(true); syncCancelled(res); }
     else Tama.warn(be(res&&res.message)||t("legacy.pull_failed"));
   }catch(e){ syncProgressCtrl.settle(false,be(String(e))); Tama.warn(t("legacy.pull_failed_reason",{error:e})); console.error(e); }
@@ -4049,7 +4067,7 @@ function nativeMenuLabels(){
     "sub.help":t("menu.help"), "sub.search":t("menu.search"), "sub.history":t("menu.history"),
     "sub.patches":t("menu.patches"),
     "about":t("menu.about"), "open-repo":t("menu.open_repo"), "close-repo":t("menu.close_repo"),
-    "new-branch":t("menu.new_branch"), "fetch":t("menu.fetch"), "pull":t("menu.pull"),
+    "new-branch":t("menu.new_branch"), "fetch":t("menu.fetch"), "pull":t("menu.pull"), "pull-from":t("menu.pull_from"),
     "push":t("menu.push"), "refresh":t("menu.refresh"), "toggle-theme":t("menu.toggle_theme"),
     "cmdk":t("menu.cmdk"), "code-search":t("menu.code_search"), "pickaxe-search":t("menu.pickaxe_search"),
     "bisect":t("menu.bisect"), "reflog":t("menu.reflog"), "rerere":t("menu.rerere"),
@@ -4086,7 +4104,7 @@ function requestRedraw(){ dirty=true; }
 export { reloadGraph, cheer, highlight, resolveLang, registerPluginLanguages, Tama, TAMA_IMG, requestRedraw,
   G, BACKEND, state, layout, view, cv, clampScroll, select, deselect, selectWorkdir, goToUncommitted, goToHead, goToOid, goToRefLabel, openHelpPage, toggleFocusMode, toggleSidebar, toggleDetailPanel, hhex, msgOf, AUTHORS,
   fakeAgo, relTime, absTime, pickRepo, closeRepo, armDanger, updateBranchPill,
-  openRepo, doFetch, doPull, doPush, bandH, applyThemeMode, setGraphShowAllTags, setGraphLabelPriority, setGraphLabelLayout, applyDetailPlacement, setTamaEnabled, onGraphBatch,
+  openRepo, doFetch, doPull, doPullFrom, doPush, bandH, applyThemeMode, setGraphShowAllTags, setGraphLabelPriority, setGraphLabelLayout, applyDetailPlacement, setTamaEnabled, onGraphBatch,
   // submodule navigation (see the "12a) SUBMODULE NAVIGATION STACK" section
   // above for the full design) — enterSubmodule/navigateToRepo are hoisted
   // `function` declarations, so no TDZ risk (same reasoning as

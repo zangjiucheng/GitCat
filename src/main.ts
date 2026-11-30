@@ -19,6 +19,8 @@ import { rerereCtrl } from "./islands/rerere/rerere.svelte.ts";
 import Plumbing from "./islands/plumbing/Plumbing.svelte";
 import { plumbing } from "./islands/plumbing/plumbing.svelte.ts";
 import SyncProgress from "./islands/syncprogress/SyncProgress.svelte";
+import PullFrom from "./islands/pullfrom/PullFrom.svelte";
+import { pullFromCtrl } from "./islands/pullfrom/pullfrom.svelte.ts";
 import MainlinePicker from "./islands/mainlinepicker/MainlinePicker.svelte";
 import TamaConfirm from "./islands/tamaconfirm/TamaConfirm.svelte";
 import RepoSummary from "./islands/reposummary/RepoSummary.svelte";
@@ -220,6 +222,10 @@ mountOnFirstOpen(() => pluginPanelsCtrl.open, () => import("./islands/pluginpane
 // Fetch/Pull live-progress modal — opened by doFetch/doPull (legacy/main.ts),
 // which is reached from both the topbar buttons and the native Fetch/Pull menu.
 mount(SyncProgress, { target: document.body });
+mount(PullFrom, { target: document.body });
+document.getElementById("pullMenuBtn")?.addEventListener("click", (e) => {
+  pullFromCtrl.toggleFromButton(e.currentTarget as HTMLElement);
+});
 // Mainline-parent chooser — opened by resolver.startPick when the picked
 // commit is a merge (git needs `cherry-pick -m <n>`).
 mount(MainlinePicker, { target: document.body });
@@ -671,6 +677,9 @@ if (IN_TAURI) {
         break;
       case "pull":
         bridge.doPull();
+        break;
+      case "pull-from":
+        pullFromCtrl.show();
         break;
       case "push":
         bridge.doPush();

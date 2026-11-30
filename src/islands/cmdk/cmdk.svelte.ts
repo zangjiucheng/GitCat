@@ -21,6 +21,7 @@ import { rerereCtrl } from "../rerere/rerere.svelte.ts";
 import { plumbing } from "../plumbing/plumbing.svelte.ts";
 import { repoSummaryCtrl } from "../reposummary/reposummary.svelte.ts";
 import { remotesCtrl } from "../remotes/remotes.svelte.ts";
+import { pullFromCtrl } from "../pullfrom/pullfrom.svelte.ts";
 import { resolver } from "../resolver/resolver.svelte.ts";
 import { forcePushCtrl } from "../forcepush/forcepush.svelte.ts";
 import { resetHeadCtrl } from "../resethead/resethead.svelte.ts";
@@ -274,6 +275,13 @@ function buildActions(): ActionItem[] {
     label: t("cmdk.multi_merge"),
     hint: t("cmdk.multi_merge_h"),
     run: () => multimergeCtrl.show(bridge.CUR_REPO as unknown as string),
+  },
+  {
+    type: "action",
+    id: "pull-from",
+    label: t("cmdk.pull_from"),
+    hint: t("cmdk.pull_from_h"),
+    run: () => pullFromCtrl.show(),
   },
   {
     type: "action",
