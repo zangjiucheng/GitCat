@@ -150,7 +150,7 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
    window widths (search's own min-width below gives up its space first)
    instead of ever silently hiding a real button. */
 .tb-left{display:flex;align-items:center;gap:10px;flex:1}
-.tb-right{display:flex;align-items:center;gap:10px;flex:1;justify-content:flex-end}
+.tb-right{display:flex;align-items:center;gap:8px;flex:1;justify-content:flex-end}
 .brand{display:flex;align-items:center;gap:7px;font-family:var(--display);font-weight:700;letter-spacing:.2px;flex:none}
 .brand .mark{width:24px;height:24px;flex:none}
 .tb-ic{width:14px;height:14px;flex:none}
@@ -222,10 +222,11 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
    container doing the bordering instead of each button doing its own. */
 .sync-actions{display:flex;align-items:stretch;background:var(--elevated);
   border:1px solid var(--border);border-radius:var(--r-control);overflow:hidden}
-.sync-actions .tb-btn{border:none;border-radius:0;background:transparent}
+.sync-actions .tb-btn{border:none;border-radius:0;background:transparent;padding:6px 8px;gap:5px}
 .sync-actions .tb-btn:not(:last-child){border-right:1px solid var(--border)}
 .sync-actions .tb-btn:hover{background:var(--panel)}
-.sync-actions .tb-btn.tb-caret{padding:6px 4px;gap:0;color:var(--muted)}
+.sync-actions #pullBtn{padding-right:5px;border-right:none}
+.sync-actions .tb-btn.tb-caret{padding:6px 4px 6px 3px;gap:0;color:var(--muted)}
 .sync-actions .tb-btn.tb-caret:hover{color:var(--text)}
 .sync-actions .tb-btn.tb-caret .tb-ic{width:11px;height:11px}
 .tb-btn{display:flex;align-items:center;gap:6px;padding:6px 10px;background:var(--elevated);
