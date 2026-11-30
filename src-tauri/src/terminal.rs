@@ -186,7 +186,13 @@ fn open_pty_shell(path: &str, shell: Option<&str>) -> Result<TerminalSession, St
         .openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 })
         .map_err(|e| e.to_string())?;
 
-    let cmd = pty_command_for(path, shell);
+    let mut cmd = pty_command_for(path, shell);
+    // A GUI-launched app has no TERM of its own to pass down, so without this
+    // the shell sees none: zle can't redraw (garbled prompt and completion)
+    // and tmux refuses to start ("terminal does not support clear").
+    // xterm.js on the other end speaks xterm-256color with truecolor.
+    cmd.env("TERM", "xterm-256color");
+    cmd.env("COLORTERM", "truecolor");
     let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
     // Dropping our own copy of the slave side is required on unix: as long
     // as ANY fd for the slave stays open in this process — even one nobody
