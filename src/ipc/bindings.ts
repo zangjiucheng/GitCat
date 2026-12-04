@@ -1296,6 +1296,17 @@ async pushBranch(path: string, branch: string, remote: string | null, remoteBran
     return await TAURI_INVOKE("push_branch", { path, branch, remote, remoteBranch });
 },
 /**
+ * Streaming twin of [`push_branch`]: identical behaviour — validates names,
+ * preserves any existing upstream when pushing to a secondary remote — but
+ * forces `--progress`, emits `"sync-progress"` events (phase `"push"`), and
+ * reports stalls for the live-progress modal (used by the topbar Push to…
+ * dropdown).
+ * JS call: `invoke("push_branch_stream", { path, branch, remote?, remoteBranch? })`.
+ */
+async pushBranchStream(path: string, branch: string, remote: string | null, remoteBranch: string | null) : Promise<RemoteResult> {
+    return await TAURI_INVOKE("push_branch_stream", { path, branch, remote, remoteBranch });
+},
+/**
  * List every configured remote (name + fetch url + distinct push url, if
  * any). Read-only (git2), mirrors list_refs/submodule_status's own
  * git2-for-reads + `Result<T, String>` convention.

@@ -22,6 +22,7 @@ import { plumbing } from "../plumbing/plumbing.svelte.ts";
 import { repoSummaryCtrl } from "../reposummary/reposummary.svelte.ts";
 import { remotesCtrl } from "../remotes/remotes.svelte.ts";
 import { pullFromCtrl } from "../pullfrom/pullfrom.svelte.ts";
+import { pushToCtrl } from "../pushto/pushto.svelte.ts";
 import { resolver } from "../resolver/resolver.svelte.ts";
 import { forcePushCtrl } from "../forcepush/forcepush.svelte.ts";
 import { resetHeadCtrl } from "../resethead/resethead.svelte.ts";
@@ -282,6 +283,13 @@ function buildActions(): ActionItem[] {
     label: t("cmdk.pull_from"),
     hint: t("cmdk.pull_from_h"),
     run: () => pullFromCtrl.show(),
+  },
+  {
+    type: "action",
+    id: "push-to",
+    label: t("cmdk.push_to"),
+    hint: t("cmdk.push_to_h"),
+    run: () => pushToCtrl.show(),
   },
   {
     type: "action",

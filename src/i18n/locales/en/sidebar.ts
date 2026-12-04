@@ -96,8 +96,10 @@ export default {
   delete: "Delete…",
   // Push-to popover.
   push_to_head: "Push <b>{name}</b> to…",
+  push_remote_aria: "Target remote",
   push_same_name: "{name} (same name)",
   enter_to_push: "Enter to push, Esc to cancel",
+  push_submit: "Push",
   // Rename popover.
   rename_head: "Rename <b>{name}</b>",
   new_branch_name: "new branch name",

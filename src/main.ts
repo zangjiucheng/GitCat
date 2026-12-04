@@ -21,6 +21,8 @@ import { plumbing } from "./islands/plumbing/plumbing.svelte.ts";
 import SyncProgress from "./islands/syncprogress/SyncProgress.svelte";
 import PullFrom from "./islands/pullfrom/PullFrom.svelte";
 import { pullFromCtrl } from "./islands/pullfrom/pullfrom.svelte.ts";
+import PushTo from "./islands/pushto/PushTo.svelte";
+import { pushToCtrl } from "./islands/pushto/pushto.svelte.ts";
 import MainlinePicker from "./islands/mainlinepicker/MainlinePicker.svelte";
 import TamaConfirm from "./islands/tamaconfirm/TamaConfirm.svelte";
 import RepoSummary from "./islands/reposummary/RepoSummary.svelte";
@@ -225,6 +227,10 @@ mount(SyncProgress, { target: document.body });
 mount(PullFrom, { target: document.body });
 document.getElementById("pullMenuBtn")?.addEventListener("click", (e) => {
   pullFromCtrl.toggleFromButton(e.currentTarget as HTMLElement);
+});
+mount(PushTo, { target: document.body });
+document.getElementById("pushMenuBtn")?.addEventListener("click", (e) => {
+  pushToCtrl.toggleFromButton(e.currentTarget as HTMLElement);
 });
 // Mainline-parent chooser — opened by resolver.startPick when the picked
 // commit is a merge (git needs `cherry-pick -m <n>`).
@@ -683,6 +689,9 @@ if (IN_TAURI) {
         break;
       case "push":
         bridge.doPush();
+        break;
+      case "push-to":
+        pushToCtrl.show();
         break;
       case "refresh":
         // Same "dispatch a click on the real button" indirection as
