@@ -27,6 +27,17 @@ async function openPalette(page: Page) {
 const focusedId = (page: Page) =>
   page.evaluate(() => (document.activeElement as HTMLElement)?.id || document.activeElement?.tagName || "");
 
+test("Escape closes the palette even when its input no longer has focus", async ({ page }) => {
+  await page.goto("/");
+  await skipWizard(page);
+  await openPalette(page);
+  await page.locator("#cmdkInput").evaluate((input) => (input as HTMLElement).blur());
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#cmdk")).not.toHaveClass(/\bon\b/);
+  await page.keyboard.press("Control+Digit1");
+  await expect(page.locator("#cv")).toBeFocused();
+});
+
 test("a pane chord cannot take focus out from under the open palette", async ({ page }) => {
   await page.goto("/");
   await skipWizard(page);

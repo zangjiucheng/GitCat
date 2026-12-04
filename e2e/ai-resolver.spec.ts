@@ -31,7 +31,7 @@ test("Suggest appears only with AI on, fills the hunk, and Undo restores it", as
 
   // Turn it on in Settings → AI.
   await page.keyboard.press("Control+,");
-  await page.getByRole("tab", { name: "AI" }).click();
+  await page.locator(".modal.settings").getByRole("tab", { name: "AI", exact: true }).click();
   await expect(page.locator(".ai-privacy")).toBeVisible();
   await page.getByLabel("Suggest resolutions for conflicts").check();
   await page.getByRole("button", { name: "Save", exact: true }).click();

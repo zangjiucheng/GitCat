@@ -17,6 +17,7 @@ import { shouldOfferStashUndo } from "./undoflow.ts";
 import { LruCache } from "./graphcache.ts";
 import { clampResize, dragCeiling } from "./resize.ts";
 import { dashboardCtrl } from "../islands/dashboard/dashboard.svelte.ts";
+import { repoTabsCtrl } from "../islands/repotabs/repotabs.svelte.ts";
 import { contextMenuCtrl } from "../islands/contextmenu/contextmenu.svelte.ts";
 import { repoMenuItems } from "../islands/contextmenu/repoitems.ts";
 import { repoSummaryCtrl } from "../islands/reposummary/reposummary.svelte.ts";
@@ -3571,6 +3572,7 @@ async function openRepo(path){
     // failure (e.g. a read-only app config dir) must never block opening the
     // repo itself.
     tinvoke("track_repo_opened",{path}).catch(e=>console.error("track_repo_opened",e));
+    repoTabsCtrl.onRepoOpened(path);
     // Runs after loadGraph() (which resets the local bisect row-model) so a
     // recovered live bisect's canvas cues aren't immediately wiped out; and
     // after the "Loaded N commits" toast so a recovery notice (if any) is the
@@ -3859,6 +3861,7 @@ function updateBranchPill(cur,locals){
     else pillAb.textContent="";
   }
   if(pillWrap) pillWrap.setAttribute("data-tip",branchPillTip(cur,curB));
+  repoTabsCtrl.syncActiveBranch(CUR_REPO, cur, locals);
 }
 async function pickRepo(){
   if(!IN_TAURI||openRepoBusy) return;
@@ -3925,12 +3928,14 @@ function bootEmpty(){
 // reset the submodule-nav strip that renders the breadcrumb).
 async function closeRepo(){
   if(!IN_TAURI||!CUR_REPO) return;
+  const closedPath=CUR_REPO;
   // #39: this window no longer shows a repo — drop its focus-registry entry so
   // `gitcat <that repo>` opens fresh rather than focusing an empty window.
   void commands.clearOpenRepo();
   await bisectCtrl.cancelIfRunning();
   bootEmpty();
   NAV_STACK.length=0;
+  await repoTabsCtrl.onRepoClosed(closedPath);
 }
 // Opens the same Repositories dashboard modal as the empty-hero's/sidebar's
 // own "Open a repository…" button (see Detail.svelte/Sidebar.svelte) rather
@@ -4010,12 +4015,28 @@ if(IN_TAURI){
     void detailCtrl.selectBySha(initialRepo, initialCommit);
     detailCtrl.expandDiff();
   }
-  else if(initialRepo){
-    openRepo(initialRepo).then(ok=>{ if(!ok) bootEmpty(); });
+  else {
+    const restored=repoTabsCtrl.restoreFromStorage();
+    if(initialRepo){
+      openRepo(initialRepo).then(ok=>{ if(!ok) bootEmpty(); });
+    }
+    else if(repoError){
+      bootEmpty(); Tama.warn(t("legacy.not_a_repo",{repo:repoError}), 6000);
+    }
+    else if(restored.dashboardActive){
+      bootEmpty();
+      repoTabsCtrl.selectDashboard();
+    }
+    else if(restored.activePath){
+      const savedPath=restored.activePath;
+      openRepo(savedPath).then(ok=>{
+        if(!ok){ repoTabsCtrl.dropTab(savedPath); bootEmpty(); repoTabsCtrl.selectDashboard(); }
+      });
+    }
+    else { bootEmpty(); }
   }
-  else { bootEmpty(); if(repoError) Tama.warn(t("legacy.not_a_repo",{repo:repoError}), 6000); }
 }
-else { loadGraph(10000); }          // plain browser (design mode): synthetic demo data
+else { repoTabsCtrl.restoreFromStorage(); loadGraph(10000); }          // plain browser (design mode): synthetic demo data
 requestAnimationFrame(tick);
 if(!IN_TAURI) setTimeout(()=>{Tama.event("snapshot.surfaced");Tama.say(t("legacy.safety_armed"),4200);},800);
 

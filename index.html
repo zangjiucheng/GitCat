@@ -84,11 +84,10 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
 /* ============================== APP GRID ============================== */
 .app{height:100vh;display:grid;
   grid-template-columns:var(--sidebar-w) minmax(0,1fr) var(--detail-w);
-  /* Row 2 (subnav) is `auto`: it collapses to 0 when the submodule-nav strip
-     renders nothing (SubmoduleNav.svelte's own {#if visible}) — a plain repo
-     with no submodules shows no strip and loses no vertical space. */
-  grid-template-rows:var(--topbar-h) auto minmax(0,1fr);
-  grid-template-areas:"topbar topbar topbar" "subnav subnav subnav" "sidebar graph detail"}
+  /* Row 1 (repotabs) is the slim multi-repo tab strip; row 3 (subnav) is `auto`
+     so it collapses to 0 unless the current repo is in a submodule hierarchy. */
+  grid-template-rows:auto var(--topbar-h) auto minmax(0,1fr);
+  grid-template-areas:"repotabs repotabs repotabs" "topbar topbar topbar" "subnav subnav subnav" "sidebar graph detail"}
 /* graceful degradation for narrower windows so the graph keeps room */
 @media (max-width:1180px){:root{--sidebar-w:224px;--detail-w:300px}}
 @media (max-width:980px){:root{--sidebar-w:200px;--detail-w:264px}}
@@ -103,8 +102,8 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
    across a switch. */
 [data-detail-placement="bottom"] .app{
   grid-template-columns:var(--sidebar-w) minmax(0,1fr);
-  grid-template-rows:var(--topbar-h) auto minmax(0,1fr) var(--detail-h);
-  grid-template-areas:"topbar topbar" "subnav subnav" "sidebar graph" "detail detail"}
+  grid-template-rows:auto var(--topbar-h) auto minmax(0,1fr) var(--detail-h);
+  grid-template-areas:"repotabs repotabs" "topbar topbar" "subnav subnav" "sidebar graph" "detail detail"}
 [data-detail-placement="bottom"] .detail{border-left:none;border-top:1px solid var(--border)}
 
 /* A bottom panel's competitor for space is the graph's height, so this keys
@@ -112,6 +111,54 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
    narrow window. */
 @media (max-height:900px){:root{--detail-h:280px}}
 @media (max-height:720px){:root{--detail-h:220px}}
+
+/* ======================= REPOSITORY TAB BAR ========================
+   Top multi-repo tab strip + pinned Dashboard overview tab (src/islands/repotabs). */
+.repotabs{grid-area:repotabs;position:relative;z-index:45}
+.rt-bar{display:flex;align-items:stretch;height:34px;background:var(--bg);
+  border-bottom:1px solid var(--border);padding:0 8px;gap:2px;user-select:none}
+.rt-scroll{display:flex;align-items:stretch;gap:2px;flex:1;min-width:0;overflow-x:auto;overflow-y:hidden}
+.rt-scroll::-webkit-scrollbar{height:0}
+.rt-tab{display:inline-flex;align-items:center;gap:6px;padding:0 10px;margin-top:4px;
+  background:transparent;border:1px solid transparent;border-bottom:none;
+  border-radius:7px 7px 0 0;color:var(--muted);font-size:12px;font-weight:500;
+  white-space:nowrap;cursor:pointer;flex:none;max-width:240px;position:relative;
+  transition:background-color .12s,color .12s,border-color .12s}
+.rt-tab:hover{background:color-mix(in srgb,var(--panel) 65%,transparent);color:var(--text)}
+.rt-tab.active{background:var(--panel);color:var(--text);font-weight:600;
+  border-color:var(--border);margin-bottom:-1px;padding-bottom:1px}
+.rt-tab.drag-over{box-shadow:inset 2px 0 0 var(--accent)}
+.rt-dash{padding:0 11px;margin-right:4px}
+.rt-ic{flex:none;opacity:.85}
+.rt-tab .rt-name{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.rt-branch{font-size:11px;color:var(--muted);max-width:92px;overflow:hidden;text-overflow:ellipsis}
+.rt-tab.active .rt-branch{color:color-mix(in srgb,var(--text) 70%,var(--muted))}
+.rt-ab{font-size:10.5px;color:var(--accent);font-weight:600}
+.rt-dot{width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none}
+.rt-conflict{font-size:11px;color:var(--danger);flex:none}
+.rt-dirty-count{font-family:var(--mono);font-size:10px;font-weight:700;padding:0 5px;
+  border-radius:var(--r-pill);background:color-mix(in srgb,var(--accent) 18%,transparent);
+  color:var(--accent)}
+.rt-close{display:grid;place-items:center;width:16px;height:16px;padding:0;margin-left:2px;
+  border:none;border-radius:4px;background:transparent;color:var(--muted);opacity:0;
+  transition:opacity .1s,background-color .1s,color .1s}
+.rt-tab:hover .rt-close,.rt-tab.active .rt-close,.rt-close:focus-visible{opacity:1}
+.rt-close:hover{background:var(--elevated);color:var(--text)}
+.rt-add{display:grid;place-items:center;width:26px;height:26px;margin:auto 0 auto 4px;padding:0;
+  border:1px solid transparent;border-radius:6px;background:transparent;color:var(--muted);flex:none}
+.rt-add:hover{background:var(--elevated);border-color:var(--border);color:var(--text)}
+.rt-dash-pane{position:fixed;top:34px;left:0;right:0;bottom:0;z-index:50;
+  background:var(--bg);overflow:auto;padding:24px 28px}
+.rt-dash-inner{max-width:1040px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.rt-dash-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.rt-dash-head h2{margin:0;font-family:var(--display);font-size:20px;font-weight:700}
+.rt-dash-head p{margin:4px 0 0;font-size:12.5px}
+.rt-dash-actions{display:flex;align-items:center;gap:8px}
+.rt-dash-search{width:100%;max-width:420px}
+.rt-dash-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:10px}
+.rt-dash-card{background:var(--panel);border:1px solid var(--border);border-radius:var(--r-control)}
+.rt-dash-card.in-tab{border-color:color-mix(in srgb,var(--accent) 45%,var(--border))}
+.rt-open-chip{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent);border-color:color-mix(in srgb,var(--accent) 35%,transparent)}
 
 /* ============================== TOP BAR ==============================
    Three zones, left to right: [brand + repo IDENTITY: repo-pick, branch
@@ -1186,6 +1233,7 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
    nothing back there to dim) rather than reusing its normal floating-overlay
    look, so the window reads as a dedicated diff viewer, not a modal stranded
    in an otherwise-empty app shell. */
+body.diff-only .repotabs,
 body.diff-only .topbar,
 body.diff-only .subnav,
 body.diff-only .sidebar,
@@ -2290,6 +2338,8 @@ body.diff-only .modal-foot{display:none}
 <div class="dev-badge" id="devBadge" style="display:none" aria-hidden="true"><span class="dot"></span>DEV</div>
 
 <div class="app" id="app">
+
+  <nav class="repotabs" id="repoTabsMount" aria-label="Repositories"></nav>
 
   <!-- ============================ TOP BAR ============================ -->
   <header class="topbar">
