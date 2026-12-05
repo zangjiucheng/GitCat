@@ -7,6 +7,7 @@
   import { FitAddon } from "@xterm/addon-fit";
   import "@xterm/xterm/css/xterm.css";
   import { keymap } from "@/keymap/registry.ts";
+  import { focusPane } from "@/keymap/panes.ts";
   import { shortcutLabel } from "@/keymap/label.ts";
   import type { ScopeHandle } from "@/keymap/scopes.ts";
 
@@ -87,7 +88,7 @@
     });
     // attachOutput, not a bare assignment: anything the shell said before this
     // component existed is still queued, and this is what flushes it.
-    terminalCtrl.attachOutput((bytes) => xterm?.write(bytes));
+    terminalCtrl.attachOutput((bytes) => xterm?.write(bytes), () => xterm?.reset());
 
     // Re-theme on a light/dark toggle — same "no change event exists,
     // observe the attribute directly" approach the rest of this codebase
@@ -141,33 +142,35 @@
     scope?.release();
     scope = null;
     resizeObserver?.disconnect();
-    terminalCtrl.onData = null;
+    terminalCtrl.detachOutput();
     xterm?.dispose();
   });
 
-  // A brand-new session (a fresh id, including after `restart()`) starts
-  // its view CLEAN — otherwise the new shell's output would land right
-  // after the old one's leftover scrollback, reading as one garbled session
-  // instead of two distinct ones. Opening the drawer (first spawn OR
+  // The controller resets the view BEFORE delivering a new session's bytes.
+  // A reactive reset here can run after the shell's first screen and erase it.
+  // Opening the drawer (first spawn OR
   // re-showing after `hide()`) re-fits and re-focuses — deferred a frame so
   // `fit()` measures the drawer's real, already-visible size rather than a
   // mid-transition one.
-  let lastSessionId: string | null = null;
   $effect(() => {
-    const sid = terminalCtrl.sessionId;
+    void terminalCtrl.sessionId;
     const isOpen = terminalCtrl.open;
-    if (sid && sid !== lastSessionId) {
-      xterm?.reset();
-      lastSessionId = sid;
+    if (!isOpen) {
+      if (document.activeElement?.closest(".term-drawer")) {
+        scope?.release();
+        scope = null;
+        focusPane("graph");
+      }
+      return;
     }
-    if (!sid) lastSessionId = null;
     if (isOpen) {
-      requestAnimationFrame(() => {
+      const frame = requestAnimationFrame(() => {
         if (!terminalCtrl.open || !fitAddon || !xterm) return;
         fitAddon.fit();
         terminalCtrl.resize(xterm.cols, xterm.rows);
         xterm.focus();
       });
+      return () => cancelAnimationFrame(frame);
     }
   });
 
@@ -237,6 +240,7 @@
       <select
         class="term-shell"
         aria-label={t("terminal.shell_picker_label")}
+        disabled={terminalCtrl.busy}
         value={terminalCtrl.shell ?? ""}
         onchange={(e) => terminalCtrl.setShell(e.currentTarget.value || null)}
       >
