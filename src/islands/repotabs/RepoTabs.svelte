@@ -21,7 +21,7 @@
   $effect(() => {
     if (!repoTabsCtrl.dashboardActive) return;
     const root = document.getElementById("repoTabsMount");
-    const scope = keymap.pushScope("modal", {
+    const scope = keymap.pushScope("repositories", {
       el: root, autoFocus: false, restoreFocus: false,
       onEscape: () => {
         if (repoTabsCtrl.activePath) void repoTabsCtrl.selectTab(repoTabsCtrl.activePath);
@@ -51,58 +51,12 @@
   $effect(() => {
     if (repoTabsCtrl.dashboardActive && searchEl) {
       const el = searchEl;
-      requestAnimationFrame(() => el.focus());
+      const frame = requestAnimationFrame(() => {
+        if (repoTabsCtrl.dashboardActive) el.focus();
+      });
+      return () => cancelAnimationFrame(frame);
     }
   });
-
-  function isEditableOrTerminal(target: EventTarget | null): boolean {
-    if (!(target instanceof HTMLElement)) return false;
-    if (target.closest("input, textarea, select, [contenteditable='true'], .xterm")) return true;
-    return false;
-  }
-
-  function hasOpenModal(): boolean {
-    return Boolean(document.querySelector(".scrim.on"));
-  }
-
-  function onWindowKeydown(e: KeyboardEvent) {
-    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || document.body.classList.contains("diff-only")) return;
-
-    // Ctrl+Tab / Ctrl+Shift+Tab cycles across [Dashboard, ...tabs].
-    if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === "Tab") {
-      if (hasOpenModal()) return;
-      e.preventDefault();
-      repoTabsCtrl.cycleTab(e.shiftKey ? -1 : 1);
-      return;
-    }
-
-    const mod = e.metaKey || e.ctrlKey;
-    if (!mod) return;
-
-    // ⌘⇧[ / ⌘⇧] (Ctrl+Shift+[ / ]) — standard tab previous / next.
-    if (e.shiftKey && !e.altKey && (e.code === "BracketLeft" || e.code === "BracketRight")) {
-      if (hasOpenModal() || isEditableOrTerminal(e.target)) return;
-      e.preventDefault();
-      repoTabsCtrl.cycleTab(e.code === "BracketLeft" ? -1 : 1);
-      return;
-    }
-
-    // ⌘⌥0 (Dashboard) and ⌘⌥1..9 (open repo tabs) — deliberately uses Alt so
-    // it never collides with ⌘1..3 pane focus (src/keymap/bindings.ts).
-    if (e.altKey && !e.shiftKey && /^Digit[0-9]$/.test(e.code)) {
-      if (hasOpenModal()) return;
-      e.preventDefault();
-      repoTabsCtrl.selectByIndex(Number(e.code.slice(5)));
-      return;
-    }
-
-    // ⌘T / Ctrl+T — open repository in a new tab.
-    if (!e.shiftKey && !e.altKey && e.code === "KeyT") {
-      if (hasOpenModal() || isEditableOrTerminal(e.target)) return;
-      e.preventDefault();
-      repoTabsCtrl.openNewTab();
-    }
-  }
 
   function onSearchKey(e: KeyboardEvent) {
     if (e.key !== "Enter") return;
@@ -114,7 +68,6 @@
   }
 </script>
 
-<svelte:window onkeydown={onWindowKeydown} />
 
 <div class="rt-bar" role="tablist" aria-label={t("repotabs.tabbar_aria")}>
   <button
@@ -207,7 +160,7 @@
         <button
           class="rt-close"
           type="button"
-          title={t("repotabs.close_tab")}
+          title={t("repotabs.close_tab_tip")}
           aria-label={t("repotabs.close_tab_named", { name })}
           disabled={repoTabsCtrl.switching}
           onclick={(e) => {

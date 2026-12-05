@@ -4,6 +4,7 @@
 
 export type ScopeId =
   | "global"      // bottom of the stack, always present, never popped
+  | "repositories" // full-pane repository Dashboard
   | "graph"       // the commit canvas (legacy/main.ts:1374's element listener)
   | "list"        // focus inside [data-vimnav-list] (vimnav.svelte.ts:47)
   | "detail" | "workdir" | "sidebar" | "terminal"
