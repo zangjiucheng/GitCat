@@ -108,6 +108,7 @@ pub fn build(app: &AppHandle<Wry>, labels: &HashMap<String, String>) -> tauri::R
         let pull = MenuItemBuilder::with_id("pull", lb("pull", "Pull")).build(app)?;
         let pull_from = MenuItemBuilder::with_id("pull-from", lb("pull-from", "Pull from\u{2026}")).build(app)?;
         let push = MenuItemBuilder::with_id("push", lb("push", "Push")).build(app)?;
+        let push_to = MenuItemBuilder::with_id("push-to", lb("push-to", "Push to\u{2026}")).build(app)?;
         // Manual resync with the repo on disk — the menu-discoverable twin of
         // the topbar's own refreshBtn (see src/main.ts's
         // refreshFromExternalChange), for whenever the live file-watcher
@@ -118,6 +119,7 @@ pub fn build(app: &AppHandle<Wry>, labels: &HashMap<String, String>) -> tauri::R
             .item(&pull)
             .item(&pull_from)
             .item(&push)
+            .item(&push_to)
             .separator()
             .item(&refresh)
             .build()?
@@ -399,7 +401,7 @@ pub fn handle_event(app: &AppHandle<Wry>, event: MenuEvent) {
         // Everything else is a frontend (Svelte controller / legacy chrome)
         // action — forward the id as a JS event rather than duplicating that
         // logic in Rust.
-        id @ ("open-repo" | "close-repo" | "new-branch" | "toggle-theme" | "cmdk" | "fetch" | "pull" | "pull-from" | "push" | "refresh" | "about"
+        id @ ("open-repo" | "close-repo" | "new-branch" | "toggle-theme" | "cmdk" | "fetch" | "pull" | "pull-from" | "push" | "push-to" | "refresh" | "about"
         | "bisect" | "reflog" | "rerere" | "plumbing" | "repo-summary" | "remotes" | "export-patches" | "apply-patch"
         | "pickaxe-search" | "code-search" | "repositories" | "external-tools" | "plugins" | "settings" | "dangling-recovery"
         | "repo-files" | "uncommitted-changes" | "pull-merge" | "pull-rebase" | "open-terminal" | "reset-head"

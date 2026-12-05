@@ -60,6 +60,8 @@ export default {
   multi_merge_h: "Pick several branches and merge them all into the current branch at once",
   pull_from: "Pull from…",
   pull_from_h: "Fast-forward pull from any configured remote and branch without changing upstream",
+  push_to: "Push to…",
+  push_to_h: "Push the current branch to any configured remote (optionally under a different name)",
   pull_merge: "Pull (Merge)",
   pull_merge_h: "Fetch, then merge the upstream branch into the current branch",
   pull_rebase: "Pull (Rebase)",

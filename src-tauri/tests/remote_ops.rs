@@ -877,3 +877,53 @@ fn pull_from_validates_remote_and_branch_names() {
     assert!(!bad_branch.ok);
     assert!(bad_branch.message.contains("flag"), "expected flag refusal, got: {}", bad_branch.message);
 }
+
+#[test]
+fn push_branch_to_explicit_second_remote_leaves_origin_and_upstream_unchanged() {
+    let (origin, local) = origin_and_clone("push_branch_second_remote");
+    let origin_tip_before = origin.rev("main");
+
+    let gitea = TempRepo::init_bare("push_branch_second_remote-gitea");
+    local.must(&["remote", "add", "gitea", &gitea.path()]);
+
+    let new_tip = local.commit("gitea.txt", "1\n", "for gitea");
+    let res = push_branch_core(local.path(), "main".to_string(), Some("gitea".to_string()), None, OpCtx::default());
+    assert!(res.ok, "push_branch to gitea failed: {}", res.message);
+    assert_eq!(gitea.rev("main"), Some(new_tip));
+    assert_eq!(origin.rev("main"), origin_tip_before, "origin must not be touched when pushing to gitea");
+
+    let up = tauri::async_runtime::block_on(current_upstream(local.path())).expect("current_upstream");
+    assert_eq!(up.as_deref(), Some("origin/main"), "pushing to a secondary remote must not overwrite existing upstream");
+}
+
+#[test]
+fn push_branch_to_explicit_remote_under_different_branch_name() {
+    let (_origin, local) = origin_and_clone("push_branch_remote_rename");
+    let gitea = TempRepo::init_bare("push_branch_remote_rename-gitea");
+    local.must(&["remote", "add", "gitea", &gitea.path()]);
+
+    let tip = local.commit("rel.txt", "1\n", "release commit");
+    let res = push_branch_core(
+        local.path(),
+        "main".to_string(),
+        Some("gitea".to_string()),
+        Some("release/v2".to_string()),
+        OpCtx::default(),
+    );
+    assert!(res.ok, "push_branch failed: {}", res.message);
+    assert_eq!(gitea.rev("release/v2"), Some(tip));
+}
+
+#[test]
+fn push_branch_rejects_a_remote_name_that_looks_like_a_flag() {
+    let (_origin, local) = origin_and_clone("push_branch_flag_remote");
+    let res = push_branch_core(
+        local.path(),
+        "main".to_string(),
+        Some("--receive-pack=evil".to_string()),
+        None,
+        OpCtx::default(),
+    );
+    assert!(!res.ok);
+    assert!(res.message.contains("flag"), "expected flag refusal, got: {}", res.message);
+}

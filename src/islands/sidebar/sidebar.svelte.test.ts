@@ -2216,6 +2216,23 @@ describe("push-to popover (openPushMenu / confirmPushMenu / cancelPushMenu)", ()
     expect(bridge.tama.warn).toHaveBeenCalledWith(expect.stringContaining("rejected"));
   });
 
+  it("confirmPushMenu passes the selected remote to commands.pushBranch", async () => {
+    mockInTauri = true;
+    sidebarCtrl.remotes = [
+      { name: "origin/main", sha: "aaa" },
+      { name: "gitea/main", sha: "bbb" },
+    ];
+    vi.mocked(commands.pushBranch).mockResolvedValueOnce({ ok: true, message: "pushed", backupRef: null, cancelled: false });
+    sidebarCtrl.openPushMenu("feature", 10, 20);
+    expect(sidebarCtrl.pushRemotes).toEqual(["gitea", "origin"]);
+    expect(sidebarCtrl.pushRemote).toBe("origin");
+    sidebarCtrl.pushRemote = "gitea";
+    sidebarCtrl.pushBranchInput = "release";
+    await sidebarCtrl.confirmPushMenu();
+    expect(commands.pushBranch).toHaveBeenCalledWith("/repo", "feature", "gitea", "release");
+    expect(sidebarCtrl.pushMenu).toBeNull();
+  });
+
   it("confirmPushMenu is a no-op with nothing open", async () => {
     sidebarCtrl.pushMenu = null;
     await sidebarCtrl.confirmPushMenu();

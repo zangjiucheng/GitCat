@@ -698,6 +698,9 @@ class SidebarState {
   // (see pushBranch's own doc comment), not yet typed into.
   pushMenu = $state<PushMenu | null>(null);
   pushBranchInput = $state("");
+  pushRemote = $state("");
+  pushRemotes = $state<string[]>([]);
+  private pushRemotesSeq = 0;
   // "Rename branch" popover — a second-level popover opened from the branch
   // menu, same one-at-a-time / (x,y)-reuse shape as pushMenu above. `renameInput`
   // is PRE-FILLED with the current name (a rename edits an existing name, unlike
@@ -2109,7 +2112,65 @@ class SidebarState {
     this.checkoutConfirm = null;
     this.remoteMenu = null;
     this.pushBranchInput = "";
+    const initial = this.knownRemoteNames([]);
+    this.pushRemotes = initial;
+    this.pushRemote = this.defaultPushRemote(name, initial);
     this.pushMenu = { name, x: Math.min(x, window.innerWidth - 220), y };
+    void this.loadPushRemotes(name);
+  }
+
+  private knownRemoteNames(configured: readonly string[]): string[] {
+    const set = new Set<string>(configured);
+    for (const r of this.remotes) {
+      let matched = "";
+      for (const c of configured) {
+        if (c.length > matched.length && r.name.startsWith(c + "/")) matched = c;
+      }
+      if (matched) {
+        set.add(matched);
+      } else {
+        const slash = r.name.indexOf("/");
+        if (slash > 0) set.add(r.name.slice(0, slash));
+      }
+    }
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }
+
+  private defaultPushRemote(branchName: string, names: readonly string[]): string {
+    const upstream = this.locals.find((b) => b.name === branchName)?.upstream ?? null;
+    if (upstream) {
+      let best = "";
+      for (const r of names) {
+        if (r.length > best.length && upstream.startsWith(r + "/")) best = r;
+      }
+      if (best) return best;
+      const slash = upstream.indexOf("/");
+      if (slash > 0) {
+        const candidate = upstream.slice(0, slash);
+        if (names.includes(candidate)) return candidate;
+      }
+    }
+    if (names.includes("origin")) return "origin";
+    return names[0] ?? "";
+  }
+
+  private async loadPushRemotes(branchName: string): Promise<void> {
+    const repo = bridge.CUR_REPO as unknown as string | null;
+    if (!IN_TAURI || !repo || typeof commands.listRemotes !== "function") return;
+    const seq = ++this.pushRemotesSeq;
+    try {
+      const res = await commands.listRemotes(repo);
+      if (seq !== this.pushRemotesSeq || !this.pushMenu || this.pushMenu.name !== branchName) return;
+      if (res && res.status === "ok") {
+        const names = this.knownRemoteNames(res.data.map((r) => r.name));
+        this.pushRemotes = names;
+        if (!this.pushRemote || !names.includes(this.pushRemote)) {
+          this.pushRemote = this.defaultPushRemote(branchName, names);
+        }
+      }
+    } catch {
+      // Non-fatal: remote prefixes from sidebar refs stay available.
+    }
   }
 
   // Cancel — no push attempted. Same name as cancelNewBranch/cancelNewTag,
@@ -2119,20 +2180,29 @@ class SidebarState {
   cancelPushMenu() {
     this.pushMenu = null;
     this.pushBranchInput = "";
+    this.pushRemote = "";
   }
 
   // Pushes `name` — NOT necessarily the checked-out branch, and never
-  // switches to it — optionally under a different name on the remote side
-  // (`remoteBranch`; the plain one-click "Push" button passes `null`, i.e.
-  // same name). Mirrors pushTag's own shape (busy/busyTarget, Tama
-  // messaging), not plain push() in legacy/main.ts — that one always targets
-  // whatever branch is currently checked out and has no notion of a
-  // differently-named remote branch. Returns whether it succeeded so
-  // confirmPushMenu (below) can decide whether to close its own popover —
-  // shared by both the simple one-click "Push" button (Sidebar.svelte calls
-  // this directly) and the "Push to…" form (via confirmPushMenu).
-  async pushBranch(name: string, remoteBranch: string | null): Promise<boolean> {
-    const target = remoteBranch && remoteBranch !== name ? `${name} to ${remoteBranch}` : name;
+  // switches to it — optionally to an explicit `remote` and/or under a
+  // different name on the remote side (`remoteBranch`; the plain one-click
+  // "Push" button passes `null`, i.e. same name on upstream/origin). Mirrors
+  // pushTag's own shape (busy/busyTarget, Tama messaging), not plain push() in
+  // legacy/main.ts — that one always targets whatever branch is currently
+  // checked out and has no notion of a differently-named remote branch.
+  // Returns whether it succeeded so confirmPushMenu (below) can decide whether
+  // to close its own popover — shared by both the simple one-click "Push"
+  // button (Sidebar.svelte calls this directly) and the "Push to…" form (via
+  // confirmPushMenu).
+  async pushBranch(name: string, remoteBranch: string | null, remote: string | null = null): Promise<boolean> {
+    const destBranch = remoteBranch && remoteBranch !== name ? remoteBranch : name;
+    const target = remote
+      ? destBranch !== name
+        ? `${name} to ${remote}/${destBranch}`
+        : `${name} to ${remote}`
+      : destBranch !== name
+        ? `${name} to ${destBranch}`
+        : name;
     if (!IN_TAURI) {
       bridge.tama.set("celebrate");
       bridge.tama.say(t("sidebar.pushed_demo", { target }));
@@ -2144,7 +2214,7 @@ class SidebarState {
     bridge.tama.set("thinking");
     bridge.tama.say(t("sidebar.pushing", { target }));
     try {
-      const res = await commands.pushBranch(bridge.CUR_REPO as unknown as string, name, null, remoteBranch);
+      const res = await commands.pushBranch(bridge.CUR_REPO as unknown as string, name, remote, remoteBranch);
       if (res && res.ok) {
         // Push moves the remote-tracking ref (origin/<branch>) forward and
         // resets ahead/behind, but never touches local HEAD — so neither the
@@ -2184,10 +2254,12 @@ class SidebarState {
     if (!this.pushMenu || this.busy) return;
     const name = this.pushMenu.name;
     const remoteBranch = this.pushBranchInput.trim() || null;
-    const ok = await this.pushBranch(name, remoteBranch);
+    const remote = this.pushRemote.trim() || null;
+    const ok = await this.pushBranch(name, remoteBranch, remote);
     if (ok) {
       this.pushMenu = null;
       this.pushBranchInput = "";
+      this.pushRemote = "";
     }
   }
 

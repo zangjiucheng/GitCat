@@ -958,6 +958,19 @@
     <!-- eslint-disable-next-line svelte/no-at-html-tags -->
     <div class="cm-head"><span>{@html t("sidebar.push_to_head", { name: pm.name })}</span></div>
     <div class="nb-form" class:busy={sidebarCtrl.busy}>
+      {#if sidebarCtrl.pushRemotes.length > 0}
+        <select
+          class="nb-from"
+          aria-label={t("sidebar.push_remote_aria")}
+          bind:value={sidebarCtrl.pushRemote}
+          disabled={sidebarCtrl.busy}
+          onkeydown={onPushBranchKeydown}
+        >
+          {#each sidebarCtrl.pushRemotes as r (r)}
+            <option value={r}>{r}</option>
+          {/each}
+        </select>
+      {/if}
       <input
         class="nb-input"
         bind:this={pushBranchInputEl}
@@ -970,7 +983,11 @@
       />
       <div class="nb-row">
         <span class="mut">{t("sidebar.enter_to_push")}</span>
-        {#if sidebarCtrl.busy}<span class="spinner"></span>{/if}
+        {#if sidebarCtrl.busy}
+          <span class="spinner"></span>
+        {:else}
+          <button class="pf-go" onclick={() => sidebarCtrl.confirmPushMenu()}>{t("sidebar.push_submit")}</button>
+        {/if}
       </div>
     </div>
   </div>

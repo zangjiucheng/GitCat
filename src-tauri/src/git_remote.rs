@@ -1300,8 +1300,40 @@ pub async fn push_branch(
 ) -> RemoteResult {
     crate::blocking::run_blocking(move || {
         background_op(&app, JobKind::PushBranch, &path.clone(), &branch.clone(), |ctx| {
-            push_branch_core(path, branch, remote, remote_branch, ctx)
+            push_branch_core_inner(path, branch, remote, remote_branch, false, ctx)
         })
+    })
+    .await
+}
+
+/// Streaming twin of [`push_branch`]: identical behaviour — validates names,
+/// preserves any existing upstream when pushing to a secondary remote — but
+/// forces `--progress`, emits `"sync-progress"` events (phase `"push"`), and
+/// reports stalls for the live-progress modal (used by the topbar Push to…
+/// dropdown).
+/// JS call: `invoke("push_branch_stream", { path, branch, remote?, remoteBranch? })`.
+#[tauri::command]
+#[specta::specta]
+pub async fn push_branch_stream(
+    app: AppHandle<Wry>,
+    path: String,
+    branch: String,
+    remote: Option<String>,
+    remote_branch: Option<String>,
+) -> RemoteResult {
+    crate::blocking::run_blocking(move || {
+        let label = match (&remote, &remote_branch) {
+            (Some(r), Some(rb)) if rb != &branch => format!("{branch} → {r}/{rb}"),
+            (Some(r), _) => format!("{r}/{branch}"),
+            (None, Some(rb)) if rb != &branch => format!("{branch} → {rb}"),
+            (None, _) => branch.clone(),
+        };
+        let job = jobs::begin(&app, JobKind::Push, &path, &label, false);
+        let res = stream_op(&app, &job, "push", |ctx| {
+            push_branch_core_inner(path.clone(), branch.clone(), remote.clone(), remote_branch.clone(), true, ctx)
+        });
+        job.finish(res.outcome());
+        res
     })
     .await
 }
@@ -1312,6 +1344,17 @@ pub fn push_branch_core(
     branch: String,
     remote: Option<String>,
     remote_branch: Option<String>,
+    ctx: OpCtx<'_>,
+) -> RemoteResult {
+    push_branch_core_inner(path, branch, remote, remote_branch, false, ctx)
+}
+
+fn push_branch_core_inner(
+    path: String,
+    branch: String,
+    remote: Option<String>,
+    remote_branch: Option<String>,
+    progress: bool,
     ctx: OpCtx<'_>,
 ) -> RemoteResult {
     {
@@ -1355,11 +1398,13 @@ pub fn push_branch_core(
         let refspec = format!("refs/heads/{branch}:refs/heads/{remote_branch}");
         let pre = pre_op_if_cancellable(&path, &ctx);
         let skip = ctx.skip_lock_cleanup;
-        let out = if has_upstream {
-            run_git_op(&path, &["push", "--end-of-options", &remote, &refspec], ctx)
-        } else {
-            run_git_op(&path, &["push", "--set-upstream", &remote, "--end-of-options", &refspec], ctx)
+        let args: Vec<&str> = match (has_upstream, progress) {
+            (true, false) => vec!["push", "--end-of-options", &remote, &refspec],
+            (true, true) => vec!["push", "--progress", "--end-of-options", &remote, &refspec],
+            (false, false) => vec!["push", "--set-upstream", &remote, "--end-of-options", &refspec],
+            (false, true) => vec!["push", "--progress", "--set-upstream", &remote, "--end-of-options", &refspec],
         };
+        let out = run_git_op(&path, &args, ctx);
         match out {
             Ok(out) if out.ok => RemoteResult::ok(
                 if remote_branch == branch {

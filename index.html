@@ -242,7 +242,7 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
    negotiates the actual leftover space, not this. min-width keeps it usable
    if the window is narrow enough that .tb-left/.tb-right can't both fit
    their content at full size. */
-.cmd-hint{display:flex;align-items:center;gap:8px;width:320px;min-width:148px;
+.cmd-hint{display:flex;align-items:center;gap:8px;width:320px;min-width:128px;
   padding:6px 10px;background:var(--bg);border:1px solid var(--border);border-radius:var(--r-control);color:var(--muted);cursor:text}
 /* The hint is ONE line, always. Without these the label wrapped as soon as the
    bar squeezed it (from a ~1000px window down), and a two-line hint is 52px
@@ -277,7 +277,7 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
 .sync-actions .tb-btn{border:none;border-radius:0;background:transparent;padding:6px 8px;gap:5px}
 .sync-actions .tb-btn:not(:last-child){border-right:1px solid var(--border)}
 .sync-actions .tb-btn:hover{background:var(--panel)}
-.sync-actions #pullBtn{padding-right:5px;border-right:none}
+.sync-actions #pullBtn,.sync-actions #pushBtn{padding-right:5px;border-right:none}
 .sync-actions .tb-btn.tb-caret{padding:6px 4px 6px 3px;gap:0;color:var(--muted)}
 .sync-actions .tb-btn.tb-caret:hover{color:var(--text)}
 .sync-actions .tb-btn.tb-caret .tb-ic{width:11px;height:11px}
@@ -2436,6 +2436,9 @@ body.diff-only .modal-foot{display:none}
         <button class="tb-btn" id="pushBtn" data-i18n-title="topbar.push_tip" title="Push">
           <svg class="tb-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 12.8V5.5"/><path d="M4.8 7.8 8 4.6l3.2 3.2"/><path d="M3.2 13h9.6"/></svg>
           <span data-i18n="topbar.push">Push</span>
+        </button>
+        <button class="tb-btn tb-caret" id="pushMenuBtn" data-i18n-title="topbar.push_to_tip" data-i18n-aria="topbar.push_to_aria" title="Push to another remote or branch…" aria-label="Push to another remote or branch" aria-haspopup="menu">
+          <svg class="tb-ic" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
         </button>
       </div>
       <!-- Manual refresh: forces the same full resync the live file-watcher
