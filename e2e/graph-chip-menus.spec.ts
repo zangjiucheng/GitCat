@@ -58,6 +58,7 @@ test("right-clicking a remote branch's chip opens its menu", async ({ page, repo
 
   await expect(menu(page).locator("button")).toHaveText([
     "Checkout",
+    "Pull into main (fast-forward)",
     "Merge into current…",
     "Rebase current branch onto here",
     "Interactive rebase onto here…",

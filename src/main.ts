@@ -41,6 +41,7 @@ import CodeSearch from "./islands/codesearch/CodeSearch.svelte";
 import { codeSearchCtrl } from "./islands/codesearch/codesearch.svelte.ts";
 import Dashboard from "./islands/dashboard/Dashboard.svelte";
 import { dashboardCtrl } from "./islands/dashboard/dashboard.svelte.ts";
+import RepoTabs from "./islands/repotabs/RepoTabs.svelte";
 import { externalToolsCtrl } from "./islands/externaltools/externaltools.svelte.ts";
 import { tamaGalleryCtrl } from "./islands/tamagallery/tamagallery.svelte.ts";
 import { bisectDrawerCtrl } from "./islands/bisectdrawer/bisectdrawer.svelte.ts";
@@ -185,6 +186,7 @@ sidebarCtrl.refresh(bridge.CUR_REPO as unknown as string);
 // themselves; this seed only puts the strip in a defined state before the first
 // of those lands.
 mount(SubmoduleNav, { target: document.getElementById("submoduleNavMount")! });
+mount(RepoTabs, { target: document.getElementById("repoTabsMount")! });
 // Handed over as-is rather than cast to `string` like the CUR_REPO reads
 // elsewhere in this file: mount runs before any repo is open (legacy/main.ts
 // starts openRepo() without awaiting it, and openRepo awaits before it assigns
