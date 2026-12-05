@@ -46,6 +46,10 @@ Full list: **[Features](https://zangjiucheng.github.io/GitCat/features)**.
 ## Meet Tama
 
 <p align="center">
+  <img src="docs/public/screenshots/tama-desk.jpg" width="880" alt="Tama at her desk, with GitCat open on the monitors" />
+</p>
+
+<p align="center">
   <img src="design/assets/optimized/tama_hero.webp" width="96" alt="Tama waving hello" />
   <img src="design/assets/optimized/tama_curious.webp" width="96" alt="Tama curious" />
   <img src="design/assets/optimized/tama_thinking.webp" width="96" alt="Tama thinking" />
