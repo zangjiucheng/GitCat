@@ -100,11 +100,8 @@ describe("filter", () => {
     setBackendGraph([{ sha: "aaa1111", subject: "Add feature", an: { n: "Dev" }, refs: [] }]);
     cmdkCtrl.show();
     const kinds = cmdkCtrl.results.map((r: any) => r.type);
-    expect(kinds.filter((t) => t === "action").length).toBe(44);
+    expect(kinds.filter((t) => t === "action").length).toBe(43);
     expect(kinds.filter((t) => t === "commit").length).toBe(1);
-    // The pinned Dashboard is always offered as a switch target, even before
-    // any repository tab has been restored.
-    expect(cmdkCtrl.results.some((r: any) => r.id === "tab-switch-dashboard")).toBe(true);
   });
 
   it("offers Dashboard and every open repository tab as switch targets", () => {
@@ -113,14 +110,34 @@ describe("filter", () => {
       { path: "/Users/me/alpha", status: null, loading: false, error: null },
       { path: "/Users/me/beta", status: null, loading: false, error: null },
     ];
+    // Search-only: an empty palette must not spend its CMD_CAP budget on tabs
+    // and push commits out, so nothing switcher-shaped is listed up front.
     cmdkCtrl.show();
+    expect(cmdkCtrl.results.some((r: any) => String(r.id).startsWith("switcher:"))).toBe(false);
+
+    cmdkCtrl.filter("switch");
     const labels = cmdkCtrl.results.filter((r: any) => r.type === "action").map((r: any) => r.label);
     expect(labels).toContain("Switch to Dashboard");
     expect(labels).toContain("Switch to alpha");
     expect(labels).toContain("Switch to beta");
 
     cmdkCtrl.filter("beta");
-    expect((cmdkCtrl.results[0] as any).id).toBe("tab-switch:/Users/me/beta");
+    expect((cmdkCtrl.results[0] as any).id).toBe("switcher:/Users/me/beta");
+    repoTabsCtrl.tabs = [];
+  });
+
+  it("does not let a parent folder name hijack commit search", () => {
+    setBackendGraph([{ sha: "bbb2222", subject: "Fix code path", an: { n: "Dev" }, refs: [] }]);
+    repoTabsCtrl.tabs = [{ path: "/Users/me/Code/GitCat", status: null, loading: false, error: null }];
+    cmdkCtrl.show();
+
+    cmdkCtrl.filter("code");
+    expect(cmdkCtrl.results.some((r: any) => r.id === "switcher:/Users/me/Code/GitCat")).toBe(false);
+    expect(cmdkCtrl.results.some((r: any) => r.type === "commit" && r.subject === "Fix code path")).toBe(true);
+
+    // A slash is an explicit path search, so the full path is fair game then.
+    cmdkCtrl.filter("users/me/code");
+    expect(cmdkCtrl.results.some((r: any) => r.id === "switcher:/Users/me/Code/GitCat")).toBe(true);
     repoTabsCtrl.tabs = [];
   });
 

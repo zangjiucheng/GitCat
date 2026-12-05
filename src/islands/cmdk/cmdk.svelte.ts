@@ -89,28 +89,35 @@ async function installGitcatCommand(): Promise<void> {
 // so each label/hint is translated with the CURRENT locale on every rebuild —
 // filter() calls this, so a language switch is reflected the next time the
 // palette filters (i.e. the next open / keystroke).
-function buildActions(): ActionItem[] {
-  // Open repositories first: with an empty query this reads as a quick
-  // switcher, and with a query the fuzzy match ranks a tab name above an
-  // action that only matched its hint. `repoTabsCtrl.tabs` is reactive state,
-  // but buildActions() runs inside filter() on every open/keystroke, so this
-  // list is always current without subscribing the palette to it.
-  const tabActions: ActionItem[] = [
-    {
-      type: "action",
-      id: "tab-switch-dashboard",
-      label: t("cmdk.switch_dashboard"),
-      hint: t("cmdk.switch_dashboard_h"),
-      run: () => repoTabsCtrl.selectDashboard(),
-    },
-    ...repoTabsCtrl.tabs.map((tab) => ({
-      type: "action" as const,
-      id: `tab-switch:${tab.path}`,
-      label: t("cmdk.switch_tab", { name: repoBasename(tab.path) }),
-      hint: tab.path,
-      run: () => void repoTabsCtrl.selectTab(tab.path),
-    })),
-  ];
+function buildActions(withSwitcher: boolean): ActionItem[] {
+  // The open-repository switcher is search-only (#264 review): it is absent
+  // from the empty-query menu on purpose. Every action pushed here consumes
+  // the CMD_CAP budget before commits are appended, so listing, say, seven
+  // open tabs with no query silently pushed every recent commit out of the
+  // palette. The tab bar already shows those tabs; this list exists to reach
+  // one by typing its name.
+  //
+  // `repoTabsCtrl.tabs` is reactive state, but buildActions() runs inside
+  // filter() on every open/keystroke, so this list is always current without
+  // subscribing the palette to it.
+  const tabActions: ActionItem[] = !withSwitcher
+    ? []
+    : [
+        {
+          type: "action",
+          id: "switcher:dashboard",
+          label: t("cmdk.switch_dashboard"),
+          hint: t("cmdk.switch_dashboard_h"),
+          run: () => repoTabsCtrl.selectDashboard(),
+        },
+        ...repoTabsCtrl.tabs.map((tab) => ({
+          type: "action" as const,
+          id: `switcher:${tab.path}`,
+          label: t("cmdk.switch_tab", { name: repoBasename(tab.path) }),
+          hint: tab.path,
+          run: () => void repoTabsCtrl.selectTab(tab.path),
+        })),
+      ];
   return [
   ...tabActions,
   { type: "action", id: "bisect", label: t("cmdk.bisect"), hint: t("cmdk.bisect_h"), run: () => openBisectEntry() },
@@ -640,8 +647,17 @@ class CmdkState {
     // lazily loaded on palette open (see show()), so they are empty until
     // listPlugins() resolves.
     const acts: ActionItem[] = [];
-    for (const a of buildActions()) {
-      if (!toks.length || matchToks((a.label + " " + a.hint).toLowerCase(), toks)) acts.push(a);
+    for (const a of buildActions(toks.length > 0)) {
+      if (a.id.startsWith("switcher:")) {
+        // Match the repository name, not its parent folders: typing "code"
+        // (as in /Users/me/Code/GitCat) must not turn Enter into a repo switch
+        // when the user meant a commit. A slash is an explicit path search,
+        // so only then does the hint join the haystack.
+        const hay = trimmed.includes("/") ? a.label + " " + a.hint : a.label;
+        if (matchToks(hay.toLowerCase(), toks)) acts.push(a);
+      } else if (!toks.length || matchToks((a.label + " " + a.hint).toLowerCase(), toks)) {
+        acts.push(a);
+      }
     }
     for (const a of pluginCommandsCtrl.actions) {
       if (!toks.length || matchToks((a.label + " " + a.hint).toLowerCase(), toks)) acts.push(a);
