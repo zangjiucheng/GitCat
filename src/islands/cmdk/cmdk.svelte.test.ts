@@ -34,6 +34,7 @@ import * as bridge from "../../legacy/bridge";
 import { defineScopes } from "../../keymap/scopedefs.ts";
 import { cmdkCtrl } from "./cmdk.svelte.ts";
 import { plumbing } from "../plumbing/plumbing.svelte.ts";
+import { repoTabsCtrl } from "../repotabs/repotabs.svelte.ts";
 
 function setBackendGraph(rows: any[]) {
   (bridge as any).G = { N: rows.length };
@@ -104,6 +105,23 @@ describe("filter", () => {
     // The pinned Dashboard is always offered as a switch target, even before
     // any repository tab has been restored.
     expect(cmdkCtrl.results.some((r: any) => r.id === "tab-switch-dashboard")).toBe(true);
+  });
+
+  it("offers Dashboard and every open repository tab as switch targets", () => {
+    setBackendGraph([]);
+    repoTabsCtrl.tabs = [
+      { path: "/Users/me/alpha", status: null, loading: false, error: null },
+      { path: "/Users/me/beta", status: null, loading: false, error: null },
+    ];
+    cmdkCtrl.show();
+    const labels = cmdkCtrl.results.filter((r: any) => r.type === "action").map((r: any) => r.label);
+    expect(labels).toContain("Switch to Dashboard");
+    expect(labels).toContain("Switch to alpha");
+    expect(labels).toContain("Switch to beta");
+
+    cmdkCtrl.filter("beta");
+    expect((cmdkCtrl.results[0] as any).id).toBe("tab-switch:/Users/me/beta");
+    repoTabsCtrl.tabs = [];
   });
 
   it("matches an action by label", () => {
