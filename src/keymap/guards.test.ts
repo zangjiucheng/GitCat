@@ -58,6 +58,18 @@ describe("noScrimOpen", () => {
   });
 });
 
+describe("noPopoverOpen", () => {
+  it("bails while either a ref popover or the shared context menu is open", () => {
+    expect(GUARDS.noPopoverOpen(ctx(null))).toBe(true);
+    document.body.innerHTML = `<div class="ref-pop"></div>`;
+    expect(GUARDS.noPopoverOpen(ctx(null))).toBe(false);
+    document.body.innerHTML = `<div class="ctxmenu-backdrop"></div>`;
+    expect(GUARDS.noPopoverOpen(ctx(null))).toBe(false);
+    document.body.innerHTML = `<div class="ctxmenu"></div>`;
+    expect(GUARDS.noPopoverOpen(ctx(null))).toBe(true);
+  });
+});
+
 describe("notInTerminal", () => {
   it("bails inside .term-drawer and nowhere else", () => {
     document.body.innerHTML = `<div class="term-drawer"><textarea id="t"></textarea></div><input id="o">`;
