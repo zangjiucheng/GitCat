@@ -9,6 +9,7 @@ import { sidebarKeys } from "./actions/sidebar.ts";
 import { detailKeys } from "./actions/detail.ts";
 import { terminalFocusOut } from "./actions/terminal.ts";
 import type { Binding } from "./types.ts";
+import { REPOSITORY_BINDINGS } from "./repositories.ts";
 
 // THE TABLE. PR 1 ships it ENTIRELY in mode:"shadow": the dispatcher matches,
 // counts (dump().shadow[id]) and does nothing. No claim, no run, no
@@ -25,6 +26,9 @@ import type { Binding } from "./types.ts";
 // in bridge.ts — adding those exports is part of the PR that makes them live.
 
 export const BINDINGS: readonly Binding[] = [
+  ...REPOSITORY_BINDINGS,
+  { id: "tabs.escape", chords: ["Escape"], scope: "repositories", dispatch: "js",
+    labelKey: "repotabs.return_to_repo", run: () => keymap.closeTopScope() ? undefined : false },
   // ── palette ────────────────────────────────────────────────────────────
   {
     id: "palette.toggle",

@@ -13,6 +13,7 @@
 import { keymap } from "./registry.ts";
 
 export function defineScopes(): void {
+  keymap.defineScope({ id: "repositories", rank: 35, modal: true, escape: "own", owner: "RepoTabs.svelte" });
   // The canvas. Bottom of the interactive stack, always reachable, and the
   // scope the vim keys will belong to from PR 3. Escape deselects, so it is
   // "own" — but it is NOT modal: the palette and the help overlay above it must

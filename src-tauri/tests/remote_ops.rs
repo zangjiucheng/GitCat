@@ -915,6 +915,26 @@ fn push_branch_to_explicit_remote_under_different_branch_name() {
 }
 
 #[test]
+fn push_branch_empty_destination_uses_local_name_on_selected_remote() {
+    for destination in ["", "   "] {
+        let (origin, local) = origin_and_clone("push_blank_destination");
+        let origin_tip = origin.rev("main");
+        let gitea = TempRepo::init_bare("push_blank_destination-gitea");
+        local.must(&["remote", "add", "gitea", &gitea.path()]);
+        let tip = local.commit("new.txt", "1\n", "selected remote");
+        let res = push_branch_core(
+            local.path(), "main".to_string(), Some("gitea".to_string()),
+            Some(destination.to_string()), OpCtx::default(),
+        );
+        assert!(res.ok, "blank destination push failed: {}", res.message);
+        assert_eq!(gitea.rev("main"), Some(tip));
+        assert_eq!(origin.rev("main"), origin_tip);
+        let up = tauri::async_runtime::block_on(current_upstream(local.path())).unwrap();
+        assert_eq!(up.as_deref(), Some("origin/main"));
+    }
+}
+
+#[test]
 fn push_branch_rejects_a_remote_name_that_looks_like_a_flag() {
     let (_origin, local) = origin_and_clone("push_branch_flag_remote");
     let res = push_branch_core(

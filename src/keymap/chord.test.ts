@@ -64,6 +64,19 @@ describe("parseChord — key classes", () => {
 });
 
 describe("matchChord — the exact four-bit mask", () => {
+  it("keeps literal Control independent of Command and requires exact modifiers", () => {
+    const tab = parseChord("Ctrl+Tab");
+    expect(matchChord(tab, ev({ key: "Tab", ctrlKey: true }))).toBe(true);
+    expect(matchChord(tab, ev({ key: "Tab", metaKey: true }))).toBe(false);
+    expect(matchChord(tab, ev({ key: "Tab", ctrlKey: true, metaKey: true }))).toBe(false);
+    expect(matchChord(tab, ev({ key: "Tab", ctrlKey: true, altKey: true }))).toBe(false);
+    expect(matchChord(tab, ev({ key: "Tab", ctrlKey: true, shiftKey: true }))).toBe(false);
+    expect(matchChord(parseChord("Ctrl+Shift+Tab"), ev({ key: "Tab", ctrlKey: true, shiftKey: true }))).toBe(true);
+    expect(formatChord(tab, "macos")).toBe("⌃Tab");
+    expect(formatChord(tab, "win")).toBe("Ctrl+Tab");
+    expect(toAccelerator(tab)).toBe("Ctrl+Tab");
+    expect(() => parseChord("Mod+Ctrl+Tab")).toThrow(/either Mod or Ctrl/);
+  });
   it("matches the chord it was parsed from", () => {
     expect(matchChord(parseChord("Mod+KeyZ"), ev({ key: "z", code: "KeyZ", metaKey: true }))).toBe(true);
     expect(matchChord(parseChord("Mod+KeyZ"), ev({ key: "z", code: "KeyZ", ctrlKey: true }))).toBe(true);

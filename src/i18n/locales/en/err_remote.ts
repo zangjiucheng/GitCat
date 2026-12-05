@@ -4,6 +4,7 @@
 // call sites in git_remote.rs / git_remote_manage.rs / submodule.rs verbatim.
 // Raw git stderr is NEVER keyed here; it passes through unchanged.
 export default {
+  local_network_hint: "{base}\nCheck your network/VPN. If this remote works in Terminal, check GitCat in System Settings → Privacy & Security → Local Network, then reopen GitCat.",
   // reset_branch_to_upstream cancelled from the jobs indicator.
   reset_cancelled: "Reset of {branch} cancelled. If anything looks half-updated, {undoKey} restores the snapshot {snapshot}.",
   reset_cancelled_locks:

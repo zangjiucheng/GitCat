@@ -263,7 +263,9 @@ fn git_error_message(path: &str, out: &GitOut) -> String {
     // explanation of *why* would just get silently cut off. The raw git
     // stderr (`base`) travels as a param, unlocalized, exactly like it does
     // in the plain-passthrough `else` arm below.
-    if is_wsl && base.contains("Permission denied") && base.contains("publickey") {
+    if cfg!(target_os = "macos") && base.contains("No route to host") {
+        ierrp("err_remote.local_network_hint", &[("base", &base)])
+    } else if is_wsl && base.contains("Permission denied") && base.contains("publickey") {
         ierrp("err_remote.ssh_publickey_wsl_hint", &[("base", &base)])
     } else if base.contains("Host key verification failed") {
         if is_wsl {
@@ -1362,13 +1364,13 @@ fn push_branch_core_inner(
             return RemoteResult::err(e);
         }
         let remote_branch = match remote_branch {
-            Some(b) => {
+            Some(b) if !b.trim().is_empty() => {
                 if let Err(e) = validate_branch_name(&b) {
                     return RemoteResult::err(e);
                 }
                 b
             }
-            None => branch.clone(),
+            _ => branch.clone(),
         };
 
         let repo = match open_repo(&path) {
@@ -1445,6 +1447,15 @@ mod tests {
     fn git_error_message_leaves_a_non_wsl_permission_error_unmodified() {
         let msg = git_error_message(r"C:\Users\jc\repo", &out("Permission denied (publickey)."));
         assert_eq!(msg, "Permission denied (publickey).", "a plain Windows-path repo must never see the WSL-specific hint");
+    }
+
+    #[test]
+    fn git_error_message_explains_macos_network_privacy_without_claiming_an_auth_failure() {
+        let raw = "ssh: connect to host 192.168.2.236 port 2222: No route to host";
+        let msg = git_error_message("/repo", &out(raw));
+        assert!(msg.contains(raw));
+        assert_eq!(msg.contains("err_remote.local_network_hint"), cfg!(target_os = "macos"));
+        assert!(!msg.contains("ssh_publickey_wsl_hint"));
     }
 
     #[test]
