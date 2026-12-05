@@ -3,11 +3,13 @@ import { SHORTCUTS } from "./shortcuts.ts";
 import { keymap } from "./registry.ts";
 import { focusPane } from "./panes.ts";
 import { workdirKeys } from "./actions/workdir.ts";
+import { jobsKeys } from "./actions/jobs.ts";
 import { canvasKeys } from "./actions/canvas.ts";
 import { sidebarKeys } from "./actions/sidebar.ts";
 import { detailKeys } from "./actions/detail.ts";
 import { terminalFocusOut } from "./actions/terminal.ts";
 import type { Binding } from "./types.ts";
+import { REPOSITORY_BINDINGS } from "./repositories.ts";
 
 // THE TABLE. PR 1 ships it ENTIRELY in mode:"shadow": the dispatcher matches,
 // counts (dump().shadow[id]) and does nothing. No claim, no run, no
@@ -24,6 +26,9 @@ import type { Binding } from "./types.ts";
 // in bridge.ts — adding those exports is part of the PR that makes them live.
 
 export const BINDINGS: readonly Binding[] = [
+  ...REPOSITORY_BINDINGS,
+  { id: "tabs.escape", chords: ["Escape"], scope: "repositories", dispatch: "js",
+    labelKey: "repotabs.return_to_repo", run: () => keymap.closeTopScope() ? undefined : false },
   // ── palette ────────────────────────────────────────────────────────────
   {
     id: "palette.toggle",
@@ -167,6 +172,20 @@ export const BINDINGS: readonly Binding[] = [
   { id: "remote.push", chords: [SHORTCUTS.push], scope: "global",
     when: ["notTextInput"], dispatch: "js", destructive: true, labelKey: "vimnav.push",
     help: { section: "sync", order: 30 }, mode: "shadow", owns: "legacy/main.ts:2206" },
+  // The running-jobs popover (#133). Live from day one — it never had a legacy
+  // listener to shadow. JS only: no menu item, so keymap_generated.rs is
+  // untouched. Declines when nothing is running (see actions/jobs.ts).
+  { id: "jobs.toggle", chords: ["Mod+Shift+KeyJ"], scope: "global",
+    when: ["notTextInput", "noScrimOpen"], dispatch: "js", labelKey: "jobs.toggle_shortcut",
+    help: { section: "sync", order: 40 },
+    run: () => jobsKeys.toggle() },
+  // The popover pushes "modal", which stops the walk before "global", so the
+  // row above cannot close what it opened. This one can, and it declines under
+  // every other modal (SyncProgress, dialogs), where the popover is not open.
+  { id: "jobs.close", chords: ["Mod+Shift+KeyJ"], scope: "modal",
+    when: ["notTextInput"], dispatch: "js", labelKey: "jobs.toggle_shortcut",
+    help: { section: "sync", order: 41, hidden: true },
+    run: () => jobsKeys.close() },
 
   // ── undo ───────────────────────────────────────────────────────────────
   // legacy/main.ts:2398-2412 is PR 0's rewrite and is already the exact-mask /
@@ -389,7 +408,8 @@ export const BINDINGS: readonly Binding[] = [
     id: "canvas.down",
     chords: ["ArrowDown"],
     scope: "graph",
-    when: ["graphHasRows", "noScrimOpen", "noPopoverOpen"],
+    // notOnSplitter: a focused panel edge resizes with its arrows (#136).
+    when: ["graphHasRows", "noScrimOpen", "noPopoverOpen", "notOnSplitter"],
     dispatch: "js",
     labelKey: "vimnav.select_next",
     help: { section: "navigate", order: 10 },
@@ -399,7 +419,7 @@ export const BINDINGS: readonly Binding[] = [
     id: "canvas.up",
     chords: ["ArrowUp"],
     scope: "graph",
-    when: ["graphHasRows", "noScrimOpen", "noPopoverOpen"],
+    when: ["graphHasRows", "noScrimOpen", "noPopoverOpen", "notOnSplitter"],
     dispatch: "js",
     labelKey: "vimnav.select_prev",
     help: { section: "navigate", order: 11 },
@@ -412,7 +432,7 @@ export const BINDINGS: readonly Binding[] = [
     id: "canvas.first",
     chords: ["Home"],
     scope: "graph",
-    when: ["graphHasRows", "noScrimOpen", "noPopoverOpen"],
+    when: ["graphHasRows", "noScrimOpen", "noPopoverOpen", "notOnSplitter"],
     dispatch: "js",
     labelKey: "vimnav.select_first",
     help: { section: "navigate", order: 12 },
@@ -424,7 +444,7 @@ export const BINDINGS: readonly Binding[] = [
     id: "canvas.last",
     chords: ["End"],
     scope: "graph",
-    when: ["graphHasRows", "noScrimOpen", "noPopoverOpen"],
+    when: ["graphHasRows", "noScrimOpen", "noPopoverOpen", "notOnSplitter"],
     dispatch: "js",
     labelKey: "vimnav.select_last",
     help: { section: "navigate", order: 13 },

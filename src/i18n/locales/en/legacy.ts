@@ -28,7 +28,10 @@ export default {
   pull_failed: "Pull failed.",
   pull_failed_reason: "Pull failed — {error}",
   pushed_demo: "Pushed (demo). にゃ〜",
+  pushed_to_demo: "Pushed to {target} (demo). にゃ〜",
   pushing: "Pushing…",
+  pushing_to: "Pushing to {target}…",
+  push_detached: "HEAD is detached — check out a branch before pushing.",
   pushed: "Pushed.",
   push_failed: "Push failed.",
   push_failed_reason: "Push failed — {error}",
@@ -48,6 +51,7 @@ export default {
   cheer_pulled_demo: "Pulled (demo). <span class=\"jp\">にゃ〜</span>",
   cheer_pulled_from_demo: "Pulled {source} (demo). <span class=\"jp\">にゃ〜</span>",
   cheer_pushed_demo: "Pushed (demo). <span class=\"jp\">にゃ〜</span>",
+  cheer_pushed_to_demo: "Pushed to {target} (demo). <span class=\"jp\">にゃ〜</span>",
   cheer_rewound: "Rewound — <b>nothing lost</b>. <span class=\"jp\">やったー♪</span>",
   cheer_rewound_kept: "Rewound — <b>kept your changes</b>. <span class=\"jp\">やったー♪</span>",
 };

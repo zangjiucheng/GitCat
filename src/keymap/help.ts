@@ -45,6 +45,7 @@ const SCOPE_TITLE: Partial<Record<ScopeId, string>> = {
   sidebar: "vimnav.scope_sidebar",
   detail: "vimnav.scope_detail",
   workdir: "vimnav.scope_workdir",
+  repositories: "repotabs.dashboard",
 };
 
 /**

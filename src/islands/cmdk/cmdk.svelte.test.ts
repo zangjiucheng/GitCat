@@ -20,6 +20,10 @@ vi.mock("../../legacy/bridge", () => ({
   select: vi.fn(),
   goToUncommitted: vi.fn(),
   toggleFocusMode: vi.fn(),
+  doFetch: vi.fn(),
+  doPull: vi.fn(),
+  doPush: vi.fn(),
+  closeRepo: vi.fn(),
   hhex: (r: number) => "hex" + r,
   msgOf: (r: number) => "demo message " + r,
   AUTHORS: [{ n: "Demo Author", e: "demo@gitcat.dev" }],
@@ -30,6 +34,7 @@ import * as bridge from "../../legacy/bridge";
 import { defineScopes } from "../../keymap/scopedefs.ts";
 import { cmdkCtrl } from "./cmdk.svelte.ts";
 import { plumbing } from "../plumbing/plumbing.svelte.ts";
+import { repoTabsCtrl } from "../repotabs/repotabs.svelte.ts";
 
 function setBackendGraph(rows: any[]) {
   (bridge as any).G = { N: rows.length };
@@ -95,8 +100,45 @@ describe("filter", () => {
     setBackendGraph([{ sha: "aaa1111", subject: "Add feature", an: { n: "Dev" }, refs: [] }]);
     cmdkCtrl.show();
     const kinds = cmdkCtrl.results.map((r: any) => r.type);
-    expect(kinds.filter((t) => t === "action").length).toBe(32);
+    expect(kinds.filter((t) => t === "action").length).toBe(43);
     expect(kinds.filter((t) => t === "commit").length).toBe(1);
+  });
+
+  it("offers Dashboard and every open repository tab as switch targets", () => {
+    setBackendGraph([]);
+    repoTabsCtrl.tabs = [
+      { path: "/Users/me/alpha", status: null, loading: false, error: null },
+      { path: "/Users/me/beta", status: null, loading: false, error: null },
+    ];
+    // Search-only: an empty palette must not spend its CMD_CAP budget on tabs
+    // and push commits out, so nothing switcher-shaped is listed up front.
+    cmdkCtrl.show();
+    expect(cmdkCtrl.results.some((r: any) => String(r.id).startsWith("switcher:"))).toBe(false);
+
+    cmdkCtrl.filter("switch");
+    const labels = cmdkCtrl.results.filter((r: any) => r.type === "action").map((r: any) => r.label);
+    expect(labels).toContain("Switch to Dashboard");
+    expect(labels).toContain("Switch to alpha");
+    expect(labels).toContain("Switch to beta");
+
+    cmdkCtrl.filter("beta");
+    expect((cmdkCtrl.results[0] as any).id).toBe("switcher:/Users/me/beta");
+    repoTabsCtrl.tabs = [];
+  });
+
+  it("does not let a parent folder name hijack commit search", () => {
+    setBackendGraph([{ sha: "bbb2222", subject: "Fix code path", an: { n: "Dev" }, refs: [] }]);
+    repoTabsCtrl.tabs = [{ path: "/Users/me/Code/GitCat", status: null, loading: false, error: null }];
+    cmdkCtrl.show();
+
+    cmdkCtrl.filter("code");
+    expect(cmdkCtrl.results.some((r: any) => r.id === "switcher:/Users/me/Code/GitCat")).toBe(false);
+    expect(cmdkCtrl.results.some((r: any) => r.type === "commit" && r.subject === "Fix code path")).toBe(true);
+
+    // A slash is an explicit path search, so the full path is fair game then.
+    cmdkCtrl.filter("users/me/code");
+    expect(cmdkCtrl.results.some((r: any) => r.id === "switcher:/Users/me/Code/GitCat")).toBe(true);
+    repoTabsCtrl.tabs = [];
   });
 
   it("matches an action by label", () => {
@@ -106,6 +148,36 @@ describe("filter", () => {
     expect(cmdkCtrl.results.length).toBe(1);
     expect((cmdkCtrl.results[0] as any).type).toBe("action");
     expect((cmdkCtrl.results[0] as any).id).toBe("bisect");
+  });
+
+  it("lists the menu bar's repo actions (#140)", () => {
+    setBackendGraph([]);
+    cmdkCtrl.show();
+    const ids = cmdkCtrl.results.map((r: any) => r.id);
+    for (const id of ["new-branch", "fetch", "push", "pull-ff", "refresh", "close-repo", "about", "toggle-theme"]) {
+      expect(ids).toContain(id);
+    }
+  });
+
+  it("runs the same bridge calls as the menu for fetch / pull / push / close (#140)", () => {
+    setBackendGraph([]);
+    cmdkCtrl.show();
+    const run = (id: string) => (cmdkCtrl.results.find((r: any) => r.id === id) as any).run();
+    run("fetch");
+    run("pull-ff");
+    run("push");
+    run("close-repo");
+    expect(bridge.doFetch).toHaveBeenCalledTimes(1);
+    expect(bridge.doPull).toHaveBeenCalledTimes(1);
+    expect(bridge.doPush).toHaveBeenCalledTimes(1);
+    expect(bridge.closeRepo).toHaveBeenCalledTimes(1);
+  });
+
+  it("finds Repositories by the word 'open' (#140)", () => {
+    setBackendGraph([]);
+    cmdkCtrl.show();
+    cmdkCtrl.filter("open repo");
+    expect((cmdkCtrl.results as any[]).map((r) => r.id)).toContain("repositories");
   });
 
   it("matches an action by hint text too", () => {

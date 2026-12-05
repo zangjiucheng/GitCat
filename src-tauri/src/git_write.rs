@@ -27,6 +27,7 @@ use git2::{BranchType, Repository};
 use serde::Serialize;
 
 use crate::i18n_err::{ierr, ierrp};
+use crate::procutil::{git_timeout, run_with, RunOptions};
 
 // ---------------------------------------------------------------------------
 // Payloads
@@ -53,20 +54,24 @@ pub struct WriteResult {
     /// dirty-tree resolution chooser" apart from "just show the plain error
     /// toast" without doing any prose-matching of its own.
     pub conflicting_files: Vec<String>,
+    /// The user cancelled the op from the jobs indicator (`submodule_update`/
+    /// `submodule_add` today): not a failure, so the UI relays `message` without
+    /// a warning. Always false for everything else.
+    pub cancelled: bool,
 }
 
 impl WriteResult {
     fn ok(message: impl Into<String>, backup_ref: Option<String>) -> Self {
-        Self { ok: true, message: message.into(), backup_ref, conflicting_files: Vec::new() }
+        Self { ok: true, message: message.into(), backup_ref, conflicting_files: Vec::new(), cancelled: false }
     }
     fn err(message: impl Into<String>) -> Self {
-        Self { ok: false, message: message.into(), backup_ref: None, conflicting_files: Vec::new() }
+        Self { ok: false, message: message.into(), backup_ref: None, conflicting_files: Vec::new(), cancelled: false }
     }
     /// `backup_ref` stays `None` like every other failure in this module
     /// (convention: an atomic git command either fully succeeds or fully
     /// no-ops, so a refused one has nothing new for Undo to point at).
     fn dirty_collision(message: impl Into<String>, files: Vec<String>) -> Self {
-        Self { ok: false, message: message.into(), backup_ref: None, conflicting_files: files }
+        Self { ok: false, message: message.into(), backup_ref: None, conflicting_files: files, cancelled: false }
     }
 }
 
@@ -155,9 +160,9 @@ fn run_git(path: &str, args: &[&str]) -> Result<GitOut, String> {
     // The LC_ALL/LANGUAGE/GIT_PAGER vars still reach git (argv `env` prefix on
     // WSL, ordinary Command::env off it), so `checkout_collision_files`'s stderr
     // parsing stays locale-stable. A strict no-op on non-WSL paths.
-    let output = crate::wsl::git_command_env(path, args, &[("LC_ALL", "C"), ("LANGUAGE", ""), ("GIT_PAGER", "cat")])
-        .output()
-        .map_err(|e| ierrp("err_workdir.could_not_run_git", &[("detail", &e.to_string())]))?;
+    let (cmd, tag) = crate::wsl::git_command_tagged(path, args, &[("LC_ALL", "C"), ("LANGUAGE", ""), ("GIT_PAGER", "cat")]);
+    let output = run_with(cmd, RunOptions { timeout: git_timeout(args), wsl: tag, ..Default::default() })
+        .map_err(|e| e.to_ierr("err_workdir.could_not_run_git"))?;
     Ok(GitOut {
         ok: output.status.success(),
         code: output.status.code(),

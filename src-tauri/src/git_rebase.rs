@@ -122,9 +122,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use git2::{Oid, Repository, Sort};
 use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Wry};
 
 use crate::i18n_err::{ierr, ierrp};
-use crate::procutil::NoConsoleWindowExt;
+use crate::procutil::{git_timeout, run_with, CancelToken, NoConsoleWindowExt, RunOptions, LOCAL_OP_TIMEOUT};
 
 // ---------------------------------------------------------------------------
 // Payload
@@ -238,9 +239,8 @@ fn git(path: &str, args: &[&str], no_editor: bool) -> Result<Out, String> {
         cmd.env("GIT_EDITOR", "true")
             .env("GIT_SEQUENCE_EDITOR", "true");
     }
-    let o = cmd
-        .output()
-        .map_err(|e| ierrp("err_history.could_not_run_git", &[("detail", &e.to_string())]))?;
+    let o = run_with(cmd, RunOptions { timeout: git_timeout(args), ..Default::default() })
+        .map_err(|e| e.to_ierr("err_history.could_not_run_git"))?;
     Ok(Out {
         ok: o.status.success(),
         code: o.status.code().unwrap_or(-1),
@@ -259,8 +259,16 @@ fn git(path: &str, args: &[&str], no_editor: bool) -> Result<Out, String> {
 /// need Linux translation to run inside the distro (a flagged phase-2 item), so
 /// an interactive rebase on a WSL repo can still churn. No-op on non-WSL paths.
 fn git_worktree(path: &str, args: &[&str], no_editor: bool) -> Result<Out, String> {
+    git_worktree_c(path, args, no_editor, None)
+}
+
+/// [`git_worktree`] with an optional [`CancelToken`]: a cancel kills git's
+/// whole process tree (in-distro too) and surfaces as `err_misc.cancelled`.
+fn git_worktree_c(path: &str, args: &[&str], no_editor: bool, cancel: Option<&CancelToken>) -> Result<Out, String> {
     let envs: &[(&str, &str)] = if no_editor { &[("GIT_EDITOR", "true"), ("GIT_SEQUENCE_EDITOR", "true")] } else { &[] };
-    let o = crate::wsl::git_command_env(path, args, envs).output().map_err(|e| ierrp("err_history.could_not_run_git", &[("detail", &e.to_string())]))?;
+    let (cmd, tag) = crate::wsl::git_command_tagged(path, args, envs);
+    let o = run_with(cmd, RunOptions { timeout: git_timeout(args), cancel: cancel.cloned(), wsl: tag, ..Default::default() })
+        .map_err(|e| e.to_ierr("err_history.could_not_run_git"))?;
     Ok(Out {
         ok: o.status.success(),
         code: o.status.code().unwrap_or(-1),
@@ -274,17 +282,17 @@ fn git_worktree(path: &str, args: &[&str], no_editor: bool) -> Result<Out, Strin
 /// precomputed-todo `cp` invocation — see that command's doc comment) rather
 /// than the blanket `no_editor` no-op. Kept as its own tiny function (not a
 /// third parameter bolted onto `git`) so every EXISTING call site's signature
-/// is completely undisturbed.
-fn git_with_env(path: &str, args: &[&str], envs: &[(&str, &str)]) -> Result<Out, String> {
+/// is completely undisturbed. Always [`LOCAL_OP_TIMEOUT`] (`rebase -i` runs
+/// hooks and possibly gpg); `cancel` kills the whole tree.
+fn git_with_env(path: &str, args: &[&str], envs: &[(&str, &str)], cancel: Option<&CancelToken>) -> Result<Out, String> {
     let mut cmd = Command::new("git");
     cmd.no_console_window();
     cmd.arg("-C").arg(path).args(args);
     for (k, v) in envs {
         cmd.env(k, v);
     }
-    let o = cmd
-        .output()
-        .map_err(|e| ierrp("err_history.could_not_run_git", &[("detail", &e.to_string())]))?;
+    let o = run_with(cmd, RunOptions { timeout: Some(LOCAL_OP_TIMEOUT), cancel: cancel.cloned(), ..Default::default() })
+        .map_err(|e| e.to_ierr("err_history.could_not_run_git"))?;
     Ok(Out {
         ok: o.status.success(),
         code: o.status.code().unwrap_or(-1),
@@ -684,8 +692,18 @@ fn classify(
 /// it onto Tauri's blocking-task thread pool instead.
 #[tauri::command]
 #[specta::specta]
-pub async fn rebase_start(path: String, onto: String) -> RebaseResult {
+pub async fn rebase_start(app: AppHandle<Wry>, path: String, onto: String) -> RebaseResult {
     crate::blocking::run_blocking(move || {
+        let label = onto.clone();
+        crate::jobs::run_job(&app, crate::jobs::JobKind::Rebase, &path.clone(), &label, || rebase_start_core(path, onto))
+    })
+    .await
+}
+
+/// The body of [`rebase_start`], cancellable when run inside its job (see
+/// `cancel_cleanup::Cancellable`). Tests call it directly.
+pub fn rebase_start_core(path: String, onto: String) -> RebaseResult {
+    {
         if let Err(e) = validate_rev(&onto) {
             return RebaseResult::error(e);
         }
@@ -724,9 +742,20 @@ pub async fn rebase_start(path: String, onto: String) -> RebaseResult {
         // own "never leave the tree in a misleading state" contract —
         // independent of what the user's global gitconfig happens to set.
         let args: Vec<&str> = vec!["rebase", "--no-autostash", "--end-of-options", &onto];
-
-        let out = match git_worktree(&path, &args, true) {
+        let job = crate::cancel_cleanup::Cancellable::arm(&path);
+        let out = match git_worktree_c(&path, &args, true, job.token().as_ref()) {
             Ok(o) => o,
+            Err(e) if crate::procutil::is_cancelled_ierr(&e) => {
+                let message = job.finish(&path, "err_history.rebase_cancelled", true, Some(backup.as_str()));
+                return RebaseResult {
+                    ok: false,
+                    state: "cancelled".into(),
+                    conflicted_files: Vec::new(),
+                    message,
+                    backup_ref: Some(backup),
+                    blocked_by_local_changes: false,
+                };
+            }
             Err(e) => {
                 return RebaseResult {
                     ok: false,
@@ -740,8 +769,7 @@ pub async fn rebase_start(path: String, onto: String) -> RebaseResult {
         };
 
         classify(&repo, &path, &out, Some(backup), &onto)
-    })
-    .await
+    }
 }
 
 /// Continue an in-progress rebase after the user resolved the conflict (files
@@ -763,8 +791,18 @@ pub async fn rebase_start(path: String, onto: String) -> RebaseResult {
 /// long as that replay took; `run_blocking` moves it off the main thread.
 #[tauri::command]
 #[specta::specta]
-pub async fn rebase_continue(path: String) -> RebaseResult {
+pub async fn rebase_continue(app: AppHandle<Wry>, path: String) -> RebaseResult {
     crate::blocking::run_blocking(move || {
+        let label = String::new();
+        crate::jobs::run_job(&app, crate::jobs::JobKind::Rebase, &path.clone(), &label, || rebase_continue_core(path))
+    })
+    .await
+}
+
+/// The body of [`rebase_continue`], cancellable when run inside its job (see
+/// `cancel_cleanup::Cancellable`). Tests call it directly.
+pub fn rebase_continue_core(path: String) -> RebaseResult {
+    {
         let repo = match crate::trust::open_repo(&path) {
             Ok(r) => r,
             Err(e) => return RebaseResult::error(ierrp("err_history.cannot_open", &[("detail", e.message())])),
@@ -779,9 +817,20 @@ pub async fn rebase_continue(path: String) -> RebaseResult {
         // Snapshot the pre-commit state. Best-effort: continue must remain
         // possible even if it can't run.
         let backup = crate::safety::snapshot(&repo).ok();
-
-        let out = match git_worktree(&path, &["rebase", "--continue"], true) {
+        let job = crate::cancel_cleanup::Cancellable::arm(&path);
+        let out = match git_worktree_c(&path, &["rebase", "--continue"], true, job.token().as_ref()) {
             Ok(o) => o,
+            Err(e) if crate::procutil::is_cancelled_ierr(&e) => {
+                let message = job.finish(&path, "err_history.rebase_continue_cancelled", false, backup.as_deref());
+                return RebaseResult {
+                    ok: false,
+                    state: "cancelled".into(),
+                    conflicted_files: Vec::new(),
+                    message,
+                    backup_ref: backup,
+                    blocked_by_local_changes: false,
+                };
+            }
             Err(e) => {
                 return RebaseResult {
                     ok: false,
@@ -795,8 +844,7 @@ pub async fn rebase_continue(path: String) -> RebaseResult {
         };
 
         classify(&repo, &path, &out, backup, &label)
-    })
-    .await
+    }
 }
 
 /// Skip the commit the rebase is currently stopped on — DROPS it from the
@@ -968,8 +1016,18 @@ pub async fn rebase_interactive_plan(path: String, onto: String) -> Result<Vec<P
 /// window for as long as the replay took; `run_blocking` moves it off.
 #[tauri::command]
 #[specta::specta]
-pub async fn rebase_interactive_start(path: String, onto: String, todo: Vec<TodoItem>) -> RebaseResult {
+pub async fn rebase_interactive_start(app: AppHandle<Wry>, path: String, onto: String, todo: Vec<TodoItem>) -> RebaseResult {
     crate::blocking::run_blocking(move || {
+        let label = onto.clone();
+        crate::jobs::run_job(&app, crate::jobs::JobKind::Rebase, &path.clone(), &label, || rebase_interactive_start_core(path, onto, todo))
+    })
+    .await
+}
+
+/// The body of [`rebase_interactive_start`], cancellable when run inside its job (see
+/// `cancel_cleanup::Cancellable`). Tests call it directly.
+pub fn rebase_interactive_start_core(path: String, onto: String, todo: Vec<TodoItem>) -> RebaseResult {
+    {
         if let Err(e) = validate_rev(&onto) {
             return RebaseResult::error(e);
         }
@@ -1072,10 +1130,12 @@ pub async fn rebase_interactive_start(path: String, onto: String, todo: Vec<Todo
         // position; there is nothing branch-name-specific about how `-i` uses it).
         let onto_oid_str = onto_oid.to_string();
         let seq_editor = format!("cp {}", shell_single_quote(&todo_path.to_string_lossy()));
+        let job = crate::cancel_cleanup::Cancellable::arm(&path);
         let out = git_with_env(
             &path,
             &["rebase", "-i", "--end-of-options", &onto_oid_str],
             &[("GIT_SEQUENCE_EDITOR", seq_editor.as_str()), ("GIT_EDITOR", "true")],
+            job.token().as_ref(),
         );
         // Best-effort cleanup, always — git has already copied the content into
         // .git/rebase-merge/git-rebase-todo by the time this invocation returns.
@@ -1083,6 +1143,17 @@ pub async fn rebase_interactive_start(path: String, onto: String, todo: Vec<Todo
 
         let out = match out {
             Ok(o) => o,
+            Err(e) if crate::procutil::is_cancelled_ierr(&e) => {
+                let message = job.finish(&path, "err_history.rebase_cancelled", true, Some(backup.as_str()));
+                return RebaseResult {
+                    ok: false,
+                    state: "cancelled".into(),
+                    conflicted_files: Vec::new(),
+                    message,
+                    backup_ref: Some(backup),
+                    blocked_by_local_changes: false,
+                };
+            }
             Err(e) => {
                 return RebaseResult {
                     ok: false,
@@ -1096,8 +1167,7 @@ pub async fn rebase_interactive_start(path: String, onto: String, todo: Vec<Todo
         };
 
         classify(&repo, &path, &out, Some(backup), &onto)
-    })
-    .await
+    }
 }
 
 /// A short, human label for the rebase target (read from

@@ -4,7 +4,7 @@ description: How to open, switch, and close repositories in GitCat — the repos
 
 # Opening a repository
 
-GitCat always works on **one repository at a time** in a given window. This page covers getting a repo open, switching between them, and pointing GitCat somewhere new.
+GitCat keeps multiple repositories open as tabs in a single window, with one repository's graph visible at a time. This page covers opening, switching and closing repositories.
 
 ## The first time
 
@@ -26,7 +26,7 @@ Any time after the first run, open the **Repositories** dashboard:
 
 The dashboard lists the repositories you've opened before (searchable), each with its current branch and status at a glance, so switching back to something you were working on is one click. To bring in a new one, use **+ Add repository…**, which opens a native folder picker.
 
-Selecting a repository loads it into the current window and takes you to its graph.
+Selecting a repository opens a tab in the current window and takes you to its graph. Opening an already-open repository selects its existing tab.
 
 ## Git identity
 
@@ -38,7 +38,7 @@ GitCat writes a per-repository identity only to that repo's `.git/config` — yo
 
 ## Closing and the empty state
 
-**File ▸ Close Repository** returns GitCat to its empty state — a clean way to step away from the current repo without quitting. From there you can open a different one exactly as above. (You never have to quit and relaunch just to point GitCat somewhere else.)
+Close a tab with its **×** button or a middle-click. Closing the selected tab activates an adjacent repository; closing the final tab shows Dashboard. **File ▸ Close Repository** also closes the current repository and activates a remaining tab when one is available.
 
 ## Submodules
 
@@ -46,7 +46,17 @@ If the open repository has submodules, a slim strip appears under the top bar. F
 
 ## Working on several repos at once
 
-To keep two repositories open side by side, use **Window ▸ New Window** (`⌘N`). Each window is fully independent — pick a different repository in each, and an operation in one never affects the other.
+Use the **+** button in the repository tab bar (`⌘T` / `Ctrl+T`) to open another repository, and drag tabs to reorder them. Each tab shows its branch, ahead/behind counts, and any uncommitted changes or conflicts. Tab order and selection are saved for the next launch.
+
+The pinned **Dashboard** tab shows tracked repositories and their current status. Search by name, path or branch, then choose **Open in tab** or **Switch to tab**. **Refresh** updates repository status without fetching from remotes.
+
+Use `Ctrl+Tab` / `Ctrl+Shift+Tab` to cycle through Dashboard and repository tabs. `⌘⌥0` / `Ctrl+Alt+0` selects Dashboard; digits 1–9 select repository tabs. You can also use `⌘⇧[` / `⌘⇧]` (`Ctrl+Shift+[` / `Ctrl+Shift+]`) when focus is outside text fields and the terminal.
+
+For a keyboard-first jump, open the command palette (`⌘K` / `Ctrl+K`) and type part of a repository name: Dashboard and each open tab appear as switch actions, and Enter jumps straight to it without cycling. The switcher only appears while searching, so the empty palette keeps its usual actions and recent commits.
+
+`⌘⇧W` / `Ctrl+Shift+W` closes the selected repository tab; `⌘W` / `Ctrl+W` keeps its native Close Window behavior. Tab shortcuts work while editing ordinary text fields, and stand aside while a dialog, palette, context menu or terminal owns the keyboard. Press **?** for the generated shortcut reference.
+
+To view repositories side by side, use **Window ▸ New Window** (`⌘N`) or a Dashboard row's **New window** action.
 
 ## Staying in sync with the outside world
 

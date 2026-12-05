@@ -1,9 +1,11 @@
+pub mod ai_resolve; // LLM Resolver: opt-in model suggestion for one conflict hunk (settings + one request per click)
 pub mod askpass; // SSH askpass helper: this same exe, re-launched, answers ssh's host-key-confirmation prompt via a native dialog — see its own module doc
 pub mod blame; // read-only line-annotation (git blame) view
 pub mod blocking; // run a repo-touching command's body off the main thread — see its own doc comment
 pub mod code_search; // Search Code: git-grep-based full-text search of the current checkout (or a chosen historical commit)
 pub mod commands;
 pub mod compare; // #49: compare two commits — net delta + the chain between them
+pub mod containment; // where a commit is: on HEAD or not, which refs contain it, and a cherry-picked copy on HEAD
 pub mod conflict;
 pub mod dashboard; // backlog #11: minimal per-repo status read for the multi-repo dashboard
 pub mod event_util; // safe cross-thread event emit (marshal to main thread) — avoids the off-thread emit()/get_webview deadlock
@@ -13,6 +15,8 @@ pub mod fsck; // backlog #13: fsck-based dangling-object recovery (list dangling
 pub mod git_pick;
 pub mod git_read;
 pub mod git_remote; // fetch / pull (ff-only) / push / force_push / push_tag
+pub mod jobs; // #133: registry of running cancellable git ops (fetch/pull/push) + jobs_list/job_cancel and job-* events
+pub mod cancel_cleanup; // #133: after a cancel, remove only the lock files OUR killed git left and --abort a merge/rebase it left half-done
 pub mod git_remote_manage; // Remote CONFIG CRUD: add/rename/set-url/remove/list (fetch/pull/push/push_tag stay in git_remote.rs — see both modules' own doc comments for why they're split)
 pub mod git_tag; // Tags: create / delete (push_tag lives in git_remote.rs — see its doc comment)
 pub mod git_write;
@@ -34,6 +38,8 @@ pub mod plumbing; // M5b: read-only object-database inspector (commit/tree/blob/
 pub mod preview; // #37: raw image/PDF blob bytes for a visual before/after diff preview
 pub mod promisor; // partial clones (`--filter=blob:none`): fetch missing blobs on demand, in one `git fetch`, before a git2 read
 pub mod procutil; // suppresses the console window Windows flashes open per subprocess spawn
+pub mod repo_format; // M0: on-disk repo format (objectFormat / refStorage / extensions) read from config, plus libgit2 extension registration
+pub mod git_version; // M0: per-executable git version, cached, with capability checks
 pub mod reflog; // M4: reflog rescue (read HEAD reflog + restore to a historical entry)
 pub mod repo_files; // backlog #14 (final item): .gitignore/.mailmap in-app editors — allow-listed repo-root file read/write
 pub mod file_manager; // row/repo context menus: hand a path to the desktop file browser, trust-gated (see its module doc)
@@ -43,6 +49,7 @@ pub mod repo_summary; // Repository Summary: git-log-derived churn/contributor/a
 pub mod rerere; // M5a: git-rerere status/toggle panel
 pub mod signature; // commit signature verdict (git's own %G? — gpg/ssh/x509) for the detail panel's badge, fetched lazily per selected commit
 pub mod safety; // provided by the Safety-Manager component (exposes snapshot(&Repository))
+pub mod safety_settings; // M0: backend-owned safety settings (<config>/com.jiucheng.gitcat/safety-settings.json), readable without a webview
 pub mod shell_env; // adopts the login shell's PATH at startup so git's helpers (gh, git-lfs, signers) resolve from a Finder/Dock launch
 pub mod submodule; // M1 status (read-only) + M2 init/update + M3 add/sync + M4 deinit/remove
 pub mod terminal; // "Open Terminal": a real PTY-backed shell embedded in GitCat's own UI
@@ -74,6 +81,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::load_graph,
         compare::commit_range_summary, // #49: two-commit compare (merge-base + ahead/behind + net delta + capped chain)
         compare::commit_range_diff,    // #49: the same range's actual per-file diff, on demand
+        containment::commit_containment, // is this commit on the current branch, which refs contain it, or a copy of it
         // Incremental graph refresh — the cheap snapshot + ancestor recompute
         // that let `reloadGraph` skip a full history re-walk when the commit
         // DAG is unchanged (checkout, branch/tag CRUD, staging).
@@ -97,6 +105,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
         safety::undo_last,
         safety::undo_last_stashing,
         safety::prune_snapshots,
+        safety_settings::safety_settings_get,
+        safety_settings::safety_settings_set,
+        safety_settings::prune_snapshots_per_policy,
         // Branch ops
         git_write::list_refs,
         // Backs the sidebar's "Auto" branch-visibility mode — which local
@@ -161,6 +172,13 @@ fn specta_builder() -> Builder<tauri::Wry> {
         // resetToUpstream).
         git_remote::reset_branch_to_upstream,
         git_remote::push,
+        // Streaming twin of push, for the progress modal (see doPush).
+        git_remote::push_stream,
+        // Running jobs (#133): list + cancel. Both only touch the in-memory
+        // registry (cancel just fires a token), so they are plain sync fns,
+        // like bisect_run_cancel.
+        jobs::jobs_list,
+        jobs::job_cancel,
         // The one sanctioned "push never forces" exception — see
         // git_remote.rs's module doc + force_push's own doc comment. The two
         // Tools-menu/⌘K entries "Force Push (Safe)" / "Force Push (Override
@@ -172,6 +190,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
         // branch-row menu's "Push…" action; the topbar Push button/doPush()
         // always targets the checked-out branch via plain `push` above.
         git_remote::push_branch,
+        git_remote::push_branch_stream,
         // Remote CONFIG CRUD (add/rename/set-url/remove/list) — a distinct,
         // local-only concern from the network sync above; see
         // git_remote_manage.rs's own doc comment for why it's a separate module.
@@ -339,6 +358,11 @@ fn specta_builder() -> Builder<tauri::Wry> {
         tool_settings::suggest_commit_msg_command,
         tool_settings::open_diff_tool,
         tool_settings::resolve_conflict_with_external_tool,
+        // LLM Resolver: an opt-in suggestion for one conflict hunk — see
+        // ai_resolve.rs's module doc for what is sent and where.
+        ai_resolve::get_ai_settings,
+        ai_resolve::set_ai_settings,
+        ai_resolve::ai_suggest_hunk,
         // PER-44: multiple named diff/merge/commit tools (list + active selection)
         tool_settings::save_named_tool,
         tool_settings::remove_named_tool,
@@ -404,10 +428,19 @@ fn specta_builder() -> Builder<tauri::Wry> {
     // emitted over the "sync-progress" event (fetch_stream/pull_stream), never a
     // command parameter, so it needs an explicit `.typ()` to reach bindings.ts.
     .typ::<git_remote::SyncProgress>()
+    // Same again for the job lifecycle events ("job-started" / "job-progress" /
+    // "job-finished", see jobs.rs). JobInfo is also jobs_list's return type, so
+    // it would be reached anyway; listed here so the three travel together.
+    .typ::<jobs::JobInfo>()
+    .typ::<jobs::JobProgress>()
+    .typ::<jobs::JobFinished>()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Before any thread can open a repository: libgit2 keeps this list in a
+    // process-global (see repo_format::register_libgit2_extensions).
+    repo_format::register_libgit2_extensions();
     let builder = specta_builder();
 
     // In dev, regenerate the TS bindings on every launch so a changed command
@@ -584,6 +617,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(watch::WatchState::default())
         .manage(git_bisect::BisectRunState::default())
+        .manage(jobs::JobRegistry::default())
         .manage(terminal::TerminalRegistry::default())
         .manage(commands::GraphLoadState::default())
         // invoke_handler is the tauri-specta equivalent of generate_handler! —
@@ -614,6 +648,16 @@ pub fn run() {
             // than orphaned as a background process once GitCat quits.
             if let tauri::RunEvent::ExitRequested { .. } = event {
                 app_handle.state::<terminal::TerminalRegistry>().kill_all();
+                // Stop every running job and give the runners a moment to kill
+                // their process trees: on Unix an in-flight git (and its ssh)
+                // would otherwise outlive the quit. Bounded: CANCEL_GRACE plus
+                // margin, and nothing at all when no job is running.
+                let done = app_handle
+                    .state::<jobs::JobRegistry>()
+                    .cancel_all_and_wait(crate::procutil::CANCEL_GRACE + std::time::Duration::from_secs(1));
+                if !done {
+                    log::warn!("quitting with jobs still running after the cancel grace");
+                }
             }
         });
 }

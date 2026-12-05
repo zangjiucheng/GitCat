@@ -91,17 +91,17 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::Write as _;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use git2::{Delta, DiffFindOptions, DiffOptions, FileMode, Patch, Repository, Status, StatusOptions};
 use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Wry};
 
 use crate::i18n_err::{ierr, ierrp};
 use crate::model::{DiffHunkRow, DiffLineRow, FileChange};
-use crate::procutil::NoConsoleWindowExt;
+use crate::procutil::{git_timeout, run_with, CancelToken, NoConsoleWindowExt, RunOptions};
 
 /// Per-file line cap for [`workdir_file_diff`], identical to commands.rs's own
 /// `MAX_LINES_PER_FILE` — kept as a private copy rather than a shared const
@@ -175,6 +175,9 @@ pub struct WorkdirResult {
     /// `pin_dropped_stash`). Recover with `git stash apply <this ref>` (or
     /// `git branch <name> <this ref>` to just inspect it).
     pub dropped_stash_ref: Option<String>,
+    /// The user cancelled the op from the jobs indicator (`commit` today): not
+    /// a failure, so the UI relays `message` without a warning.
+    pub cancelled: bool,
 }
 
 impl WorkdirResult {
@@ -186,6 +189,7 @@ impl WorkdirResult {
             backup_ref,
             backup_patch: None,
             dropped_stash_ref: None,
+            cancelled: false,
         }
     }
     /// A refusal BEFORE any snapshot was attempted (validation, precondition) —
@@ -200,6 +204,7 @@ impl WorkdirResult {
             backup_ref: None,
             backup_patch: None,
             dropped_stash_ref: None,
+            cancelled: false,
         }
     }
     /// A failure AFTER a snapshot was already sealed (the git command itself
@@ -214,6 +219,7 @@ impl WorkdirResult {
             backup_ref,
             backup_patch: None,
             dropped_stash_ref: None,
+            cancelled: false,
         }
     }
 }
@@ -242,13 +248,20 @@ struct Out {
 }
 
 fn git(path: &str, args: &[&str], no_editor: bool) -> Result<Out, String> {
+    git_c(path, args, no_editor, None)
+}
+
+/// [`git`] with an optional [`CancelToken`]: a cancel kills git's whole
+/// process tree and surfaces as `err_misc.cancelled`.
+fn git_c(path: &str, args: &[&str], no_editor: bool, cancel: Option<&CancelToken>) -> Result<Out, String> {
     let mut cmd = Command::new("git");
     cmd.no_console_window();
     cmd.arg("-C").arg(path).args(args);
     if no_editor {
         cmd.env("GIT_EDITOR", "true").env("GIT_SEQUENCE_EDITOR", "true");
     }
-    let o = cmd.output().map_err(|e| ierrp("err_workdir.could_not_run_git", &[("detail", &e.to_string())]))?;
+    let o = run_with(cmd, RunOptions { timeout: git_timeout(args), cancel: cancel.cloned(), ..Default::default() })
+        .map_err(|e| e.to_ierr("err_workdir.could_not_run_git"))?;
     Ok(Out {
         ok: o.status.success(),
         code: o.status.code().unwrap_or(-1),
@@ -269,7 +282,9 @@ fn git(path: &str, args: &[&str], no_editor: bool) -> Result<Out, String> {
 /// correctly inside the distro. A strict no-op on non-WSL paths.
 fn git_worktree(path: &str, args: &[&str], no_editor: bool) -> Result<Out, String> {
     let envs: &[(&str, &str)] = if no_editor { &[("GIT_EDITOR", "true"), ("GIT_SEQUENCE_EDITOR", "true")] } else { &[] };
-    let o = crate::wsl::git_command_env(path, args, envs).output().map_err(|e| ierrp("err_workdir.could_not_run_git", &[("detail", &e.to_string())]))?;
+    let (cmd, tag) = crate::wsl::git_command_tagged(path, args, envs);
+    let o = run_with(cmd, RunOptions { timeout: git_timeout(args), wsl: tag, ..Default::default() })
+        .map_err(|e| e.to_ierr("err_workdir.could_not_run_git"))?;
     Ok(Out {
         ok: o.status.success(),
         code: o.status.code().unwrap_or(-1),
@@ -1090,6 +1105,7 @@ fn discard_unstaged_rename(path: &str, repo: &Repository, old_path: &str, new_pa
                 backup_ref: None,
                 backup_patch: Some(backup_patch),
                 dropped_stash_ref: None,
+                cancelled: false,
             };
         }
     }
@@ -1107,6 +1123,7 @@ fn discard_unstaged_rename(path: &str, repo: &Repository, old_path: &str, new_pa
             backup_ref: None,
             backup_patch: Some(backup_patch),
             dropped_stash_ref: None,
+            cancelled: false,
         };
     }
 
@@ -1121,6 +1138,7 @@ fn discard_unstaged_rename(path: &str, repo: &Repository, old_path: &str, new_pa
             backup_ref: None,
             backup_patch: Some(backup_patch),
             dropped_stash_ref: None,
+            cancelled: false,
         },
         Ok(out) => WorkdirResult {
             ok: false,
@@ -1132,6 +1150,7 @@ fn discard_unstaged_rename(path: &str, repo: &Repository, old_path: &str, new_pa
             backup_ref: None,
             backup_patch: Some(backup_patch),
             dropped_stash_ref: None,
+            cancelled: false,
         },
         Err(e) => WorkdirResult {
             ok: false,
@@ -1143,6 +1162,7 @@ fn discard_unstaged_rename(path: &str, repo: &Repository, old_path: &str, new_pa
             backup_ref: None,
             backup_patch: Some(backup_patch),
             dropped_stash_ref: None,
+            cancelled: false,
         },
     }
 }
@@ -1226,6 +1246,7 @@ pub async fn discard_file(path: String, file: String, untracked: bool) -> Workdi
                 backup_ref: None,
                 backup_patch: Some(backup_patch),
                 dropped_stash_ref: None,
+                cancelled: false,
             },
             // The backup was already written even though the mutation itself
             // failed — keep pointing at it so nothing is orphaned/unexplained.
@@ -1236,6 +1257,7 @@ pub async fn discard_file(path: String, file: String, untracked: bool) -> Workdi
                 backup_ref: None,
                 backup_patch: Some(backup_patch),
                 dropped_stash_ref: None,
+                cancelled: false,
             },
             Err(e) => WorkdirResult {
                 ok: false,
@@ -1244,6 +1266,7 @@ pub async fn discard_file(path: String, file: String, untracked: bool) -> Workdi
                 backup_ref: None,
                 backup_patch: Some(backup_patch),
                 dropped_stash_ref: None,
+                cancelled: false,
             },
         }
     })
@@ -1823,21 +1846,14 @@ fn build_sub_patch(
 /// is dynamically constructed text, never written to disk. Same `Out`
 /// contract as every other mutation in this module.
 fn git_apply_stdin(path: &str, args: &[&str], patch: &str) -> Result<Out, String> {
-    // Routed through wsl::git_command so `git apply` runs the distro's own git on
-    // a WSL repo (Windows git would CRLF-churn / drop +x). git_command sets stdin
-    // to null and applies -C/no_console_window; override the three stdio here so
-    // we can feed the patch. Safe to route: build_sub_patch emits repo-relative
-    // a/…, b/… headers, no absolute path crosses into the distro.
-    let mut cmd = crate::wsl::git_command(path, args);
-    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| ierrp("err_workdir.could_not_run_git", &[("detail", &e.to_string())]))?;
-    child
-        .stdin
-        .take()
-        .expect("stdin was requested as piped")
-        .write_all(patch.as_bytes())
-        .map_err(|e| ierrp("err_workdir.could_not_write_patch_stdin", &[("detail", &e.to_string())]))?;
-    let o = child.wait_with_output().map_err(|e| ierrp("err_workdir.could_not_run_git", &[("detail", &e.to_string())]))?;
+    // Routed through wsl::git_command_tagged so `git apply` runs the distro's own
+    // git on a WSL repo (Windows git would CRLF-churn / drop +x). run_with pipes
+    // the patch to stdin (on its own thread) and closes it. Safe to route:
+    // build_sub_patch emits repo-relative a/…, b/… headers, no absolute path
+    // crosses into the distro.
+    let (cmd, tag) = crate::wsl::git_command_tagged(path, args, &[]);
+    let o = run_with(cmd, RunOptions { stdin: Some(patch.as_bytes().to_vec()), timeout: git_timeout(args), wsl: tag, ..Default::default() })
+        .map_err(|e| e.to_ierr("err_workdir.could_not_run_git"))?;
     Ok(Out {
         ok: o.status.success(),
         code: o.status.code().unwrap_or(-1),
@@ -1938,6 +1954,7 @@ fn apply_selected_lines(path: &str, file: &str, hunks: &[HunkSelection], dir: Li
                     backup_ref: None,
                     backup_patch: Some(backup_patch),
                     dropped_stash_ref: None,
+                    cancelled: false,
                 },
                 // The backup was already written even though the mutation
                 // itself failed — keep pointing at it, same convention as
@@ -1949,6 +1966,7 @@ fn apply_selected_lines(path: &str, file: &str, hunks: &[HunkSelection], dir: Li
                     backup_ref: None,
                     backup_patch: Some(backup_patch),
                     dropped_stash_ref: None,
+                    cancelled: false,
                 },
                 Err(e) => WorkdirResult {
                     ok: false,
@@ -1957,6 +1975,7 @@ fn apply_selected_lines(path: &str, file: &str, hunks: &[HunkSelection], dir: Li
                     backup_ref: None,
                     backup_patch: Some(backup_patch),
                     dropped_stash_ref: None,
+                    cancelled: false,
                 },
             }
         }
@@ -1985,8 +2004,18 @@ fn apply_selected_lines(path: &str, file: &str, hunks: &[HunkSelection], dir: Li
 /// fix.
 #[tauri::command]
 #[specta::specta]
-pub async fn commit(path: String, message: Option<String>, amend: Option<bool>) -> WorkdirResult {
+pub async fn commit(app: AppHandle<Wry>, path: String, message: Option<String>, amend: Option<bool>) -> WorkdirResult {
     crate::blocking::run_blocking(move || {
+        crate::jobs::run_job(&app, crate::jobs::JobKind::Commit, &path.clone(), "", || commit_core(path, message, amend))
+    })
+    .await
+}
+
+/// The body of [`commit`]. Inside a job it is cancellable: a hook or gpg
+/// that never returns can be stopped from the jobs indicator, and the lock
+/// files the killed git left are removed.
+pub fn commit_core(path: String, message: Option<String>, amend: Option<bool>) -> WorkdirResult {
+    {
         let is_amend = amend.unwrap_or(false);
         let msg = message.unwrap_or_default();
         let msg_empty = msg.trim().is_empty();
@@ -1999,9 +2028,18 @@ pub async fn commit(path: String, message: Option<String>, amend: Option<bool>) 
             Ok(r) => r,
             Err(w) => return w,
         };
-        let backup = match crate::safety::snapshot(&repo) {
-            Ok(b) => b,
-            Err(e) => return WorkdirResult::err(ierrp("err_workdir.safety_snapshot_failed", &[("detail", &e)])),
+        // An unborn HEAD (a new repo's first commit) has no history for a
+        // snapshot to pin and none for this commit to lose, so it commits
+        // without one. Amend still snapshots: with nothing to amend it fails
+        // there, before git is ever run.
+        let unborn = matches!(repo.head(), Err(e) if e.code() == git2::ErrorCode::UnbornBranch);
+        let backup = if unborn && !is_amend {
+            None
+        } else {
+            match crate::safety::snapshot(&repo) {
+                Ok(b) => Some(b),
+                Err(e) => return WorkdirResult::err(ierrp("err_workdir.safety_snapshot_failed", &[("detail", &e)])),
+            }
         };
 
         let mut args: Vec<&str> = vec!["commit"];
@@ -2020,16 +2058,24 @@ pub async fn commit(path: String, message: Option<String>, amend: Option<bool>) 
 
         // GIT_EDITOR=true set defensively (mirrors git_merge.rs's `no_editor`)
         // even though -m/--no-edit should already avoid invoking one.
-        match git(&path, &args, true) {
-            Ok(out) if out.ok => WorkdirResult::ok(
-                format!("{} (snapshot {}).", if is_amend { "Amended commit" } else { "Committed" }, short_backup(&backup)),
-                Some(backup),
-            ),
-            Ok(out) => WorkdirResult::err_with_backup(git_msg(&out), Some(backup)),
-            Err(e) => WorkdirResult::err_with_backup(e, Some(backup)),
+        let job = crate::cancel_cleanup::Cancellable::arm(&path);
+        match git_c(&path, &args, true, job.token().as_ref()) {
+            Ok(out) if out.ok => {
+                let verb = if is_amend { "Amended commit" } else { "Committed" };
+                let message = match &backup {
+                    Some(b) => format!("{verb} (snapshot {}).", short_backup(b)),
+                    None => format!("{verb}."),
+                };
+                WorkdirResult::ok(message, backup)
+            }
+            Ok(out) => WorkdirResult::err_with_backup(git_msg(&out), backup),
+            Err(e) if crate::procutil::is_cancelled_ierr(&e) => {
+                let message = job.finish(&path, "err_history.commit_cancelled", true, backup.as_deref());
+                WorkdirResult { cancelled: true, ..WorkdirResult::err_with_backup(message, backup) }
+            }
+            Err(e) => WorkdirResult::err_with_backup(e, backup),
         }
-    })
-    .await
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2269,6 +2315,7 @@ fn apply_or_pop(path: &str, index: usize, pop: bool, expected_sha: Option<String
             backup_ref: Some(backup),
             backup_patch: None,
             dropped_stash_ref: None,
+            cancelled: false,
         };
     }
 
@@ -2399,6 +2446,7 @@ pub async fn stash_drop(path: String, index: usize, expected_sha: Option<String>
                 backup_ref: Some(backup),
                 backup_patch: None,
                 dropped_stash_ref: Some(stash_pin),
+                cancelled: false,
             },
             Ok(out) => WorkdirResult::err_with_backup(git_msg(&out), Some(backup)),
             Err(e) => WorkdirResult::err_with_backup(e, Some(backup)),
@@ -2657,7 +2705,10 @@ pub async fn stash_undo_apply(path: String) -> WorkdirResult {
         if !unmerged_files(&path).is_empty() {
             return WorkdirResult::err(ierr("err_workdir.unresolved_conflicts_use_resolver"));
         }
-        let dirty = match git(&path, &["status", "--porcelain"], false) {
+        // git_worktree, unlike the other status reads: this one gates a
+        // mutation, and Windows git reports every +x file in a WSL repo as
+        // modified.
+        let dirty = match git_worktree(&path, &["status", "--porcelain"], false) {
             Ok(o) if o.ok => o.stdout,
             Ok(o) => return WorkdirResult::err(git_msg(&o)),
             Err(e) => return WorkdirResult::err(e),

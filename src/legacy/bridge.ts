@@ -20,6 +20,9 @@ export {
   resolveLang,
   registerPluginLanguages,
   Tama as tama,
+  // A cancelled op is the user's choice, not a failure: Tama relays the
+  // backend's message without a warning. Hoisted `function`, no TDZ risk.
+  relayCancelled,
   // Additive, subscribable Tama event bus (legacy/main.ts) — islands call
   // `bridge.tamaBus.subscribe(fn)` to observe the SAME event stream the mascot
   // reacts to. A mid-file `export const` in legacy/main.ts, so this live
@@ -99,6 +102,9 @@ export {
   openHelpPage,
   // Focus mode — collapse/restore both side panels (⌘\); a hoisted function too.
   toggleFocusMode,
+  // One panel at a time (#136) — hoisted functions too.
+  toggleSidebar,
+  toggleDetailPanel,
   // design-mode (plain-browser) synthetic data helpers, shared by generateGraph
   // and ⌘K's fallback index when no real repo/BACKEND is loaded.
   hhex,
@@ -133,6 +139,7 @@ export {
   doPull,
   doPullFrom,
   doPush,
+  doPushTo,
   // Settings island (src/islands/settings) calls this for its theme picker —
   // applies "system"/"light"/"dark" to the DOM AND persists via
   // settings.svelte.ts's saveSettings(), same live-re-export safety as

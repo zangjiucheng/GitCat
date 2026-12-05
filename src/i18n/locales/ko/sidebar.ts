@@ -39,6 +39,8 @@ export default {
   manage_remotes_aria: "원격 관리",
   // 태그 섹션.
   tag_actions: "태그 작업",
+  remote_actions: "원격 브랜치 작업",
+  remote_actions_named: "{name} 작업",
   tag_name_placeholder: "태그 이름…",
   tag_message_placeholder: "메시지(선택 사항 — 주석 태그)…",
   tag_target: "태그 대상",
@@ -82,6 +84,7 @@ export default {
   force_push_lease: "강제 푸시(lease 사용)…",
   force_push_override: "강제 푸시 — 원격 덮어쓰기…",
   merge_into_current: "현재 브랜치로 병합…",
+  compare_with_current: "현재 브랜치와 비교",
   rebase_onto: "현재 브랜치를 여기로 리베이스",
   interactive_rebase_onto: "여기로 인터랙티브 리베이스…",
   reset_to_upstream: "{upstream}(으)로 리셋…",

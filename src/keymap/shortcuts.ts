@@ -25,6 +25,11 @@ export const SHORTCUTS = {
   codeSearch: ACCELERATORS["code-search"],
   pickaxe: ACCELERATORS["pickaxe-search"],
   terminalFocusOut: "Shift+Escape",
+  repoNext: "Ctrl+Tab",
+  repoPrevious: "Ctrl+Shift+Tab",
+  repoNew: "Mod+KeyT",
+  repoClose: "Mod+Shift+KeyW",
+  repoDashboard: "Mod+Alt+Digit0",
 } as const;
 
 export type ShortcutName = keyof typeof SHORTCUTS;

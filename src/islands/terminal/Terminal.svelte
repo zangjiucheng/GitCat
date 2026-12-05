@@ -7,6 +7,7 @@
   import { FitAddon } from "@xterm/addon-fit";
   import "@xterm/xterm/css/xterm.css";
   import { keymap } from "@/keymap/registry.ts";
+  import { focusPane } from "@/keymap/panes.ts";
   import { shortcutLabel } from "@/keymap/label.ts";
   import type { ScopeHandle } from "@/keymap/scopes.ts";
 
@@ -87,7 +88,7 @@
     });
     // attachOutput, not a bare assignment: anything the shell said before this
     // component existed is still queued, and this is what flushes it.
-    terminalCtrl.attachOutput((bytes) => xterm?.write(bytes));
+    terminalCtrl.attachOutput((bytes) => xterm?.write(bytes), () => xterm?.reset());
 
     // Re-theme on a light/dark toggle — same "no change event exists,
     // observe the attribute directly" approach the rest of this codebase
@@ -141,33 +142,35 @@
     scope?.release();
     scope = null;
     resizeObserver?.disconnect();
-    terminalCtrl.onData = null;
+    terminalCtrl.detachOutput();
     xterm?.dispose();
   });
 
-  // A brand-new session (a fresh id, including after `restart()`) starts
-  // its view CLEAN — otherwise the new shell's output would land right
-  // after the old one's leftover scrollback, reading as one garbled session
-  // instead of two distinct ones. Opening the drawer (first spawn OR
+  // The controller resets the view BEFORE delivering a new session's bytes.
+  // A reactive reset here can run after the shell's first screen and erase it.
+  // Opening the drawer (first spawn OR
   // re-showing after `hide()`) re-fits and re-focuses — deferred a frame so
   // `fit()` measures the drawer's real, already-visible size rather than a
   // mid-transition one.
-  let lastSessionId: string | null = null;
   $effect(() => {
-    const sid = terminalCtrl.sessionId;
+    void terminalCtrl.sessionId;
     const isOpen = terminalCtrl.open;
-    if (sid && sid !== lastSessionId) {
-      xterm?.reset();
-      lastSessionId = sid;
+    if (!isOpen) {
+      if (document.activeElement?.closest(".term-drawer")) {
+        scope?.release();
+        scope = null;
+        focusPane("graph");
+      }
+      return;
     }
-    if (!sid) lastSessionId = null;
     if (isOpen) {
-      requestAnimationFrame(() => {
+      const frame = requestAnimationFrame(() => {
         if (!terminalCtrl.open || !fitAddon || !xterm) return;
         fitAddon.fit();
         terminalCtrl.resize(xterm.cols, xterm.rows);
         xterm.focus();
       });
+      return () => cancelAnimationFrame(frame);
     }
   });
 
@@ -184,10 +187,25 @@
     document.addEventListener("pointermove", onDragMove);
     document.addEventListener("pointerup", onDragEnd);
   }
+  function setTermHeight(h: number) {
+    document.documentElement.style.setProperty("--term-h", Math.max(140, Math.min(window.innerHeight * 0.8, h)) + "px");
+  }
   function onDragMove(e: PointerEvent) {
-    const dy = dragStartY - e.clientY;
-    const h = Math.max(140, Math.min(window.innerHeight * 0.8, dragStartH + dy));
-    document.documentElement.style.setProperty("--term-h", h + "px");
+    setTermHeight(dragStartH + (dragStartY - e.clientY));
+  }
+  // Keyboard resize (#136), the same steps as Splitter.svelte and the panel
+  // edges: ↑ grows the drawer, ↓ shrinks it, 8px a press or 32px with Shift;
+  // Home goes back to the stylesheet's default height.
+  function onDragKey(e: KeyboardEvent) {
+    const root = document.documentElement;
+    if (e.key === "Home") {
+      root.style.removeProperty("--term-h");
+    } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      const cur = parseFloat(getComputedStyle(root).getPropertyValue("--term-h")) || 280;
+      const step = e.shiftKey ? 32 : 8;
+      setTermHeight(cur + (e.key === "ArrowUp" ? step : -step));
+    } else return;
+    e.preventDefault();
   }
   function onDragEnd() {
     document.removeEventListener("pointermove", onDragMove);
@@ -196,7 +214,17 @@
 </script>
 
 <div class="term-drawer" class:on={terminalCtrl.open}>
-  <div class="term-drag" role="separator" aria-orientation="horizontal" onpointerdown={onDragStart}></div>
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div
+    class="term-drag"
+    role="separator"
+    aria-orientation="horizontal"
+    aria-label={t("terminal.resize_label")}
+    tabindex="0"
+    onpointerdown={onDragStart}
+    onkeydown={onDragKey}
+  ></div>
   <div class="term-head">
     <span class="term-title"><span class="term-ic" aria-hidden="true">&gt;_</span> {t("terminal.title")}</span>
     <!-- #142 asked for a way out that is "documented, discoverable". The help
@@ -212,6 +240,7 @@
       <select
         class="term-shell"
         aria-label={t("terminal.shell_picker_label")}
+        disabled={terminalCtrl.busy}
         value={terminalCtrl.shell ?? ""}
         onchange={(e) => terminalCtrl.setShell(e.currentTarget.value || null)}
       >

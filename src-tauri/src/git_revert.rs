@@ -67,9 +67,10 @@ use std::process::Command;
 
 use git2::Repository;
 use serde::Serialize;
+use tauri::{AppHandle, Wry};
 
 use crate::i18n_err::{ierr, ierrp};
-use crate::procutil::NoConsoleWindowExt;
+use crate::procutil::{git_timeout, run_with, CancelToken, NoConsoleWindowExt, RunOptions};
 
 // ---------------------------------------------------------------------------
 // Payload
@@ -161,9 +162,8 @@ fn git(path: &str, args: &[&str], no_editor: bool) -> Result<Out, String> {
         cmd.env("GIT_EDITOR", "true")
             .env("GIT_SEQUENCE_EDITOR", "true");
     }
-    let o = cmd
-        .output()
-        .map_err(|e| ierrp("err_history.could_not_run_git", &[("detail", &e.to_string())]))?;
+    let o = run_with(cmd, RunOptions { timeout: git_timeout(args), ..Default::default() })
+        .map_err(|e| e.to_ierr("err_history.could_not_run_git"))?;
     Ok(Out {
         ok: o.status.success(),
         code: o.status.code().unwrap_or(-1),
@@ -179,12 +179,20 @@ fn git(path: &str, args: &[&str], no_editor: bool) -> Result<Out, String> {
 /// Keeps LC_ALL=C/LANGUAGE="" (locale-stable stderr) plus the editor guard when
 /// `no_editor`. Args are SHAs/flags only. No-op on non-WSL paths.
 fn git_worktree(path: &str, args: &[&str], no_editor: bool) -> Result<Out, String> {
+    git_worktree_c(path, args, no_editor, None)
+}
+
+/// [`git_worktree`] with an optional [`CancelToken`]: a cancel kills git's
+/// whole process tree (in-distro too) and surfaces as `err_misc.cancelled`.
+fn git_worktree_c(path: &str, args: &[&str], no_editor: bool, cancel: Option<&CancelToken>) -> Result<Out, String> {
     let mut envs: Vec<(&str, &str)> = vec![("LC_ALL", "C"), ("LANGUAGE", "")];
     if no_editor {
         envs.push(("GIT_EDITOR", "true"));
         envs.push(("GIT_SEQUENCE_EDITOR", "true"));
     }
-    let o = crate::wsl::git_command_env(path, args, &envs).output().map_err(|e| ierrp("err_history.could_not_run_git", &[("detail", &e.to_string())]))?;
+    let (cmd, tag) = crate::wsl::git_command_tagged(path, args, &envs);
+    let o = run_with(cmd, RunOptions { timeout: git_timeout(args), cancel: cancel.cloned(), wsl: tag, ..Default::default() })
+        .map_err(|e| e.to_ierr("err_history.could_not_run_git"))?;
     Ok(Out {
         ok: o.status.success(),
         code: o.status.code().unwrap_or(-1),
@@ -384,8 +392,18 @@ fn classify(
 /// `workdir_status`'s established fix.
 #[tauri::command]
 #[specta::specta]
-pub async fn revert_start(path: String, sha: String, signoff: Option<bool>) -> RevertResult {
+pub async fn revert_start(app: AppHandle<Wry>, path: String, sha: String, signoff: Option<bool>) -> RevertResult {
     crate::blocking::run_blocking(move || {
+        let label = sha.chars().take(7).collect::<String>();
+        crate::jobs::run_job(&app, crate::jobs::JobKind::Revert, &path.clone(), &label, || revert_start_core(path, sha, signoff))
+    })
+    .await
+}
+
+/// The body of [`revert_start`], cancellable when run inside its job (see
+/// `cancel_cleanup::Cancellable`). Tests call it directly.
+pub fn revert_start_core(path: String, sha: String, signoff: Option<bool>) -> RevertResult {
+    {
         if let Err(e) = validate_sha(&sha) {
             return RevertResult::error(e);
         }
@@ -413,9 +431,20 @@ pub async fn revert_start(path: String, sha: String, signoff: Option<bool>) -> R
         args.push("--no-edit");
         args.push("--end-of-options");
         args.push(&sha);
-
-        let out = match git_worktree(&path, &args, true) {
+        let job = crate::cancel_cleanup::Cancellable::arm_tree_op(&path);
+        let out = match git_worktree_c(&path, &args, true, job.token().as_ref()) {
             Ok(o) => o,
+            Err(e) if crate::procutil::is_cancelled_ierr(&e) => {
+                let message = job.finish(&path, "err_history.revert_cancelled", true, Some(backup.as_str()));
+                return RevertResult {
+                    ok: false,
+                    state: "cancelled".into(),
+                    conflicted_files: Vec::new(),
+                    message,
+                    backup_ref: Some(backup),
+                    blocked_by_local_changes: false,
+                };
+            }
             Err(e) => {
                 return RevertResult {
                     ok: false,
@@ -429,8 +458,7 @@ pub async fn revert_start(path: String, sha: String, signoff: Option<bool>) -> R
         };
 
         classify(&repo, &path, &out, Some(backup), &sha)
-    })
-    .await
+    }
 }
 
 /// Continue an in-progress revert after the user resolved the conflict (files

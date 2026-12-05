@@ -42,6 +42,8 @@ export default {
   manage_remotes_aria: "管理远程",
   // 标签区块。
   tag_actions: "标签操作",
+  remote_actions: "远程分支操作",
+  remote_actions_named: "{name} 的操作",
   tag_name_placeholder: "标签名…",
   tag_message_placeholder: "信息(可选 —— 附注标签)…",
   tag_target: "打标签的目标",
@@ -83,6 +85,7 @@ export default {
   force_push_lease: "强制推送(带 lease)…",
   force_push_override: "强制推送 —— 覆盖远程…",
   merge_into_current: "合并到当前分支…",
+  compare_with_current: "与当前分支对比",
   rebase_onto: "将当前分支变基到此处",
   interactive_rebase_onto: "交互式变基到此处…",
   reset_to_upstream: "重置到 {upstream}…",

@@ -12,6 +12,7 @@ import { compile, dumpKeymap } from "./compile.ts";
 import { BINDINGS } from "./bindings.ts";
 import { GUARDS } from "./guards.ts";
 import type { Binding } from "./types.ts";
+import { REPOSITORY_BINDINGS } from "./repositories.ts";
 
 // `run` is part of the base now: compile refuses a LIVE js binding without one,
 // because fire() would claim the chord and do nothing with it.
@@ -50,12 +51,17 @@ describe("the real table compiles", () => {
   // The LIVE set, enumerated. Every other JS row must still be shadow, so
   // flipping one live is a visible decision in this list rather than a quiet
   // property change in a 300-line table. PR 1 shipped this list empty.
-  const LIVE = ["modal.close", "pane.graph", "pane.sidebar", "pane.detail", "workdir.commit", "workdir.amend", "workdir.stage", "workdir.unstage", "workdir.stageAll", "workdir.unstageAll", "workdir.discard", "canvas.menu", "canvas.down", "canvas.up", "canvas.first", "canvas.last", "canvas.deselect", "sidebar.filter", "sidebar.menu", "sidebar.checkout", "detail.tab", "workdir.tab", "terminal.focusOut"];
+  const LIVE = ["modal.close", "pane.graph", "pane.sidebar", "pane.detail", "workdir.commit", "workdir.amend", "workdir.stage", "workdir.unstage", "workdir.stageAll", "workdir.unstageAll", "workdir.discard", "canvas.menu", "canvas.down", "canvas.up", "canvas.first", "canvas.last", "canvas.deselect", "sidebar.filter", "sidebar.menu", "sidebar.checkout", "detail.tab", "workdir.tab", "terminal.focusOut", "jobs.toggle", "jobs.close"];
+  // The repository-tab rows are built from a table rather than written out one
+  // by one, so derive their ids from REPOSITORY_BINDINGS instead of matching
+  // the `tabs.` prefix. A future binding that merely happens to start with
+  // "tabs." must not slip into the live set unannounced.
+  const REPO_TABS = [...REPOSITORY_BINDINGS.map((r) => r.id), "tabs.escape"];
 
   it("keeps every JS binding in shadow mode except the enumerated live ones", () => {
     for (const x of BINDINGS) {
       if (x.dispatch === "accelerator") expect(x.mode, x.id).toBeUndefined();
-      else if (LIVE.includes(x.id)) expect(x.mode, x.id).toBeUndefined();
+      else if (LIVE.includes(x.id) || REPO_TABS.includes(x.id)) expect(x.mode, x.id).toBeUndefined();
       else expect(x.mode, x.id).toBe("shadow");
     }
   });
@@ -81,8 +87,8 @@ describe("the real table compiles", () => {
     // "terminal" joined when Terminal.svelte started pushing it on focusin
     // (#142) — until then the scope was DEFINED but never activated, which is
     // exactly the dead weight this rule exists to catch.
-    const PUSHED = ["modal", "workdir", "graph", "sidebar", "detail", "terminal"]; // grows as islands migrate
-    for (const id of LIVE) {
+    const PUSHED = ["modal", "workdir", "graph", "sidebar", "detail", "terminal", "repositories"];
+    for (const id of [...LIVE, ...REPOSITORY_BINDINGS.map((b) => b.id), "tabs.escape"]) {
       const x = BINDINGS.find((y) => y.id === id)!;
       expect(x, id).toBeTruthy();
       if (x.scope !== "global") expect(PUSHED, id).toContain(x.scope);
@@ -91,6 +97,11 @@ describe("the real table compiles", () => {
 });
 
 describe("registration throws", () => {
+  it("detects the Control overlap between Mod and literal Ctrl, including reserved chords", () => {
+    expect(() => compile([b({ id: "a", chords: ["Mod+Tab"] }), b({ id: "b", chords: ["Ctrl+Tab"] })], GUARDS)).toThrow(/bound twice/);
+    expect(() => compile([b({ id: "a", chords: ["Ctrl+Tab"] }), b({ id: "b", chords: ["Mod+Tab"] })], GUARDS)).toThrow(/bound twice/);
+    expect(() => compile([b({ id: "a", chords: ["Ctrl+KeyW"] })], GUARDS)).toThrow(/close_window/);
+  });
   it("rejects a duplicate binding id", () => {
     expect(() => compile([b({ id: "a" }), b({ id: "a", chords: ["Mod+KeyQ2" as never] })], GUARDS))
       .toThrow(/duplicate binding id|unrecognised/);

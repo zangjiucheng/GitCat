@@ -21,6 +21,8 @@ import { plumbing } from "./islands/plumbing/plumbing.svelte.ts";
 import SyncProgress from "./islands/syncprogress/SyncProgress.svelte";
 import PullFrom from "./islands/pullfrom/PullFrom.svelte";
 import { pullFromCtrl } from "./islands/pullfrom/pullfrom.svelte.ts";
+import PushTo from "./islands/pushto/PushTo.svelte";
+import { pushToCtrl } from "./islands/pushto/pushto.svelte.ts";
 import MainlinePicker from "./islands/mainlinepicker/MainlinePicker.svelte";
 import TamaConfirm from "./islands/tamaconfirm/TamaConfirm.svelte";
 import RepoSummary from "./islands/reposummary/RepoSummary.svelte";
@@ -41,13 +43,14 @@ import CodeSearch from "./islands/codesearch/CodeSearch.svelte";
 import { codeSearchCtrl } from "./islands/codesearch/codesearch.svelte.ts";
 import Dashboard from "./islands/dashboard/Dashboard.svelte";
 import { dashboardCtrl } from "./islands/dashboard/dashboard.svelte.ts";
+import RepoTabs from "./islands/repotabs/RepoTabs.svelte";
 import { externalToolsCtrl } from "./islands/externaltools/externaltools.svelte.ts";
 import { tamaGalleryCtrl } from "./islands/tamagallery/tamagallery.svelte.ts";
 import { bisectDrawerCtrl } from "./islands/bisectdrawer/bisectdrawer.svelte.ts";
 import { pluginPanelsCtrl } from "./islands/pluginpanels/pluginpanels.svelte.ts";
 import { mountOnFirstOpen } from "./lazyisland.svelte.ts";
 import { pluginsCtrl } from "./islands/plugins/plugins.svelte.ts";
-import { settingsCtrl, loadSettings } from "./islands/settings/settings.svelte.ts";
+import { settingsCtrl, loadSettings, syncSafetySettings } from "./islands/settings/settings.svelte.ts";
 import DanglingRecovery from "./islands/danglingrecovery/DanglingRecovery.svelte";
 import { danglingRecoveryCtrl } from "./islands/danglingrecovery/danglingrecovery.svelte.ts";
 import RepoFiles from "./islands/repofiles/RepoFiles.svelte";
@@ -74,6 +77,8 @@ import Sidebar from "./islands/sidebar/Sidebar.svelte";
 import { sidebarCtrl } from "./islands/sidebar/sidebar.svelte.ts";
 import SubmoduleNav from "./islands/submodulenav/SubmoduleNav.svelte";
 import { submoduleNavCtrl } from "./islands/submodulenav/submodulenav.svelte.ts";
+import Jobs from "./islands/jobs/Jobs.svelte";
+import { jobsCtrl } from "./islands/jobs/jobs.svelte.ts";
 import { IN_TAURI } from "./ipc/env";
 import * as bridge from "./legacy/bridge";
 import { dlog } from "./devlog";
@@ -183,12 +188,22 @@ sidebarCtrl.refresh(bridge.CUR_REPO as unknown as string);
 // themselves; this seed only puts the strip in a defined state before the first
 // of those lands.
 mount(SubmoduleNav, { target: document.getElementById("submoduleNavMount")! });
+mount(RepoTabs, { target: document.getElementById("repoTabsMount")! });
 // Handed over as-is rather than cast to `string` like the CUR_REPO reads
 // elsewhere in this file: mount runs before any repo is open (legacy/main.ts
 // starts openRepo() without awaiting it, and openRepo awaits before it assigns
 // CUR_REPO), so on a real launch this reads null. refresh() takes
 // `string | null` and resets to the empty strip for it.
 submoduleNavCtrl.refresh(bridge.CUR_REPO);
+
+// Running-jobs chip (#133), in the topbar just before Fetch/Pull/Push. Eager:
+// it renders nothing while idle, but init() must subscribe to the job events
+// at boot or a hidden or silent fetch would have no way to be cancelled.
+// init() never throws (it warns), so it is fire-and-forget.
+mount(Jobs, { target: document.getElementById("jobsMount")! });
+void jobsCtrl.init();
+// Backend-owned safety settings: migrate on first run, else adopt the backend's.
+void syncSafetySettings();
 
 // Reflog/Rerere/Plumbing: on-demand modals now (Tools menu / ⌘K — see
 // menu.rs / cmdk.svelte.ts), each opened via its own controller's show()
@@ -214,6 +229,10 @@ mount(SyncProgress, { target: document.body });
 mount(PullFrom, { target: document.body });
 document.getElementById("pullMenuBtn")?.addEventListener("click", (e) => {
   pullFromCtrl.toggleFromButton(e.currentTarget as HTMLElement);
+});
+mount(PushTo, { target: document.body });
+document.getElementById("pushMenuBtn")?.addEventListener("click", (e) => {
+  pushToCtrl.toggleFromButton(e.currentTarget as HTMLElement);
 });
 // Mainline-parent chooser — opened by resolver.startPick when the picked
 // commit is a merge (git needs `cherry-pick -m <n>`).
@@ -487,7 +506,10 @@ if (IN_TAURI) {
     lastAutoFetchAt = Date.now();
     try {
       const res = await commands.fetch(path, null);
-      if (!res.ok) console.warn("auto-fetch:", res.message);
+      // Cancelled from the jobs indicator: say so, like every other job's
+      // caller (the indicator itself stays quiet).
+      if (res.cancelled) bridge.relayCancelled(res.message);
+      else if (!res.ok) console.warn("auto-fetch:", res.message);
     } catch (e) {
       console.error("auto-fetch failed unexpectedly", e);
     }
@@ -669,6 +691,9 @@ if (IN_TAURI) {
         break;
       case "push":
         bridge.doPush();
+        break;
+      case "push-to":
+        pushToCtrl.show();
         break;
       case "refresh":
         // Same "dispatch a click on the real button" indirection as

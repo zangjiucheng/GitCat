@@ -11,11 +11,13 @@ import { commitMenuCtrl } from "../islands/commitmenu/commitmenu.svelte.ts";
 import { snapshotPreviewCtrl } from "../islands/snapshotpreview/snapshotpreview.svelte.ts";
 import { submoduleNavCtrl } from "../islands/submodulenav/submodulenav.svelte.ts";
 import { ribbonTickFracs, RIBBON_TOP_FRAC, RIBBON_BOT_FRAC, RIBBON_MIN_TICK_PX } from "./ribbon.ts";
+import { BranchTrace } from "./branchtrace.ts";
 import { displayChips } from "./reforder.ts";
 import { shouldOfferStashUndo } from "./undoflow.ts";
 import { LruCache } from "./graphcache.ts";
 import { clampResize, dragCeiling } from "./resize.ts";
 import { dashboardCtrl } from "../islands/dashboard/dashboard.svelte.ts";
+import { repoTabsCtrl } from "../islands/repotabs/repotabs.svelte.ts";
 import { contextMenuCtrl } from "../islands/contextmenu/contextmenu.svelte.ts";
 import { repoMenuItems } from "../islands/contextmenu/repoitems.ts";
 import { repoSummaryCtrl } from "../islands/reposummary/reposummary.svelte.ts";
@@ -137,6 +139,10 @@ const LABEL_MAX=220, HIGHLIGHT_MAX=4000;
 // rows, so un-merged work stands out. Gentle enough to keep the faded history
 // readable.
 const ANCESTOR_DIM_ALPHA=0.34;
+// While a branch/tag label is hovered, rows NOT in that branch's history get a
+// stronger wash than the ancestor dim, so the branch reads as one lit path.
+// BRANCH_HI_DELAY_MS keeps a pointer just passing over labels from flashing it.
+const BRANCH_HI_DIM_ALPHA=0.62, BRANCH_HI_DELAY_MS=140;
 // Right-edge gutter reserved for the sha (was the ONLY thing living there —
 // hence the old bare "96") plus the author-name preview added alongside it
 // (see draw()'s row loop / authorOf() above): 96 for the sha itself, 8px gap,
@@ -188,7 +194,7 @@ let pendingReselect=null;
 let heldRows=null;
 function setGraphStale(on){
   cv.classList.toggle("graph-stale", on);
-  if(on){ state.hoverRow=-1; showLabelTip(null); dirty=true; }
+  if(on){ state.hoverRow=-1; showLabelTip(null); setBranchHi(-1); dirty=true; }
 }
 // Forget a held swap without applying it — openRepo()/bootEmpty() replace the
 // graph wholesale themselves, so a pending same-repo swap must not outlive them.
@@ -714,7 +720,17 @@ function renderContent(st, rowLo, rowHi, strip){
   // un-merged work stands out. Skip the selected/hovered row (keep it crisp) and
   // skip entirely during bisect/drag, which own their own dimming. Absent flag
   // (demo mode / non-streaming) => nothing dimmed.
-  if(!B && !DR && BACKEND && BACKEND.rows){
+  const BH=(!B&&!DR)?branchHiNow():null;
+  if(BH){
+    const gg = rowH>=20 ? BRANCH_ROW_GAP : rowH>=13 ? 2 : rowH>=11 ? 1 : 0, bh2=Math.max(1,rowH-2*gg);
+    let hp=null;
+    for(let r=first;r<=last;r++){
+      if(BH.has(r)) continue;
+      (hp||(hp=new Path2D())).rect(0, r*rowH-st+bh+gg, W, bh2);
+    }
+    if(hp){ ctx.fillStyle=theme.bg; ctx.globalAlpha=BRANCH_HI_DIM_ALPHA; ctx.fill(hp); ctx.globalAlpha=1; }
+  }
+  else if(!B && !DR && BACKEND && BACKEND.rows){
     const gg = rowH>=20 ? BRANCH_ROW_GAP : rowH>=13 ? 2 : rowH>=11 ? 1 : 0, bh2=Math.max(1,rowH-2*gg);
     let ap=null;
     for(let r=first;r<=last;r++){
@@ -788,7 +804,7 @@ function draw(){
 // tick() forces a FULL. `bufferG` (G's object identity, reassigned on every data
 // change) is compared separately in tick().
 function bufferKeyNow(){
-  return view.renderDpr+"|"+Math.round(state.panX*100)+"|"+layout.zoom+"|"+cv.width+"|"+cv.height+"|"+bandH()+"|"+colW.graph+"|"+colW.branch+"|"+(showAllTags?1:0)+"|"+(graphTagsFirst?1:0)+"|"+graphLabelInline+"|"+refRotEpoch+"|"+themeEpoch+"|"+(bisectDrawerCtrl.active()?1:0)+"|"+bisectDrawerCtrl.cur+"|"+(state.drag?1:0)+"|"+state.selectedRow+"|"+state.hoverRow;
+  return view.renderDpr+"|"+Math.round(state.panX*100)+"|"+layout.zoom+"|"+cv.width+"|"+cv.height+"|"+bandH()+"|"+colW.graph+"|"+colW.branch+"|"+(showAllTags?1:0)+"|"+(graphTagsFirst?1:0)+"|"+graphLabelInline+"|"+refRotEpoch+"|"+themeEpoch+"|"+(bisectDrawerCtrl.active()?1:0)+"|"+bisectDrawerCtrl.cur+"|"+(state.drag?1:0)+"|"+state.selectedRow+"|"+state.hoverRow+"|"+(branchHi?branchHi.from:-1);
 }
 // True when the row-highlight fades have reached their targets — a blit copies
 // baked pixels, so a mid-animation alpha (fading a selection/hover tint in/out)
@@ -1296,6 +1312,28 @@ function showLabelTip(refs,cx,cy){ const t=$("#graphLabelTip"); if(!t) return;
     t.style.left=(cx+13)+"px"; t.style.top=(cy+15)+"px"; t.style.display="block";
   } else { t.style.display="none"; t.dataset.sig=""; }
 }
+// The hovered label's branch history (see BranchTrace): the row whose labels
+// are hovered, traced lazily as draw() asks about visible rows. Every label on a
+// row points at that row's commit, so the row is the whole key. Turning it on
+// waits BRANCH_HI_DELAY_MS; turning it off is immediate.
+let branchHi=null, branchHiSha="", branchHiTimer=0, branchHiPending=-1;
+function setBranchHi(row){
+  if(row>=0&&row===branchHiPending) return; // already waiting on this row: pointermove fires every frame
+  clearTimeout(branchHiTimer); branchHiPending=-1;
+  if(row<0){ if(branchHi){ branchHi=null; dirty=true; } return; }
+  if(branchHi&&branchHi.from===row&&branchHi.g===G) return;
+  branchHiPending=row;
+  branchHiTimer=setTimeout(()=>{ branchHiPending=-1;
+    if(G&&row<G.N&&state.hoverRow===row){ branchHi=new BranchTrace(G,row); branchHiSha=hhex(row); dirty=true; } },BRANCH_HI_DELAY_MS);
+}
+// The trace for the graph on screen — a new G (a streamed batch, a reload) is
+// re-traced from the same row while that row is still the same commit (a
+// streamed batch only appends), and dropped otherwise.
+function branchHiNow(){
+  if(!branchHi||!G) return null;
+  if(branchHi.g!==G) branchHi=(branchHi.from<G.N&&hhex(branchHi.from)===branchHiSha)?new BranchTrace(G,branchHi.from):null;
+  return branchHi;
+}
 cv.addEventListener("pointerdown",(e)=>{
   // Primary (left) button only — a right-click (button 2, or a middle-click)
   // must never arm `down`/a potential drag. Without this, right-clicking
@@ -1310,6 +1348,7 @@ cv.addEventListener("pointerdown",(e)=>{
   cv.focus(); cv.setPointerCapture(e.pointerId); const p=rel(e), g=scrollbarGeom(view.cssH,view.cssW);
   state.pointerActive=true;
   showLabelTip(null);   // a press starts a drag/select — drop the hover tooltip
+  setBranchHi(-1);
   if(g&&p.x>=g.x-4){sbDrag={grab:p.y-g.thumbY,thumbH:g.thumbH};return;}
   // Column resize: a grab on a divider begins a width drag (never a row-select /
   // scroll / cherry-pick), captured before `down` is armed below.
@@ -1351,6 +1390,7 @@ cv.addEventListener("pointermove",(e)=>{
   // pointer cursor there to hint it's clickable (right-click = checkout).
   const lbl = h ? labelAt(p.x, h.row) : null;
   showLabelTip(lbl, e.clientX, e.clientY);
+  setBranchHi(lbl ? h.row : -1);
   cv.style.cursor=dividerAt(p.x)?"col-resize":(lbl?"pointer":(h&&h.onDot?"grab":"default"));
 });
 function endPointer(e){
@@ -1386,7 +1426,7 @@ function endPointer(e){
   removeGhost(); state.drag=null; down=null; state.pointerActive=false; dirty=true;
 }
 cv.addEventListener("pointerup",endPointer); cv.addEventListener("pointercancel",endPointer);
-cv.addEventListener("pointerleave",()=>showLabelTip(null));
+cv.addEventListener("pointerleave",()=>{ showLabelTip(null); setBranchHi(-1); });
 // Double-click a commit row -> jump straight to the full-page diff popup
 // (detailCtrl.expandDiff(), the same modal .diff-file-h's own "Expand diff"
 // button already opens) instead of making that a separate, required second
@@ -1441,9 +1481,9 @@ cv.addEventListener("contextmenu",(e)=>{
   // label (kind "head" = the current branch (isCurrent), "branch" = another
   // local branch) opens the sidebar's full branch-management menu (checkout /
   // push / merge / rebase / reset / delete) at the cursor, reusing it verbatim;
-  // a REMOTE label opens the sidebar's checkout-confirm instead (see below);
-  // tags fall through, same as anywhere else on the row (the commit dot or
-  // message) → the commit menu below, unchanged.
+  // a REMOTE label opens the sidebar's remote-branch menu and a TAG label its
+  // tag menu (see below). Anywhere else on the row (the commit dot or message)
+  // → the commit menu below.
   const inGutter=layout.branchColW>0&&p.x<layout.branchColW;
   const chip=layout.branchColW>0?null:chipEntryAt(p.x,row);
   // The inline "+N" pill counts as a label surface here too — it already grows
@@ -1469,11 +1509,13 @@ cv.addEventListener("contextmenu",(e)=>{
     const br=pool.find(r=>r&&(r.kind==="branch"||r.kind==="head"));
     if(br){ sidebarCtrl.openMenuAt(br.label, br.kind==="head", null, e.clientX, e.clientY); return; }
     // A remote-tracking branch label (e.g. origin/main, upstream/3.13) → the
-    // sidebar's checkout-confirm, which creates a local branch tracking it —
-    // the same popover double-clicking (or right-clicking, or the ⋮ button
-    // on) that remote in the sidebar opens.
+    // sidebar's remote-branch menu (checkout / merge / rebase / compare /
+    // copy name), the one right-clicking that remote in the sidebar opens.
     const rem=pool.find(r=>r&&r.kind==="remote");
-    if(rem){ sidebarCtrl.openCheckoutConfirm(rem.label, true, e.clientX, e.clientY); return; }
+    if(rem){ sidebarCtrl.openRemoteMenuAt(rem.label, e.clientX, e.clientY); return; }
+    // A tag label → the sidebar's tag menu, likewise.
+    const tag=pool.find(r=>r&&r.kind==="tag");
+    if(tag){ sidebarCtrl.openTagMenuAt(tag.label, e.clientX, e.clientY); return; }
   }
   // Full oid (BACKEND.oids[row]), not the short display sha, so the menu's
   // "Copy full SHA" really copies the full hash and git ops get an unambiguous
@@ -1730,7 +1772,7 @@ class TamaMascot{
   // intentionally share one).
   static POSE={idle:"curious",sleep:"sleep",hint:"curious",thinking:"thinking",warn:"shocked",danger:"alarm",celebrate:"happy",rescue:"confident",confused:"shocked",curious:"curious",syncing:"thinking",greeting:"hero"};
   constructor(el){this.nook=el.nook;this.sprite=el.sprite;this.spriteWrap=el.spriteWrap;this.line=el.line;this.tele=el.tele;this.topToast=el.topToast;
-    this.sticky=null;this.toastT=null;this.topToastT=null;this.dwellT=null;this._animT=null;this._animDirty=false;this.reduced=matchMedia("(prefers-reduced-motion:reduce)").matches;this.set("idle");this._teleLoop();}
+    this.sticky=null;this.toastT=null;this.topToastT=null;this.topToastObs=null;this.dwellT=null;this._animT=null;this._animDirty=false;this.reduced=matchMedia("(prefers-reduced-motion:reduce)").matches;this.set("idle");this._teleLoop();}
   // Only touches the portrait's `src` when the resolved pose actually
   // changed (several states share one pose — see POSE above) — a real
   // "pop" (shrink+fade out via .swap, swap src, overshoot back in via
@@ -1797,12 +1839,33 @@ class TamaMascot{
   // is actually up, mirror the message to a toast pinned top-right ABOVE
   // everything, tinted by the current pose (failure / caution / celebrate). No
   // scrim open => the nook itself is visible, so this stays out of the way.
+  //
+  // Screen readers (#139): exactly ONE live region speaks each message. With
+  // no scrim up that's the nook (role=status). With one up, an aria-modal
+  // dialog hides the nook from assistive tech, so the toast (also role=status)
+  // takes over and the nook goes aria-live=off until the toast is gone —
+  // otherwise a reader that doesn't honour aria-modal would say it twice.
+  //
+  // Dismissal: the toast belongs to the scrim it was raised over, so closing
+  // that scrim — Escape, Cancel, a click outside — takes the toast with it,
+  // instead of leaving it floating over the now-visible nook for the rest of
+  // its dwell. A MutationObserver on just the open scrims' class attribute,
+  // live only while the toast is showing, means no extra key handler.
   _topToast(t,dwell){const el=this.topToast;if(!el)return;
-    if(!t||!document.querySelector(".scrim.on")){el.classList.remove("show");return;}
+    if(!t||!document.querySelector(".scrim.on")){this._hideTopToast();return;}
     const st=this.nook.dataset.state;
     const kind=(st==="confused"||st==="danger")?" k-warn":st==="warn"?" k-caution":st==="celebrate"?" k-good":"";
+    this.nook.setAttribute("aria-live","off");
     el.className="top-toast"+kind;el.textContent=t;el.classList.add("show");
-    clearTimeout(this.topToastT);this.topToastT=setTimeout(()=>el.classList.remove("show"),Math.max(2800,dwell||0));}
+    if(this.topToastObs) this.topToastObs.disconnect();
+    this.topToastObs=new MutationObserver(()=>{ if(!document.querySelector(".scrim.on")) this._hideTopToast(); });
+    for(const sc of document.querySelectorAll(".scrim.on")) this.topToastObs.observe(sc,{attributes:true,attributeFilter:["class"]});
+    clearTimeout(this.topToastT);this.topToastT=setTimeout(()=>this._hideTopToast(),Math.max(2800,dwell||0));}
+  _hideTopToast(){const el=this.topToast;if(!el)return;
+    clearTimeout(this.topToastT);
+    if(this.topToastObs){this.topToastObs.disconnect();this.topToastObs=null;}
+    el.classList.remove("show");
+    this.nook.setAttribute("aria-live","polite");}
   // "confused", not "warn" — this is a real operation FAILURE (every
   // call site across the app), distinct from mutation.caution's own
   // pre-mutation "warn" pose (which still calls set("warn") directly, not
@@ -1935,6 +1998,8 @@ export function setTamaPoseOverrides(overrides){
 // stray clicks on the toast/telemetry text too), no cursor hint, no menu/
 // ⌘K entry anywhere else. Resets on its own after 2.5s of no further
 // clicks, so an idle stray double-click can't silently half-arm it.
+// The one recorded exception to "everything is keyboard-reachable": see
+// docs/guide/keyboard.md, "What isn't on the keyboard" (#143).
 (function () {
   let n = 0,
     t = null;
@@ -2281,21 +2346,49 @@ function wireResizeHandle(handle,cssVar,min,max,fromFarEdge,railW,axis="x"){
     document.addEventListener("pointerup",onUp);
   }
   handle.addEventListener("pointerdown",e=>{ e.preventDefault(); beginDrag(vert?e.clientY:e.clientX); });
-  // Keyboard equivalent of the reopen-by-click path above — the handle is a
-  // real (tabindex="0" role="button") focusable control (see index.html),
-  // not just a drag target, so Enter/Space should work exactly like a plain
-  // click: reopen if collapsed, no-op otherwise. Never generates a live
-  // resize — dragged stays true so onUp's resize branch is never entered.
-  handle.addEventListener("keydown",e=>{
-    if(e.key!=="Enter"&&e.key!==" ") return;
-    e.preventDefault();
-    if(isCollapsed()){ setCollapsed(false); root.style.setProperty(cssVar, lastExpandedSize+"px"); }
-  });
-  // Programmatic collapse/expand, so the focus-mode shortcut (below) can drive
-  // the panel exactly like a drag-past-edge / click-to-reopen would.
+  // Programmatic collapse/expand, so the focus-mode shortcut (below) and the
+  // keyboard path can drive the panel exactly like a drag-past-edge /
+  // click-to-reopen would.
   function collapse(){ if(isCollapsed()) return; setCollapsed(true); root.style.setProperty(cssVar, railW+"px"); }
   function expand(){ if(!isCollapsed()) return; setCollapsed(false); root.style.setProperty(cssVar, lastExpandedSize+"px"); }
-  return { isCollapsed, collapse, expand };
+  function toggle(){ if(isCollapsed()) expand(); else collapse(); }
+  // A keyboard size change commits at once — there is no guide line to park,
+  // since each step is small — under the same rules a drag ends with.
+  function commitSize(px){
+    if(px<min){ collapse(); return; }
+    setCollapsed(false); root.style.setProperty(cssVar, px+"px"); lastExpandedSize=px;
+  }
+  // The keyboard equivalent of everything the pointer does here (#136),
+  // matching the inner Splitter.svelte's steps:
+  //   Enter/Space  toggle collapsed ↔ expanded (it used to only ever expand)
+  //   arrows       move the edge 8px (32px with Shift) along this handle's
+  //                axis, so the key points where the edge goes — ← widens the
+  //                right-hand detail panel, → widens the sidebar. Shrinking
+  //                below `min` collapses, like dragging past the edge.
+  //   Home         back to the default size (the stylesheet's value, which
+  //                its media queries already fit to the window)
+  //   End          the largest size a drag could reach
+  handle.addEventListener("keydown",e=>{
+    const back=vert?"ArrowUp":"ArrowLeft", fwd=vert?"ArrowDown":"ArrowRight";
+    if(e.key==="Enter"||e.key===" "){ e.preventDefault(); toggle(); return; }
+    if(e.key===back||e.key===fwd){
+      e.preventDefault();
+      const d=(e.key===fwd?1:-1)*(e.shiftKey?32:8);
+      const grows=fromFarEdge?d<0:d>0;
+      if(isCollapsed()){ if(grows) expand(); return; }
+      const cur=parseFloat(getComputedStyle(root).getPropertyValue(cssVar))||lastExpandedSize;
+      commitSize(clampResize(cur,d,fromFarEdge,railW,dragMax()));
+      return;
+    }
+    if(e.key==="Home"){
+      e.preventDefault();
+      root.style.removeProperty(cssVar);
+      commitSize(Math.max(min,parseFloat(getComputedStyle(root).getPropertyValue(cssVar))||min));
+      return;
+    }
+    if(e.key==="End"){ e.preventDefault(); commitSize(dragMax()); }
+  });
+  return { isCollapsed, collapse, expand, toggle };
 }
 const sidebarHandle=wireResizeHandle($("#resizeSidebar"),"--sidebar-w",180,480,false,28);
 const detailRightHandle=wireResizeHandle($("#resizeDetail"),"--detail-w",240,560,true,28);
@@ -2307,6 +2400,13 @@ const detailBottomHandle=wireResizeHandle($("#resizeDetailBottom"),"--detail-h",
 // it for the same reason the deleted focusRefFilter did: focusing an input
 // inside a collapsed panel moves focus somewhere the user cannot see.
 function expandSidebar(){ sidebarHandle?.expand?.(); }
+// The keymap/palette entry points for one panel at a time (#136) —
+// toggleFocusMode below moves both together.
+function toggleSidebar(){ sidebarHandle?.toggle?.(); }
+function toggleDetailPanel(){
+  const bottom=document.documentElement.getAttribute("data-detail-placement")==="bottom";
+  (bottom?detailBottomHandle:detailRightHandle)?.toggle?.();
+}
 function activePanelHandles(){
   const bottom=document.documentElement.getAttribute("data-detail-placement")==="bottom";
   return [sidebarHandle,bottom?detailBottomHandle:detailRightHandle].filter(Boolean);
@@ -2571,86 +2671,145 @@ document.addEventListener("keydown",e=>{
 let syncBusy=false;
 // All three buttons dim while ANY one is in flight (they share syncBusy) —
 // only the one actually clicked gets the spinner + verb-label swap.
+// The running op's own button stays clickable: it brings back the progress
+// modal if it was hidden (see syncBusyClick). The other two are disabled.
 function setSyncButtonsBusy(activeId,busyLabel){
-  ["fetchBtn","pullBtn","pullMenuBtn","pushBtn"].forEach(id=>{
+  ["fetchBtn","pullBtn","pullMenuBtn","pushBtn","pushMenuBtn"].forEach(id=>{
     const b=$("#"+id); if(!b) return;
-    b.disabled=true;
-    if(id===activeId){ b.dataset.label=b.innerHTML; b.innerHTML='<span class="spinner"></span> '+busyLabel; }
+    if(id===activeId){
+      b.dataset.label=b.innerHTML; b.innerHTML='<span class="spinner"></span> '+busyLabel;
+      b.dataset.busy=b.title; b.title=t("syncprogress.show_progress");
+    } else b.disabled=true;
   });
 }
 function clearSyncButtonsBusy(){
-  ["fetchBtn","pullBtn","pullMenuBtn","pushBtn"].forEach(id=>{
+  ["fetchBtn","pullBtn","pullMenuBtn","pushBtn","pushMenuBtn"].forEach(id=>{
     const b=$("#"+id); if(!b) return;
     b.disabled=false;
     if(b.dataset.label){ b.innerHTML=b.dataset.label; delete b.dataset.label; }
+    if(b.dataset.busy!==undefined){ b.title=b.dataset.busy; delete b.dataset.busy; }
   });
 }
+// A click on the busy button (or its shortcut) while an op runs: show its
+// hidden progress modal again rather than start a second op.
+function syncBusyClick(){ void syncProgressCtrl.reopen(); }
+// Design mode (no backend): the same progress modal, fed canned output by
+// beginDemo, so Cancel and the stalled banner can be seen in a browser too.
+async function demoSync(btnId,busyLabel,phase,onOk){
+  if(syncBusy){ syncBusyClick(); return; } syncBusy=true;
+  setSyncButtonsBusy(btnId,busyLabel);
+  try{
+    const r=await syncProgressCtrl.beginDemo(busyLabel,phase);
+    if(r.ok) onOk();
+    else if(r.cancelled){ Tama.event("mutation.cancel"); Tama.say(syncProgressCtrl.cancelNote,5000); }
+  }finally{ syncBusy=false; clearSyncButtonsBusy(); }
+}
+// A cancelled op (#133) is the user's choice, not a failure: no warn — Tama
+// just relays what the backend cleaned up (and, for pull, that Undo restores
+// the pre-pull snapshot).
+// Shared with the islands (via bridge) for every other cancellable op.
+export function relayCancelled(message){ Tama.event("mutation.cancel"); Tama.say(be(message),5000); }
+function syncCancelled(res){ relayCancelled(res.message); }
 async function doFetch(){
-  if(!IN_TAURI){ Tama.set("hint"); Tama.say(t("legacy.fetched_demo"),3200); return; }
+  if(!IN_TAURI){ await demoSync("fetchBtn",t("topbar.fetching"),"fetch",()=>{ Tama.set("hint"); Tama.say(t("legacy.fetched_demo"),3200); }); return; }
   if(!CUR_REPO){ Tama.warn(t("legacy.open_repo_first")); return; }
-  if(syncBusy) return; syncBusy=true;
+  if(syncBusy){ syncBusyClick(); return; } syncBusy=true;
   setSyncButtonsBusy("fetchBtn",t("topbar.fetching"));
   Tama.set("syncing"); Tama.say(t("legacy.fetching"));
   // Open the live-progress modal and start listening BEFORE invoking, so the
-  // first "remote: Counting objects…" segment isn't missed. fetch_stream is the
+  // first "remote: Counting objects…" segment (and the job-started event that
+  // gives the modal its Cancel target) isn't missed. fetch_stream is the
   // streaming twin of fetch (same result); the ambient auto-fetch timer and the
   // pull-with-strategy flows still use the silent, non-modal `fetch`.
-  await syncProgressCtrl.begin(t("topbar.fetching"),"fetch");
+  const repo=CUR_REPO;
+  await syncProgressCtrl.begin(t("topbar.fetching"),"fetch",repo);
   try{
-    const res=await tinvoke("fetch_stream",{path:CUR_REPO,remote:null});
-    syncProgressCtrl.settle(!!(res&&res.ok),be(res&&res.message)||"");
-    if(res&&res.ok){ await sidebarCtrl.refresh(CUR_REPO); Tama.set("hint"); Tama.say(be(res.message)||t("legacy.fetched"),3200); }
+    const res=await tinvoke("fetch_stream",{path:repo,remote:null});
+    syncProgressCtrl.settle(!!(res&&res.ok),be(res&&res.message)||"",!!(res&&res.cancelled));
+    if(res&&res.ok){ await sidebarCtrl.refresh(repo); Tama.set("hint"); Tama.say(be(res.message)||t("legacy.fetched"),3200); }
+    else if(res&&res.cancelled){ await sidebarCtrl.refresh(repo); syncCancelled(res); }
     else Tama.warn(be(res&&res.message)||t("legacy.fetch_failed"));
   }catch(e){ syncProgressCtrl.settle(false,be(String(e))); Tama.warn(t("legacy.fetch_failed_reason",{error:e})); console.error(e); }
   finally{ syncBusy=false; clearSyncButtonsBusy(); }
 }
 async function doPull(){
-  if(!IN_TAURI){ Tama.set("celebrate"); Tama.say(t("legacy.pulled_demo"),3200); cheer(t("legacy.cheer_pulled_demo"),tamaPose("happy")); return; }
+  if(!IN_TAURI){ await demoSync("pullBtn",t("topbar.pulling"),"pull",()=>{ Tama.set("celebrate"); Tama.say(t("legacy.pulled_demo"),3200); cheer(t("legacy.cheer_pulled_demo"),tamaPose("happy")); }); return; }
   if(!CUR_REPO){ Tama.warn(t("legacy.open_repo_first")); return; }
-  if(syncBusy) return; syncBusy=true;
+  if(syncBusy){ syncBusyClick(); return; } syncBusy=true;
   setSyncButtonsBusy("pullBtn",t("topbar.pulling"));
   Tama.set("syncing"); Tama.say(t("legacy.pulling"));
-  await syncProgressCtrl.begin(t("topbar.pulling"),"pull");
+  const repo=CUR_REPO;
+  await syncProgressCtrl.begin(t("topbar.pulling"),"pull",repo);
   try{
-    const res=await tinvoke("pull_stream",{path:CUR_REPO});
-    syncProgressCtrl.settle(!!(res&&res.ok),be(res&&res.message)||"");
+    const res=await tinvoke("pull_stream",{path:repo});
+    syncProgressCtrl.settle(!!(res&&res.ok),be(res&&res.message)||"",!!(res&&res.cancelled));
     if(res&&res.ok){ await reloadGraph(true); Tama.set("celebrate"); Tama.say(be(res.message)||t("legacy.pulled"),3200); cheer(be(res.message)||t("legacy.pulled"),tamaPose("happy")); }
+    // A cancel can land mid-merge; reload so the graph shows whatever state
+    // the cleanup left (normally exactly the pre-pull one).
+    else if(res&&res.cancelled){ await reloadGraph(true); syncCancelled(res); }
     else Tama.warn(be(res&&res.message)||t("legacy.pull_failed"));
   }catch(e){ syncProgressCtrl.settle(false,be(String(e))); Tama.warn(t("legacy.pull_failed_reason",{error:e})); console.error(e); }
   finally{ syncBusy=false; clearSyncButtonsBusy(); }
 }
 async function doPullFrom(remote,branch){
   const source=`${remote}/${branch}`;
-  if(!IN_TAURI){ Tama.set("celebrate"); Tama.say(t("legacy.pulled_from_demo",{source}),3200); cheer(t("legacy.cheer_pulled_from_demo",{source}),tamaPose("happy")); return; }
+  if(!IN_TAURI){ await demoSync("pullBtn",t("topbar.pulling_from",{source}),"pull",()=>{ Tama.set("celebrate"); Tama.say(t("legacy.pulled_from_demo",{source}),3200); cheer(t("legacy.cheer_pulled_from_demo",{source}),tamaPose("happy")); }); return; }
   if(!CUR_REPO){ Tama.warn(t("legacy.open_repo_first")); return; }
-  if(syncBusy) return; syncBusy=true;
+  if(syncBusy){ syncBusyClick(); return; } syncBusy=true;
   setSyncButtonsBusy("pullBtn",t("topbar.pulling"));
   Tama.set("syncing"); Tama.say(t("legacy.pulling_from",{source}));
-  await syncProgressCtrl.begin(t("topbar.pulling_from",{source}),"pull");
+  const repo=CUR_REPO;
+  await syncProgressCtrl.begin(t("topbar.pulling_from",{source}),"pull",repo);
   try{
-    const res=await tinvoke("pull_from_stream",{path:CUR_REPO,remote,branch});
-    syncProgressCtrl.settle(!!(res&&res.ok),be(res&&res.message)||"");
+    const res=await tinvoke("pull_from_stream",{path:repo,remote,branch});
+    syncProgressCtrl.settle(!!(res&&res.ok),be(res&&res.message)||"",!!(res&&res.cancelled));
     if(res&&res.ok){ await reloadGraph(true); Tama.set("celebrate"); Tama.say(be(res.message)||t("legacy.pulled"),3200); cheer(be(res.message)||t("legacy.pulled"),tamaPose("happy")); }
+    else if(res&&res.cancelled){ await reloadGraph(true); syncCancelled(res); }
     else Tama.warn(be(res&&res.message)||t("legacy.pull_failed"));
   }catch(e){ syncProgressCtrl.settle(false,be(String(e))); Tama.warn(t("legacy.pull_failed_reason",{error:e})); console.error(e); }
   finally{ syncBusy=false; clearSyncButtonsBusy(); }
 }
 async function doPush(){
-  if(!IN_TAURI){ Tama.set("celebrate"); Tama.say(t("legacy.pushed_demo"),3200); cheer(t("legacy.cheer_pushed_demo"),tamaPose("happy")); return; }
+  if(!IN_TAURI){ await demoSync("pushBtn",t("topbar.pushing"),"push",()=>{ Tama.set("celebrate"); Tama.say(t("legacy.pushed_demo"),3200); cheer(t("legacy.cheer_pushed_demo"),tamaPose("happy")); }); return; }
   if(!CUR_REPO){ Tama.warn(t("legacy.open_repo_first")); return; }
-  if(syncBusy) return; syncBusy=true;
+  if(syncBusy){ syncBusyClick(); return; } syncBusy=true;
   setSyncButtonsBusy("pushBtn",t("topbar.pushing"));
   Tama.set("syncing"); Tama.say(t("legacy.pushing"));
+  const repo=CUR_REPO;
+  await syncProgressCtrl.begin(t("topbar.pushing"),"push",repo);
   try{
-    const res=await tinvoke("push",{path:CUR_REPO});
+    const res=await tinvoke("push_stream",{path:repo});
+    syncProgressCtrl.settle(!!(res&&res.ok),be(res&&res.message)||"",!!(res&&res.cancelled));
     // reloadGraph (not just sidebarCtrl.refresh) so the graph's origin/* ref
     // label moves forward and the branch pill's ahead/behind resets — a push
     // moves the remote-tracking ref but not local HEAD, so nothing else picks
     // it up. reloadGraph's tail refreshes the sidebar too (and the incremental
-    // path keeps this cheap — no commits changed).
+    // path keeps this cheap — no commits changed). Also after a cancel: the
+    // remote may have taken the push anyway.
     if(res&&res.ok){ await reloadGraph(true); Tama.set("celebrate"); Tama.say(be(res.message)||t("legacy.pushed"),3200); cheer(be(res.message)||t("legacy.pushed"),tamaPose("happy")); }
+    else if(res&&res.cancelled){ await reloadGraph(true); syncCancelled(res); }
     else Tama.warn(be(res&&res.message)||t("legacy.push_failed"));
-  }catch(e){ Tama.warn(t("legacy.push_failed_reason",{error:e})); console.error(e); }
+  }catch(e){ syncProgressCtrl.settle(false,be(String(e))); Tama.warn(t("legacy.push_failed_reason",{error:e})); console.error(e); }
+  finally{ syncBusy=false; clearSyncButtonsBusy(); }
+}
+async function doPushTo(remote,remoteBranch){
+  const branch=sidebarCtrl.head;
+  if(!branch){ Tama.warn(t("legacy.push_detached")); return; }
+  const target=remoteBranch && remoteBranch!==branch ? `${remote}/${remoteBranch}` : `${remote}/${branch}`;
+  if(!IN_TAURI){ await demoSync("pushBtn",t("topbar.pushing_to",{target}),"push",()=>{ Tama.set("celebrate"); Tama.say(t("legacy.pushed_to_demo",{target}),3200); cheer(t("legacy.cheer_pushed_to_demo",{target}),tamaPose("happy")); }); return; }
+  if(!CUR_REPO){ Tama.warn(t("legacy.open_repo_first")); return; }
+  if(syncBusy){ syncBusyClick(); return; } syncBusy=true;
+  setSyncButtonsBusy("pushBtn",t("topbar.pushing"));
+  Tama.set("syncing"); Tama.say(t("legacy.pushing_to",{target}));
+  const repo=CUR_REPO;
+  await syncProgressCtrl.begin(t("topbar.pushing_to",{target}),"push",repo);
+  try{
+    const res=await tinvoke("push_branch_stream",{path:repo,branch,remote,remoteBranch});
+    syncProgressCtrl.settle(!!(res&&res.ok),be(res&&res.message)||"",!!(res&&res.cancelled));
+    if(res&&res.ok){ await reloadGraph(true); Tama.set("celebrate"); Tama.say(be(res.message)||t("legacy.pushed"),3200); cheer(be(res.message)||t("legacy.pushed"),tamaPose("happy")); }
+    else if(res&&res.cancelled){ await reloadGraph(true); syncCancelled(res); }
+    else Tama.warn(be(res&&res.message)||t("legacy.push_failed"));
+  }catch(e){ syncProgressCtrl.settle(false,be(String(e))); Tama.warn(t("legacy.push_failed_reason",{error:e})); console.error(e); }
   finally{ syncBusy=false; clearSyncButtonsBusy(); }
 }
 $("#fetchBtn").addEventListener("click",doFetch);
@@ -2680,12 +2839,12 @@ function armDanger(ctx){
   // nothing about WHICH one you meant. Callers can now demand "<verb> <name>".
   const phrase=ctx.phrase||ctx.name;
   const typeLabel=$("#dangerTypeLabel");
-  typeLabel.textContent="Type the "+(ctx.typeNoun||"branch name")+" ";
+  typeLabel.textContent=t("filterrepo.danger_type_prefix",{noun:ctx.typeNoun||t("filterrepo.danger_type_noun")});
   const tn=document.createElement("b"); tn.className="mono"; tn.id="dangerTypeName"; tn.textContent=phrase;
   typeLabel.appendChild(tn);
-  typeLabel.appendChild(document.createTextNode(" to "+(ctx.typeVerb||"arm the rewrite")+":"));
+  typeLabel.appendChild(document.createTextNode(t("filterrepo.danger_type_suffix",{verb:ctx.typeVerb||t("filterrepo.danger_type_verb")})));
   const inp=$("#confirmInput"); inp.placeholder=phrase; inp.value="";
-  $("#dangerGo").textContent=ctx.confirmLabel||"Confirm"; $("#dangerGo").disabled=true;
+  $("#dangerGo").textContent=ctx.confirmLabel||t("filterrepo.danger_confirm"); $("#dangerGo").disabled=true;
   openScrim("#dangerScrim"); setTimeout(()=>inp.focus(),30);
 }
 function disarmDanger(){ closeScrim("#dangerScrim"); const ci=$("#confirmInput"); if(ci) ci.value=""; const gg=$("#dangerGo"); if(gg) gg.disabled=true; dangerCtx=null; }
@@ -2699,7 +2858,7 @@ $("#dangerGo").addEventListener("click",async ()=>{
   dangerBusy=true;
   const go=$("#dangerGo"), cancel=$("#dangerCancel"), inp=$("#confirmInput");
   const label=go.textContent;
-  go.disabled=true; go.innerHTML='<span class="spinner"></span> Working…';
+  go.disabled=true; go.innerHTML='<span class="spinner"></span> '+t("filterrepo.danger_working");
   cancel.disabled=true; if(inp) inp.disabled=true;
   try{ await ctx.onConfirm(); }
   finally{
@@ -3433,6 +3592,7 @@ async function openRepo(path){
     // failure (e.g. a read-only app config dir) must never block opening the
     // repo itself.
     tinvoke("track_repo_opened",{path}).catch(e=>console.error("track_repo_opened",e));
+    repoTabsCtrl.onRepoOpened(path);
     // Runs after loadGraph() (which resets the local bisect row-model) so a
     // recovered live bisect's canvas cues aren't immediately wiped out; and
     // after the "Loaded N commits" toast so a recovery notice (if any) is the
@@ -3721,6 +3881,7 @@ function updateBranchPill(cur,locals){
     else pillAb.textContent="";
   }
   if(pillWrap) pillWrap.setAttribute("data-tip",branchPillTip(cur,curB));
+  repoTabsCtrl.syncActiveBranch(CUR_REPO, cur, locals);
 }
 async function pickRepo(){
   if(!IN_TAURI||openRepoBusy) return;
@@ -3787,12 +3948,14 @@ function bootEmpty(){
 // reset the submodule-nav strip that renders the breadcrumb).
 async function closeRepo(){
   if(!IN_TAURI||!CUR_REPO) return;
+  const closedPath=CUR_REPO;
   // #39: this window no longer shows a repo — drop its focus-registry entry so
   // `gitcat <that repo>` opens fresh rather than focusing an empty window.
   void commands.clearOpenRepo();
   await bisectCtrl.cancelIfRunning();
   bootEmpty();
   NAV_STACK.length=0;
+  await repoTabsCtrl.onRepoClosed(closedPath);
 }
 // Opens the same Repositories dashboard modal as the empty-hero's/sidebar's
 // own "Open a repository…" button (see Detail.svelte/Sidebar.svelte) rather
@@ -3872,12 +4035,28 @@ if(IN_TAURI){
     void detailCtrl.selectBySha(initialRepo, initialCommit);
     detailCtrl.expandDiff();
   }
-  else if(initialRepo){
-    openRepo(initialRepo).then(ok=>{ if(!ok) bootEmpty(); });
+  else {
+    const restored=repoTabsCtrl.restoreFromStorage();
+    if(initialRepo){
+      openRepo(initialRepo).then(ok=>{ if(!ok) bootEmpty(); });
+    }
+    else if(repoError){
+      bootEmpty(); Tama.warn(t("legacy.not_a_repo",{repo:repoError}), 6000);
+    }
+    else if(restored.dashboardActive){
+      bootEmpty();
+      repoTabsCtrl.selectDashboard();
+    }
+    else if(restored.activePath){
+      const savedPath=restored.activePath;
+      openRepo(savedPath).then(ok=>{
+        if(!ok){ repoTabsCtrl.dropTab(savedPath); bootEmpty(); repoTabsCtrl.selectDashboard(); }
+      });
+    }
+    else { bootEmpty(); }
   }
-  else { bootEmpty(); if(repoError) Tama.warn(t("legacy.not_a_repo",{repo:repoError}), 6000); }
 }
-else { loadGraph(10000); }          // plain browser (design mode): synthetic demo data
+else { repoTabsCtrl.restoreFromStorage(); loadGraph(10000); }          // plain browser (design mode): synthetic demo data
 requestAnimationFrame(tick);
 if(!IN_TAURI) setTimeout(()=>{Tama.event("snapshot.surfaced");Tama.say(t("legacy.safety_armed"),4200);},800);
 
@@ -3930,7 +4109,7 @@ function nativeMenuLabels(){
     "sub.patches":t("menu.patches"),
     "about":t("menu.about"), "open-repo":t("menu.open_repo"), "close-repo":t("menu.close_repo"),
     "new-branch":t("menu.new_branch"), "fetch":t("menu.fetch"), "pull":t("menu.pull"), "pull-from":t("menu.pull_from"),
-    "push":t("menu.push"), "refresh":t("menu.refresh"), "toggle-theme":t("menu.toggle_theme"),
+    "push":t("menu.push"), "push-to":t("menu.push_to"), "refresh":t("menu.refresh"), "toggle-theme":t("menu.toggle_theme"),
     "cmdk":t("menu.cmdk"), "code-search":t("menu.code_search"), "pickaxe-search":t("menu.pickaxe_search"),
     "bisect":t("menu.bisect"), "reflog":t("menu.reflog"), "rerere":t("menu.rerere"),
     "plumbing":t("menu.plumbing"), "repo-summary":t("menu.repo_summary"),
@@ -3964,9 +4143,9 @@ i18nEvents.addEventListener("change",()=>{
 
 function requestRedraw(){ dirty=true; }
 export { reloadGraph, cheer, highlight, resolveLang, registerPluginLanguages, Tama, TAMA_IMG, requestRedraw,
-  G, BACKEND, state, layout, view, cv, clampScroll, select, deselect, selectWorkdir, goToUncommitted, goToHead, goToOid, goToRefLabel, openHelpPage, toggleFocusMode, hhex, msgOf, AUTHORS,
+  G, BACKEND, state, layout, view, cv, clampScroll, select, deselect, selectWorkdir, goToUncommitted, goToHead, goToOid, goToRefLabel, openHelpPage, toggleFocusMode, toggleSidebar, toggleDetailPanel, hhex, msgOf, AUTHORS,
   fakeAgo, relTime, absTime, pickRepo, closeRepo, armDanger, updateBranchPill,
-  openRepo, doFetch, doPull, doPullFrom, doPush, bandH, applyThemeMode, setGraphShowAllTags, setGraphLabelPriority, setGraphLabelLayout, applyDetailPlacement, setTamaEnabled, onGraphBatch,
+  openRepo, doFetch, doPull, doPullFrom, doPush, doPushTo, bandH, applyThemeMode, setGraphShowAllTags, setGraphLabelPriority, setGraphLabelLayout, applyDetailPlacement, setTamaEnabled, onGraphBatch,
   // submodule navigation (see the "12a) SUBMODULE NAVIGATION STACK" section
   // above for the full design) — enterSubmodule/navigateToRepo are hoisted
   // `function` declarations, so no TDZ risk (same reasoning as

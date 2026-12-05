@@ -69,11 +69,26 @@ async commitRangeSummary(path: string, a: string, b: string) : Promise<Result<Ra
  * no per-file patches), while this builds a `Patch` per file and is only
  * asked for when the user actually opens the diff.
  * 
- * JS: `commands.commitRangeDiff(path, a, b)` -> `Result<RangeDiff, string>`.
+ * JS: `commands.commitRangeDiff(path, a, b, sinceFork)` -> `Result<RangeDiff, string>`.
+ * 
+ * `since_fork` asks for merge base → `to` instead of tip to tip. It is
+ * ignored where it would mean nothing: a linear pair (the merge base IS
+ * `from`) and unrelated histories (there is no merge base).
  */
-async commitRangeDiff(path: string, a: string, b: string) : Promise<Result<RangeDiff, string>> {
+async commitRangeDiff(path: string, a: string, b: string, sinceFork: boolean) : Promise<Result<RangeDiff, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("commit_range_diff", { path, a, b }) };
+    return { status: "ok", data: await TAURI_INVOKE("commit_range_diff", { path, a, b, sinceFork }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * JS: `commands.commitContainment(path, sha)` -> `Result<Containment, string>`.
+ */
+async commitContainment(path: string, sha: string) : Promise<Result<Containment, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("commit_containment", { path, sha }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -351,6 +366,38 @@ async undoLastStashing(path: string) : Promise<Result<UndoResult, string>> {
 async pruneSnapshots(path: string, mode: string, count: number, days: number) : Promise<Result<number, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("prune_snapshots", { path, mode, count, days }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * JS: `commands.safetySettingsGet()`.
+ */
+async safetySettingsGet() : Promise<SafetySettingsState> {
+    return await TAURI_INVOKE("safety_settings_get");
+},
+/**
+ * Store `settings` (normalized) and return what was stored.
+ * JS: `commands.safetySettingsSet(settings)`.
+ */
+async safetySettingsSet(settings: SafetySettings) : Promise<Result<SafetySettings, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("safety_settings_set", { settings }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Prune `path`'s safety snapshots by the STORED retention policy — the
+ * backend reads the policy itself rather than taking it from the caller, as
+ * a headless process will. "off" prunes nothing.
+ * JS: `commands.pruneSnapshotsPerPolicy(path)`.
+ */
+async pruneSnapshotsPerPolicy(path: string) : Promise<Result<number, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("prune_snapshots_per_policy", { path }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -928,6 +975,9 @@ async stashConflictContinue(path: string) : Promise<StashResolveResult> {
  * Update remote-tracking refs. `remote` fetches just that one remote;
  * omitted, it fetches every configured remote (`--all`). Always `--prune`s
  * stale remote-tracking branches that no longer exist on the remote.
+ * Registered as a background job (the auto-fetch timer and the
+ * pull-with-strategy flows call this), so it can be cancelled from the jobs
+ * list like any other.
  * JS call: `invoke("fetch", { path, remote? })`.
  * 
  * BUG FIX: was a plain (non-async) `fn` — per `blocking.rs`'s own doc
@@ -944,7 +994,7 @@ async fetch(path: string, remote: string | null) : Promise<RemoteResult> {
 /**
  * Fast-forward the current branch to its upstream (`git pull --ff-only`).
  * Refuses (git's own message) rather than merging/rebasing on divergence —
- * see module doc for why.
+ * see module doc for why. A background job, like `fetch`.
  * JS call: `invoke("pull", { path })`.
  * 
  * BUG FIX: was a plain (non-async) `fn` — per `blocking.rs`'s own doc
@@ -960,8 +1010,8 @@ async pull(path: string) : Promise<RemoteResult> {
 /**
  * One-off fast-forward pull from an explicit `<remote>` and `<branch>` into
  * the current branch (`git pull --ff-only --end-of-options <remote> <branch>`),
- * without modifying the current branch's configured upstream. Takes the same
- * pre-op safety snapshot as [`pull`] and refuses on divergence.
+ * without modifying the current branch's configured upstream. A background
+ * job, like [`pull`].
  * JS call: `invoke("pull_from", { path, remote, branch })`.
  */
 async pullFrom(path: string, remote: string, branch: string) : Promise<RemoteResult> {
@@ -984,17 +1034,12 @@ async runGitMaintenance(path: string) : Promise<Result<null, string>> {
 /**
  * Streaming twin of [`fetch`]: identical behaviour (same validation, args,
  * success message, and `git_error_message` failure path), but forces
- * `--progress` so git writes transfer progress to stderr, reads it live via
- * `run_git_streaming`, and emits each segment as a `"sync-progress"` event so
- * the frontend's progress modal can show what git is doing. `fetch` (silent,
- * used by the ambient auto-fetch timer and the pull-with-strategy flows) is
- * left in place; only the user-initiated topbar/menu Fetch calls this one.
- * 
- * FOLLOW-UP: no process-kill cancel yet — the modal is dismissable and the op
- * runs to completion in the background (`fetch` only moves remote-tracking
- * refs, so a background finish is harmless). A real cancel would need a shared
- * `Child` handle + a `sync_cancel` command (mirroring `bisect_run_cancel`), and
- * killing `wsl.exe` doesn't reliably kill the inner git on the WSL path.
+ * `--progress`, emits each stderr segment as a `"sync-progress"` event for
+ * the frontend's progress modal, and reports a stall (no output for
+ * `NETWORK_STALL`) through `"job-progress"`. A foreground job: the modal's
+ * Cancel (or Escape) calls `job_cancel` on it. `fetch` (silent) is left in
+ * place for the ambient auto-fetch timer and the pull-with-strategy flows;
+ * only the user-initiated topbar/menu Fetch calls this one.
  * JS call: `invoke("fetch_stream", { path, remote? })`.
  */
 async fetchStream(path: string, remote: string | null) : Promise<RemoteResult> {
@@ -1004,11 +1049,10 @@ async fetchStream(path: string, remote: string | null) : Promise<RemoteResult> {
  * Streaming twin of [`pull`]: identical behaviour — takes the SAME pre-op
  * safety snapshot, stays `--ff-only`, returns the same `backup_ref`, and routes
  * failures through the same `git_error_message` — but forces `--progress` (git
- * pull forwards it to the underlying fetch) and streams stderr via
- * `run_git_streaming`, emitting `"sync-progress"` events for the modal. The
- * ff-only merge summary ("Already up to date." / "Updating …") still lands on
- * stdout, which is captured intact, so the success-message parse below is
- * unchanged. See `fetch_stream` for the (deferred) cancellation rationale.
+ * pull forwards it to the underlying fetch), emits `"sync-progress"` events for
+ * the modal and reports stalls, as `fetch_stream` does. The ff-only merge
+ * summary ("Already up to date." / "Updating …") still lands on stdout, which
+ * is captured intact, so the success-message parse is unchanged.
  * JS call: `invoke("pull_stream", { path })`.
  */
 async pullStream(path: string) : Promise<RemoteResult> {
@@ -1017,8 +1061,8 @@ async pullStream(path: string) : Promise<RemoteResult> {
 /**
  * Streaming twin of [`pull_from`]: identical behaviour — snapshots first,
  * stays `--ff-only`, leaves the current branch's upstream untouched — but
- * forces `--progress` and emits `"sync-progress"` events (phase `"pull"`)
- * for the live-progress modal.
+ * forces `--progress`, emits `"sync-progress"` events (phase `"pull"`), and
+ * reports stalls for the live-progress modal.
  * JS call: `invoke("pull_from_stream", { path, remote, branch })`.
  */
 async pullFromStream(path: string, remote: string, branch: string) : Promise<RemoteResult> {
@@ -1089,6 +1133,7 @@ async resetBranchToUpstream(path: string, branch: string) : Promise<RemoteResult
  * Push the current branch. Publishes to "origin" with `--set-upstream` when
  * it has no configured upstream yet; otherwise a plain `git push`. Never
  * force-pushes — a non-fast-forward rejection surfaces git's own message.
+ * A background job, like `fetch`.
  * JS call: `invoke("push", { path })`.
  * 
  * BUG FIX: was a plain (non-async) `fn` — per `blocking.rs`'s own doc
@@ -1100,6 +1145,32 @@ async resetBranchToUpstream(path: string, branch: string) : Promise<RemoteResult
  */
 async push(path: string) : Promise<RemoteResult> {
     return await TAURI_INVOKE("push", { path });
+},
+/**
+ * Streaming twin of [`push`]: identical behaviour and arguments, plus
+ * `--progress`, `"sync-progress"` events and stall reporting exactly as
+ * `fetch_stream` does — the topbar Push shows the same progress modal (with
+ * the same Cancel) as Fetch and Pull.
+ * JS call: `invoke("push_stream", { path })`.
+ */
+async pushStream(path: string) : Promise<RemoteResult> {
+    return await TAURI_INVOKE("push_stream", { path });
+},
+/**
+ * Every running job in this window, ascending by id.
+ * JS: invoke("jobs_list").
+ */
+async jobsList() : Promise<JobInfo[]> {
+    return await TAURI_INVOKE("jobs_list");
+},
+/**
+ * Ask a running job to stop. `false` means it was already gone (it finished
+ * between the user's click and this call) — benign, its own result is on the
+ * way. Plain sync fn: it only flips a flag, like `bisect_run_cancel`.
+ * JS: invoke("job_cancel", { id }).
+ */
+async jobCancel(id: number) : Promise<boolean> {
+    return await TAURI_INVOKE("job_cancel", { id });
 },
 /**
  * The ONE sanctioned exception to this module's "never force" rule (see
@@ -1223,6 +1294,17 @@ async forcePush(path: string, lease: boolean) : Promise<RemoteResult> {
  */
 async pushBranch(path: string, branch: string, remote: string | null, remoteBranch: string | null) : Promise<RemoteResult> {
     return await TAURI_INVOKE("push_branch", { path, branch, remote, remoteBranch });
+},
+/**
+ * Streaming twin of [`push_branch`]: identical behaviour — validates names,
+ * preserves any existing upstream when pushing to a secondary remote — but
+ * forces `--progress`, emits `"sync-progress"` events (phase `"push"`), and
+ * reports stalls for the live-progress modal (used by the topbar Push to…
+ * dropdown).
+ * JS call: `invoke("push_branch_stream", { path, branch, remote?, remoteBranch? })`.
+ */
+async pushBranchStream(path: string, branch: string, remote: string | null, remoteBranch: string | null) : Promise<RemoteResult> {
+    return await TAURI_INVOKE("push_branch_stream", { path, branch, remote, remoteBranch });
 },
 /**
  * List every configured remote (name + fetch url + distinct push url, if
@@ -3066,6 +3148,39 @@ async resolveConflictWithExternalTool(path: string, file: string) : Promise<Reso
     return await TAURI_INVOKE("resolve_conflict_with_external_tool", { path, file });
 },
 /**
+ * JS: `commands.getAiSettings()`.
+ */
+async getAiSettings() : Promise<Result<AiSettingsView, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_ai_settings") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * JS: `commands.setAiSettings(enabled, provider, model, baseUrl, apiKey)`.
+ */
+async setAiSettings(enabled: boolean, provider: AiProvider, model: string, baseUrl: string, apiKey: string | null) : Promise<Result<AiSettingsView, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_ai_settings", { enabled, provider, model, baseUrl, apiKey }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * JS: `commands.aiSuggestHunk(path, file, hunkIndex, locale)`.
+ */
+async aiSuggestHunk(path: string, file: string, hunkIndex: number, locale: string) : Promise<Result<AiSuggestion, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("ai_suggest_hunk", { path, file, hunkIndex, locale }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Add a new named tool, or update an existing one with the same `id` (upsert).
  * JS: `commands.saveNamedTool(tool)`.
  */
@@ -3565,6 +3680,33 @@ async installCliShim() : Promise<Result<string, string>> {
 
 /** user-defined types **/
 
+export type AiProvider = "anthropic" | "openai_compatible"
+/**
+ * What the webview sees.
+ */
+export type AiSettingsView = { enabled: boolean; provider: AiProvider; model: string; baseUrl: string; 
+/**
+ * A key is stored in the settings file.
+ */
+hasApiKey: boolean; 
+/**
+ * No stored key, but the provider's environment variable is set.
+ */
+envApiKey: boolean }
+export type AiSuggestion = { 
+/**
+ * Replacement text for the conflict region, ready to drop into the
+ * hunk's textarea.
+ */
+resolution: string; 
+/**
+ * One or two sentences on what was combined, in the UI language.
+ */
+explanation: string; 
+/**
+ * The model that actually answered (a fallback may have stepped in).
+ */
+model: string }
 /**
  * Result of `commands::head_ancestor_flags` — a positional recompute of the
  * per-row `ancestor` (dimming) bit for the CURRENTLY-LOADED graph, without
@@ -3769,6 +3911,43 @@ export type ConflictHunk = { kind: string; context: string | null; ours: string 
  * UI can offer Continue.
  */
 export type ConflictStatus = { inProgress: boolean; op: string; files: ConflictFile[] }
+export type ContainRef = { 
+/**
+ * Short name: `main`, `origin/main`, `v1.0`.
+ */
+name: string; 
+/**
+ * "local" | "remote" | "tag".
+ */
+kind: string }
+export type Containment = { 
+/**
+ * HEAD contains the commit (or is it).
+ */
+onHead: boolean; 
+/**
+ * The current branch's name; `None` when HEAD is detached or unborn.
+ */
+head: string | null; 
+/**
+ * Local branches, then remote ones, then tags, each A-Z; at most
+ * [`MAX_REFS`].
+ */
+refs: ContainRef[]; totalRefs: number; 
+/**
+ * Only looked for when `on_head` is false.
+ */
+equivalent: EquivalentCommit | null; 
+/**
+ * HEAD had more commits to check than [`MAX_SCAN`] and none of the
+ * checked ones matched, so "no copy" is not a definite answer.
+ */
+scanCapped: boolean; 
+/**
+ * The patch comparison was skipped (partial clone); only trailers were
+ * checked.
+ */
+patchSkipped: boolean }
 export type Contributor = { name: string; email: string; commits: number }
 /**
  * One dangling commit found via `git fsck --dangling --no-reflogs` — a real
@@ -3788,6 +3967,12 @@ export type DiffHunkRow = { header: string; lines: DiffLineRow[] }
  * with any trailing CR/LF stripped — the frontend HTML-escapes it.
  */
 export type DiffLineRow = { kind: string; oldNo: number | null; newNo: number | null; text: string }
+export type EquivalentCommit = { sha: string; subject: string; 
+/**
+ * "trailer": a `(cherry picked from commit …)` line links the two.
+ * "patch": no link, but the change is identical.
+ */
+how: string }
 /**
  * Result of [`export_patch`]. Never mutates the repo (nothing git-observable
  * changes — only an external file is written), so there is no `backupRef`:
@@ -3998,6 +4183,44 @@ export type HookRun = { pluginId: string; event: PluginEvent; output: CommandOut
  * frontend puts in each `HunkSelection`.
  */
 export type HunkSelection = { header: string; lines: SelectedLine[] }
+/**
+ * Emitted as `"job-finished"` once a job leaves the registry.
+ */
+export type JobFinished = { id: number; outcome: JobOutcome }
+/**
+ * One registered job, as `jobs_list` returns it and `"job-started"` carries it.
+ */
+export type JobInfo = { id: number; kind: JobKind; repo: string; 
+/**
+ * Machine detail — the remote name for a named fetch, the branch for a
+ * push, otherwise empty. The UI localizes the kind itself.
+ */
+label: string; 
+/**
+ * Unix epoch milliseconds.
+ */
+startedAtMs: number; 
+/**
+ * True for the silent fetch/pull/push (auto-fetch timer, resolver flows),
+ * false for the user-initiated streaming ops the progress modal shows.
+ */
+background: boolean; stalled: boolean; cancelling: boolean; 
+/**
+ * The kind's stall threshold in seconds (`JobKind::stall_after`), 0 when
+ * it has none — so the UI never hard-codes it.
+ */
+stallSecs: number }
+export type JobKind = "fetch" | "pull" | "push" | "force_push" | "push_tag" | "push_branch" | "reset_to_upstream" | "submodule_update" | "submodule_add" | "commit" | "merge" | "cherry_pick" | "revert" | "rebase" | "apply_patch" | "mergetool"
+export type JobOutcome = "ok" | "failed" | "cancelled"
+/**
+ * Emitted as `"job-progress"` when a job's stalled flag flips.
+ */
+export type JobProgress = { id: number; stalled: boolean; 
+/**
+ * The stall threshold at the moment of the transition — this event fires
+ * only on change, so it is not a live counter.
+ */
+idleSecs: number }
 /**
  * A local branch row for the data-driven sidebar. `ahead`/`behind` are relative
  * to the branch's configured upstream, or `None` when it has no upstream.
@@ -4622,8 +4845,24 @@ export type RangeDiff = {
 /**
  * Short shas, ORDERED the same way [`RangeSummary`] orders them, so the
  * diff reads forwards in time regardless of which endpoint was clicked.
+ * With `since_fork`, `from` is the merge base.
  */
-from: string; to: string; filesChanged: number; additions: number; deletions: number; 
+from: string; to: string; 
+/**
+ * Full oids of the same two trees, for opening one file of this diff in
+ * the external diff tool (`open_diff_tool`'s `from_rev`/`to_rev`).
+ */
+fromOid: string; toOid: string; 
+/**
+ * The pair diverged and shares a merge base, so a since-the-fork diff
+ * exists and differs from the direct one. The modal offers the toggle
+ * only then.
+ */
+canSinceFork: boolean; 
+/**
+ * This diff is merge base → `to` (`git diff A...B`), not tip to tip.
+ */
+sinceFork: boolean; filesChanged: number; additions: number; deletions: number; 
 /**
  * Capped like a commit's own detail is; the frontend says so when set.
  */
@@ -4745,7 +4984,12 @@ export type RemoteResult = { ok: boolean; message: string;
 /**
  * Pre-op safety snapshot ref — only ever `Some` for `pull` (see module doc).
  */
-backupRef: string | null }
+backupRef: string | null; 
+/**
+ * The user cancelled the op (`ok` is then false). The frontend shows it as
+ * a neutral outcome, not an error.
+ */
+cancelled: boolean }
 /**
  * Result of [`write_repo_file`] — deliberately its own minimal shape (just
  * `ok`/`message`), NOT `git_write::WriteResult`: that type carries
@@ -4810,7 +5054,12 @@ livePaths: RererePath[] }
  * Result of [`resolve_conflict_file`]. `remaining` is the count of files still
  * unmerged after this resolution (0 means the tree is ready to Continue).
  */
-export type ResolveResult = { ok: boolean; remaining: number; message: string }
+export type ResolveResult = { ok: boolean; remaining: number; message: string; 
+/**
+ * The user cancelled the wait on the external merge tool from the jobs
+ * indicator: not a failure, so the UI relays `message` without a warning.
+ */
+cancelled: boolean }
 /**
  * Result of any revert step (initial / continue / abort). Serializes
  * camelCase: `conflictedFiles`, `backupRef`.
@@ -4839,6 +5088,17 @@ backupRef: string | null;
  * `WriteResult.conflicting_files`.
  */
 blockedByLocalChanges: boolean }
+export type SafetySettings = { 
+/**
+ * "off" | "count" | "age" | "hybrid" — see `safety::prune_backups`.
+ */
+snapshotRetentionMode: string; snapshotRetentionCount: number; snapshotRetentionDays: number }
+export type SafetySettingsState = { settings: SafetySettings; 
+/**
+ * `false` until the file has been written once — the frontend's cue to
+ * migrate the values it has in localStorage.
+ */
+stored: boolean }
 /**
  * One selected "+"/"-" row, identified the SAME way `DiffLineRow` already
  * describes it to the frontend (`model.rs`) — `kind`/`old_no`/`new_no`. A
@@ -4980,18 +5240,19 @@ backupRef: string | null;
 backupPatch: string | null }
 /**
  * One live progress segment emitted to the frontend during a streaming
- * fetch/pull (see `fetch_stream`/`pull_stream`). Emitted as the `"sync-progress"`
- * event, never taken as a command parameter — exported to TS via `specta_builder`
- * exactly like `GraphBatch`.
+ * fetch/pull/push (see `fetch_stream`/`pull_stream`/`push_stream`). Emitted as
+ * the `"sync-progress"` event, never taken as a command parameter — exported
+ * to TS via `specta_builder` exactly like `GraphBatch`.
  */
 export type SyncProgress = { 
 /**
- * Operation kind — "fetch" | "pull". The frontend uses it as a cheap
- * discriminator so a late event from one op can't leak into another's modal.
+ * Operation kind — "fetch" | "pull" | "push". The frontend uses it as a
+ * cheap discriminator so a late event from one op can't leak into
+ * another's modal.
  */
 phase: string; 
 /**
- * One raw git progress segment (see `feed_progress`'s `\r`/`\n` split).
+ * One raw git progress segment (see `procutil::feed_progress`'s `\r`/`\n` split).
  */
 line: string }
 export type TagObject = { sha: string; name: string; tagger: PlumbingPerson | null; message: string; targetOid: string; targetKind: string }
@@ -5219,7 +5480,12 @@ backupPatch: string | null;
  * `pin_dropped_stash`). Recover with `git stash apply <this ref>` (or
  * `git branch <name> <this ref>` to just inspect it).
  */
-droppedStashRef: string | null }
+droppedStashRef: string | null; 
+/**
+ * The user cancelled the op from the jobs indicator (`commit` today): not
+ * a failure, so the UI relays `message` without a warning.
+ */
+cancelled: boolean }
 /**
  * Full working-tree snapshot backing the pinned "Uncommitted changes" row.
  */
@@ -5246,7 +5512,13 @@ backupRef: string | null;
  * dirty-tree resolution chooser" apart from "just show the plain error
  * toast" without doing any prose-matching of its own.
  */
-conflictingFiles: string[] }
+conflictingFiles: string[]; 
+/**
+ * The user cancelled the op from the jobs indicator (`submodule_update`/
+ * `submodule_add` today): not a failure, so the UI relays `message` without
+ * a warning. Always false for everything else.
+ */
+cancelled: boolean }
 
 /** tauri-specta globals **/
 

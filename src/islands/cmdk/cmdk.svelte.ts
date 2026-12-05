@@ -22,6 +22,7 @@ import { plumbing } from "../plumbing/plumbing.svelte.ts";
 import { repoSummaryCtrl } from "../reposummary/reposummary.svelte.ts";
 import { remotesCtrl } from "../remotes/remotes.svelte.ts";
 import { pullFromCtrl } from "../pullfrom/pullfrom.svelte.ts";
+import { pushToCtrl } from "../pushto/pushto.svelte.ts";
 import { resolver } from "../resolver/resolver.svelte.ts";
 import { forcePushCtrl } from "../forcepush/forcepush.svelte.ts";
 import { resetHeadCtrl } from "../resethead/resethead.svelte.ts";
@@ -32,7 +33,8 @@ import { terminalCtrl } from "../terminal/terminal.svelte.ts";
 import { pickaxeSearchCtrl } from "../pickaxesearch/pickaxesearch.svelte.ts";
 import { codeSearchCtrl } from "../codesearch/codesearch.svelte.ts";
 import { openBisectEntry } from "../bisectdrawer/bisectdrawer.svelte.ts";
-import { dashboardCtrl } from "../dashboard/dashboard.svelte.ts";
+import { dashboardCtrl, repoBasename } from "../dashboard/dashboard.svelte.ts";
+import { repoTabsCtrl } from "../repotabs/repotabs.svelte.ts";
 import { externalToolsCtrl } from "../externaltools/externaltools.svelte.ts";
 import { pluginsCtrl } from "../plugins/plugins.svelte.ts";
 import { settingsCtrl } from "../settings/settings.svelte.ts";
@@ -87,8 +89,37 @@ async function installGitcatCommand(): Promise<void> {
 // so each label/hint is translated with the CURRENT locale on every rebuild —
 // filter() calls this, so a language switch is reflected the next time the
 // palette filters (i.e. the next open / keystroke).
-function buildActions(): ActionItem[] {
+function buildActions(withSwitcher: boolean): ActionItem[] {
+  // The open-repository switcher is search-only (#264 review): it is absent
+  // from the empty-query menu on purpose. Every action pushed here consumes
+  // the CMD_CAP budget before commits are appended, so listing, say, seven
+  // open tabs with no query silently pushed every recent commit out of the
+  // palette. The tab bar already shows those tabs; this list exists to reach
+  // one by typing its name.
+  //
+  // `repoTabsCtrl.tabs` is reactive state, but buildActions() runs inside
+  // filter() on every open/keystroke, so this list is always current without
+  // subscribing the palette to it.
+  const tabActions: ActionItem[] = !withSwitcher
+    ? []
+    : [
+        {
+          type: "action",
+          id: "switcher:dashboard",
+          label: t("cmdk.switch_dashboard"),
+          hint: t("cmdk.switch_dashboard_h"),
+          run: () => repoTabsCtrl.selectDashboard(),
+        },
+        ...repoTabsCtrl.tabs.map((tab) => ({
+          type: "action" as const,
+          id: `switcher:${tab.path}`,
+          label: t("cmdk.switch_tab", { name: repoBasename(tab.path) }),
+          hint: tab.path,
+          run: () => void repoTabsCtrl.selectTab(tab.path),
+        })),
+      ];
   return [
+  ...tabActions,
   { type: "action", id: "bisect", label: t("cmdk.bisect"), hint: t("cmdk.bisect_h"), run: () => openBisectEntry() },
   {
     type: "action",
@@ -132,6 +163,21 @@ function buildActions(): ActionItem[] {
     label: t("cmdk.focus_mode"),
     hint: t("cmdk.focus_mode_h"),
     run: () => bridge.toggleFocusMode(),
+  },
+  // Each side panel on its own (#136); focus-mode above moves both at once.
+  {
+    type: "action",
+    id: "toggle-sidebar",
+    label: t("cmdk.toggle_sidebar"),
+    hint: t("cmdk.toggle_sidebar_h"),
+    run: () => bridge.toggleSidebar(),
+  },
+  {
+    type: "action",
+    id: "toggle-detail",
+    label: t("cmdk.toggle_detail"),
+    hint: t("cmdk.toggle_detail_h"),
+    run: () => bridge.toggleDetailPanel(),
   },
   {
     type: "action",
@@ -270,6 +316,13 @@ function buildActions(): ActionItem[] {
   },
   {
     type: "action",
+    id: "push-to",
+    label: t("cmdk.push_to"),
+    hint: t("cmdk.push_to_h"),
+    run: () => pushToCtrl.show(),
+  },
+  {
+    type: "action",
     id: "pull-merge",
     label: t("cmdk.pull_merge"),
     hint: t("cmdk.pull_merge_h"),
@@ -281,6 +334,66 @@ function buildActions(): ActionItem[] {
     label: t("cmdk.pull_rebase"),
     hint: t("cmdk.pull_rebase_h"),
     run: () => resolver.pullRebase(bridge.CUR_REPO as unknown as string),
+  },
+  // The rest of the menu bar's repo actions (#140). Each runs exactly what
+  // src/main.ts's "menu-action" case for the same id runs, so the palette,
+  // the menu and the accelerator can never disagree. pull-ff is the plain
+  // toolbar Pull — the one ⌘⇧L owns — next to the merge/rebase variants.
+  {
+    type: "action",
+    id: "pull-ff",
+    label: t("cmdk.pull_ff"),
+    hint: t("cmdk.pull_ff_h"),
+    run: () => bridge.doPull(),
+  },
+  {
+    type: "action",
+    id: "fetch",
+    label: t("cmdk.fetch"),
+    hint: t("cmdk.fetch_h"),
+    run: () => bridge.doFetch(),
+  },
+  {
+    type: "action",
+    id: "push",
+    label: t("cmdk.push"),
+    hint: t("cmdk.push_h"),
+    run: () => bridge.doPush(),
+  },
+  {
+    type: "action",
+    id: "new-branch",
+    label: t("cmdk.new_branch"),
+    hint: t("cmdk.new_branch_h"),
+    run: () => sidebarCtrl.startNewBranch(),
+  },
+  {
+    type: "action",
+    id: "refresh",
+    label: t("cmdk.refresh"),
+    hint: t("cmdk.refresh_h"),
+    run: () => document.getElementById("refreshBtn")?.dispatchEvent(new MouseEvent("click")),
+  },
+  {
+    type: "action",
+    id: "close-repo",
+    label: t("cmdk.close_repo"),
+    hint: t("cmdk.close_repo_h"),
+    run: () => bridge.closeRepo(),
+  },
+  {
+    type: "action",
+    id: "toggle-theme",
+    label: t("cmdk.toggle_theme"),
+    hint: t("cmdk.toggle_theme_h"),
+    run: () => document.getElementById("themeBtn")?.dispatchEvent(new MouseEvent("click")),
+  },
+  {
+    type: "action",
+    id: "about",
+    label: t("cmdk.about"),
+    hint: t("cmdk.about_h"),
+    run: () => aboutCtrl.show(),
   },
   {
     type: "action",
@@ -534,8 +647,17 @@ class CmdkState {
     // lazily loaded on palette open (see show()), so they are empty until
     // listPlugins() resolves.
     const acts: ActionItem[] = [];
-    for (const a of buildActions()) {
-      if (!toks.length || matchToks((a.label + " " + a.hint).toLowerCase(), toks)) acts.push(a);
+    for (const a of buildActions(toks.length > 0)) {
+      if (a.id.startsWith("switcher:")) {
+        // Match the repository name, not its parent folders: typing "code"
+        // (as in /Users/me/Code/GitCat) must not turn Enter into a repo switch
+        // when the user meant a commit. A slash (or Windows backslash) is an
+        // explicit path search, so only then does the hint join the haystack.
+        const hay = /[/\\]/.test(trimmed) ? a.label + " " + a.hint : a.label;
+        if (matchToks(hay.toLowerCase(), toks)) acts.push(a);
+      } else if (!toks.length || matchToks((a.label + " " + a.hint).toLowerCase(), toks)) {
+        acts.push(a);
+      }
     }
     for (const a of pluginCommandsCtrl.actions) {
       if (!toks.length || matchToks((a.label + " " + a.hint).toLowerCase(), toks)) acts.push(a);

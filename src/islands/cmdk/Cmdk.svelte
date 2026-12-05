@@ -7,7 +7,11 @@
   let listEl: HTMLDivElement | undefined = $state();
 
   $effect(() => {
-    if (cmdkCtrl.open) requestAnimationFrame(() => inputEl?.focus());
+    if (!cmdkCtrl.open) return;
+    const frame = requestAnimationFrame(() => {
+      if (cmdkCtrl.open) inputEl?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
   });
 
   // Scroll the selected row into view whenever selection changes (arrow-key
@@ -22,6 +26,13 @@
 
   // @keymap-owns palette.toggle palette.slash
   function onWindowKeydown(e: KeyboardEvent) {
+    // Escape can arrive before the focus frame, or after focus moved to the
+    // palette's chrome. Closing must not depend on the input owning the key.
+    if (e.key === "Escape" && cmdkCtrl.open) {
+      e.preventDefault();
+      cmdkCtrl.close();
+      return;
+    }
     if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
       // The terminal gets first claim on its own keys. xterm's helper textarea
       // lets keydown bubble to window and Terminal.svelte registers no
