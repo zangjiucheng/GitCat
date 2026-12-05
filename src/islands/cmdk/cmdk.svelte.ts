@@ -651,9 +651,9 @@ class CmdkState {
       if (a.id.startsWith("switcher:")) {
         // Match the repository name, not its parent folders: typing "code"
         // (as in /Users/me/Code/GitCat) must not turn Enter into a repo switch
-        // when the user meant a commit. A slash is an explicit path search,
-        // so only then does the hint join the haystack.
-        const hay = trimmed.includes("/") ? a.label + " " + a.hint : a.label;
+        // when the user meant a commit. A slash (or Windows backslash) is an
+        // explicit path search, so only then does the hint join the haystack.
+        const hay = /[/\\]/.test(trimmed) ? a.label + " " + a.hint : a.label;
         if (matchToks(hay.toLowerCase(), toks)) acts.push(a);
       } else if (!toks.length || matchToks((a.label + " " + a.hint).toLowerCase(), toks)) {
         acts.push(a);
