@@ -13,7 +13,7 @@ A cozy, safety-first desktop Git client — Tauri 2 + Rust + Svelte 5. Everyday 
 
 **[Website & docs](https://zangjiucheng.github.io/GitCat/)** · **[Download](https://github.com/zangjiucheng/GitCat/releases)** · **[User guide](https://zangjiucheng.github.io/GitCat/guide/)**
 
-![GitCat — the commit graph](docs/public/screenshots/graph.png)
+<img src="docs/public/screenshots/tama-desk.jpg" width="880" alt="Tama at her desk, with GitCat open on the monitors" />
 
 </div>
 

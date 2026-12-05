@@ -44,6 +44,24 @@ test("dialogs and palette keep tab switching out of the covered repository", asy
   await expect(page.locator(".rt-dash-pane")).toHaveCount(0);
 });
 
+test("an open context menu keeps tab switching out of the covered repository", async ({ page }) => {
+  await page.locator(".rt-tab:not(.rt-dash)").click({ button: "right" });
+  await expect(page.locator(".ctxmenu")).toBeVisible();
+
+  // The shared context menu is a click catcher, not a scrim, and pushes no
+  // keymap scope. The noPopoverOpen guard has to cover .ctxmenu-backdrop or
+  // these chords both switch the repository behind the menu and leave it up.
+  await page.keyboard.press("Control+Tab");
+  await page.keyboard.press("Control+Shift+w");
+  await expect(page.locator(".rt-tab:not(.rt-dash)")).toHaveCount(1);
+  await expect(page.locator(".rt-tab:not(.rt-dash)")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".rt-dash-pane")).toHaveCount(0);
+  await expect(page.locator(".ctxmenu")).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".ctxmenu")).toHaveCount(0);
+});
+
 test("tab bindings stand aside in a terminal scope and in diff-only windows", async ({ page }) => {
   const result = await page.evaluate(() => {
     const keymap = (window as any).__keymap;
