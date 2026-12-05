@@ -33,7 +33,8 @@ import { terminalCtrl } from "../terminal/terminal.svelte.ts";
 import { pickaxeSearchCtrl } from "../pickaxesearch/pickaxesearch.svelte.ts";
 import { codeSearchCtrl } from "../codesearch/codesearch.svelte.ts";
 import { openBisectEntry } from "../bisectdrawer/bisectdrawer.svelte.ts";
-import { dashboardCtrl } from "../dashboard/dashboard.svelte.ts";
+import { dashboardCtrl, repoBasename } from "../dashboard/dashboard.svelte.ts";
+import { repoTabsCtrl } from "../repotabs/repotabs.svelte.ts";
 import { externalToolsCtrl } from "../externaltools/externaltools.svelte.ts";
 import { pluginsCtrl } from "../plugins/plugins.svelte.ts";
 import { settingsCtrl } from "../settings/settings.svelte.ts";
@@ -89,7 +90,29 @@ async function installGitcatCommand(): Promise<void> {
 // filter() calls this, so a language switch is reflected the next time the
 // palette filters (i.e. the next open / keystroke).
 function buildActions(): ActionItem[] {
+  // Open repositories first: with an empty query this reads as a quick
+  // switcher, and with a query the fuzzy match ranks a tab name above an
+  // action that only matched its hint. `repoTabsCtrl.tabs` is reactive state,
+  // but buildActions() runs inside filter() on every open/keystroke, so this
+  // list is always current without subscribing the palette to it.
+  const tabActions: ActionItem[] = [
+    {
+      type: "action",
+      id: "tab-switch-dashboard",
+      label: t("cmdk.switch_dashboard"),
+      hint: t("cmdk.switch_dashboard_h"),
+      run: () => repoTabsCtrl.selectDashboard(),
+    },
+    ...repoTabsCtrl.tabs.map((tab) => ({
+      type: "action" as const,
+      id: `tab-switch:${tab.path}`,
+      label: t("cmdk.switch_tab", { name: repoBasename(tab.path) }),
+      hint: tab.path,
+      run: () => void repoTabsCtrl.selectTab(tab.path),
+    })),
+  ];
   return [
+  ...tabActions,
   { type: "action", id: "bisect", label: t("cmdk.bisect"), hint: t("cmdk.bisect_h"), run: () => openBisectEntry() },
   {
     type: "action",

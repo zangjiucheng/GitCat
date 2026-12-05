@@ -52,6 +52,8 @@ The pinned **Dashboard** tab shows tracked repositories and their current status
 
 Use `Ctrl+Tab` / `Ctrl+Shift+Tab` to cycle through Dashboard and repository tabs. `⌘⌥0` / `Ctrl+Alt+0` selects Dashboard; digits 1–9 select repository tabs. You can also use `⌘⇧[` / `⌘⇧]` (`Ctrl+Shift+[` / `Ctrl+Shift+]`) when focus is outside text fields and the terminal.
 
+For a keyboard-first jump, open the command palette (`⌘K` / `Ctrl+K`): it lists Dashboard and every open tab, so typing part of a repository name and pressing Enter switches to it without cycling.
+
 `⌘⇧W` / `Ctrl+Shift+W` closes the selected repository tab; `⌘W` / `Ctrl+W` keeps its native Close Window behavior. Tab shortcuts work while editing ordinary text fields, and stand aside while a dialog, palette, context menu or terminal owns the keyboard. Press **?** for the generated shortcut reference.
 
 To view repositories side by side, use **Window ▸ New Window** (`⌘N`) or a Dashboard row's **New window** action.

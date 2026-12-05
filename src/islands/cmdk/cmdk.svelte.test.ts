@@ -99,8 +99,11 @@ describe("filter", () => {
     setBackendGraph([{ sha: "aaa1111", subject: "Add feature", an: { n: "Dev" }, refs: [] }]);
     cmdkCtrl.show();
     const kinds = cmdkCtrl.results.map((r: any) => r.type);
-    expect(kinds.filter((t) => t === "action").length).toBe(43);
+    expect(kinds.filter((t) => t === "action").length).toBe(44);
     expect(kinds.filter((t) => t === "commit").length).toBe(1);
+    // The pinned Dashboard is always offered as a switch target, even before
+    // any repository tab has been restored.
+    expect(cmdkCtrl.results.some((r: any) => r.id === "tab-switch-dashboard")).toBe(true);
   });
 
   it("matches an action by label", () => {
