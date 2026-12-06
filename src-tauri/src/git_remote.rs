@@ -1427,6 +1427,68 @@ fn push_branch_core_inner(
     }
 }
 
+/// Delete a branch on a configured remote via
+/// `git push --end-of-options <remote> :refs/heads/<branch>`.
+///
+/// Validates both `remote` and `branch`, verifies `<remote>` is configured in
+/// the repository, and qualifies the deletion refspec with `:refs/heads/` so
+/// git can never ambiguously delete a tag with the same name or misparse a
+/// dash-prefixed name as a flag.
+/// JS call: `invoke("delete_remote_branch", { path, remote, branch })`.
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_remote_branch(
+    app: AppHandle<Wry>,
+    path: String,
+    remote: String,
+    branch: String,
+) -> RemoteResult {
+    crate::blocking::run_blocking(move || {
+        let label = format!("{remote}/{branch}");
+        background_op(&app, JobKind::DeleteRemoteBranch, &path.clone(), &label, |ctx| {
+            delete_remote_branch_core(path, remote, branch, ctx)
+        })
+    })
+    .await
+}
+
+/// The body of [`delete_remote_branch`].
+pub fn delete_remote_branch_core(
+    path: String,
+    remote: String,
+    branch: String,
+    ctx: OpCtx<'_>,
+) -> RemoteResult {
+    if let Err(e) = validate_remote_name(&remote) {
+        return RemoteResult::err(e);
+    }
+    if let Err(e) = validate_branch_name(&branch) {
+        return RemoteResult::err(e);
+    }
+    let repo = match open_repo(&path) {
+        Ok(r) => r,
+        Err(w) => return w,
+    };
+    if repo.find_remote(&remote).is_err() {
+        return RemoteResult::err(ierrp("err_remote.no_such_remote", &[("remote", &remote)]));
+    }
+    drop(repo);
+
+    let refspec = format!(":refs/heads/{branch}");
+    let pre = pre_op_if_cancellable(&path, &ctx);
+    let skip = ctx.skip_lock_cleanup;
+    let out = run_git_op(&path, &["push", "--end-of-options", &remote, &refspec], ctx);
+    match out {
+        Ok(out) if out.ok => RemoteResult::ok(format!("Deleted {remote}/{branch}."), None),
+        Ok(out) => RemoteResult::err(git_error_message(&path, &out)),
+        Err(RunError::Cancelled) => {
+            let report = cleanup_after_cancel(&path, pre.as_ref(), skip, false);
+            RemoteResult::cancelled(cancelled_message("err_remote.push_cancelled", &report), None)
+        }
+        Err(e) => RemoteResult::err(e.to_ierr("err_remote.run_git_failed")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1502,5 +1564,92 @@ mod tests {
             git_error_message("/any/path", &empty),
             crate::i18n_err::ierrp("err_remote.git_exited_status", &[("code", "Some(1)")])
         );
+    }
+
+    struct TempDir(std::path::PathBuf);
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let p = std::env::temp_dir().join(format!(
+                "gitcat-{tag}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir_all(&p).unwrap();
+            Self(p)
+        }
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn delete_remote_branch_deletes_only_the_branch_and_preserves_same_named_tag() {
+        use std::process::Command;
+
+        let dir = TempDir::new("delete-remote-ok");
+        let bare = dir.path().join("origin.git");
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(&bare).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+
+        let git = |cwd: &std::path::Path, args: &[&str]| {
+            let out = Command::new("git").current_dir(cwd).args(args).output().unwrap();
+            assert!(out.status.success(), "git {args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
+        };
+
+        git(&bare, &["init", "--bare"]);
+        git(&work, &["init", "-b", "main"]);
+        git(&work, &["config", "user.name", "Test"]);
+        git(&work, &["config", "user.email", "test@example.com"]);
+        std::fs::write(work.join("README.md"), "hi\n").unwrap();
+        git(&work, &["add", "README.md"]);
+        git(&work, &["-c", "commit.gpgsign=false", "commit", "-m", "init"]);
+        git(&work, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        git(&work, &["push", "-u", "origin", "main"]);
+        git(&work, &["branch", "topic"]);
+        git(&work, &["-c", "tag.gpgSign=false", "-c", "tag.forceSignAnnotated=false", "tag", "topic"]);
+        git(&work, &["push", "origin", "refs/heads/topic", "refs/tags/topic"]);
+
+        let res = delete_remote_branch_core(
+            work.to_str().unwrap().to_string(),
+            "origin".to_string(),
+            "topic".to_string(),
+            OpCtx::default(),
+        );
+        assert!(res.ok, "expected ok, got: {:?}", res.message);
+
+        let bare_repo = Repository::open_bare(&bare).unwrap();
+        assert!(bare_repo.find_reference("refs/heads/topic").is_err(), "remote branch should be deleted");
+        assert!(bare_repo.find_reference("refs/tags/topic").is_ok(), "same-named tag must stay intact");
+
+        let work_repo = Repository::open(&work).unwrap();
+        assert!(
+            work_repo.find_reference("refs/remotes/origin/topic").is_err(),
+            "local remote-tracking ref should be pruned by git push"
+        );
+    }
+
+    #[test]
+    fn delete_remote_branch_rejects_invalid_names_and_unknown_remote() {
+        let dir = TempDir::new("delete-remote-err");
+        let path = dir.path().to_str().unwrap().to_string();
+        Repository::init(dir.path()).unwrap();
+
+        let bad_remote = delete_remote_branch_core(path.clone(), "--force".to_string(), "topic".to_string(), OpCtx::default());
+        assert!(!bad_remote.ok);
+
+        let bad_branch = delete_remote_branch_core(path.clone(), "origin".to_string(), "--delete".to_string(), OpCtx::default());
+        assert!(!bad_branch.ok);
+
+        let missing_remote = delete_remote_branch_core(path, "origin".to_string(), "topic".to_string(), OpCtx::default());
+        assert!(!missing_remote.ok);
     }
 }

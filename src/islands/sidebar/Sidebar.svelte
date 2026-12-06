@@ -1130,6 +1130,9 @@
     <button onclick={() => { const name = rm.name; sidebarCtrl.closeRemoteMenu(); sidebarCtrl.interactiveRebaseOnto(name); }}>{t("sidebar.interactive_rebase_onto")}</button>
     <button onclick={() => { const name = rm.name; const x = rm.x, y = rm.y; sidebarCtrl.closeRemoteMenu(); sidebarCtrl.compareWithHead("remote", name, x, y); }}>{t("sidebar.compare_with_current")}</button>
     <button onclick={() => { const name = rm.name; sidebarCtrl.closeRemoteMenu(); sidebarCtrl.copyBranchName(name); }}>{t("sidebar.copy_name")}</button>
+    {#if !rm.name.endsWith("/HEAD")}
+      <button class="danger" onclick={() => { const split = splitRemoteRef(rm.name, pullFromCtrl.configuredRemotes); sidebarCtrl.closeRemoteMenu(); if (split) sidebarCtrl.deleteRemoteBranch(split.remote, split.branch); }}>{t("sidebar.delete_remote")}</button>
+    {/if}
   </div>
 {/if}
 

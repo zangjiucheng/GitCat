@@ -51,6 +51,7 @@ vi.mock("../../ipc/bindings", () => ({
     deleteTag: vi.fn(),
     pushTag: vi.fn(),
     pushBranch: vi.fn(),
+    deleteRemoteBranch: vi.fn(),
     stashSave: vi.fn(),
     stashList: vi.fn(),
     stashApply: vi.fn(),
@@ -1781,6 +1782,51 @@ describe("deleteBranch", () => {
     await ctx.onConfirm();
     expect(commands.deleteBranch).toHaveBeenCalledTimes(1);
     expect(bridge.tama.warn).toHaveBeenCalledWith(expect.stringContaining("cancelled"));
+  });
+});
+
+describe("deleteRemoteBranch", () => {
+  it("arms the shared danger scrim with the remote branch name", () => {
+    sidebarCtrl.deleteRemoteBranch("origin", "feat/old");
+    expect(bridge.armDanger).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "origin/feat/old",
+        phrase: "origin/feat/old",
+        confirmLabel: "Delete remote branch",
+        onConfirm: expect.any(Function),
+      }),
+    );
+  });
+
+  it("onConfirm calls delete_remote_branch and reloads the graph on success", async () => {
+    mockInTauri = true;
+    vi.mocked(commands.deleteRemoteBranch).mockResolvedValueOnce({
+      ok: true,
+      message: "Deleted origin/feat/old.",
+      backupRef: null,
+      cancelled: false,
+    });
+    sidebarCtrl.deleteRemoteBranch("origin", "feat/old");
+    const ctx = vi.mocked(bridge.armDanger).mock.calls[0][0] as any;
+    await ctx.onConfirm();
+    expect(commands.deleteRemoteBranch).toHaveBeenCalledWith("/repo", "origin", "feat/old");
+    expect(bridge.reloadGraph).toHaveBeenCalledWith(true);
+    expect(bridge.tama.set).toHaveBeenCalledWith("celebrate");
+  });
+
+  it("onConfirm warns via Tama when remote deletion fails", async () => {
+    mockInTauri = true;
+    vi.mocked(commands.deleteRemoteBranch).mockResolvedValueOnce({
+      ok: false,
+      message: "remote rejected (protected branch)",
+      backupRef: null,
+      cancelled: false,
+    });
+    sidebarCtrl.deleteRemoteBranch("origin", "main");
+    const ctx = vi.mocked(bridge.armDanger).mock.calls[0][0] as any;
+    await ctx.onConfirm();
+    expect(bridge.reloadGraph).not.toHaveBeenCalled();
+    expect(bridge.tama.warn).toHaveBeenCalledWith("remote rejected (protected branch)");
   });
 });
 

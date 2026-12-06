@@ -12,6 +12,7 @@ export default {
   kind_force_push: "강제 푸시",
   kind_push_tag: "태그 푸시",
   kind_push_branch: "브랜치 푸시",
+  kind_delete_remote_branch: "원격 브랜치 삭제",
   kind_reset_to_upstream: "업스트림으로 재설정",
   kind_submodule_update: "서브모듈 업데이트",
   kind_submodule_add: "서브모듈 추가",

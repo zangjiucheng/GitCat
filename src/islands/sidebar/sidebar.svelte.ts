@@ -2021,6 +2021,57 @@ class SidebarState {
     }
   }
 
+  deleteRemoteBranch(remote: string, branch: string) {
+    const target = `${remote}/${branch}`;
+    bridge.tama.set("danger");
+    bridge.tama.say(t("sidebar.delete_remote_branch_arm", { target }), 6000);
+    bridge.armDanger({
+      title: t("sidebar.delete_remote_branch_title", { target }),
+      steps: false,
+      desc: t("sidebar.delete_remote_branch_desc", { remote, branch }),
+      lose: t("sidebar.delete_remote_branch_lose", { remote: esc(remote), branch: esc(branch), target: esc(target) }),
+      note: ICON_WARNING + " " + t("sidebar.delete_remote_branch_note"),
+      name: target,
+      phrase: target,
+      typeNoun: t("sidebar.delete_remote_type_noun"),
+      typeVerb: t("sidebar.delete_remote_type_verb"),
+      confirmLabel: t("sidebar.delete_remote_branch_confirm"),
+      onConfirm: async () => {
+        await this.doDeleteRemoteBranch(remote, branch);
+      },
+    });
+  }
+
+  private async doDeleteRemoteBranch(remote: string, branch: string) {
+    const target = `${remote}/${branch}`;
+    if (!IN_TAURI) {
+      bridge.tama.set("celebrate");
+      bridge.tama.say(t("sidebar.deleted_demo", { name: target }));
+      return;
+    }
+    if (this.busy) return;
+    this.busy = true;
+    this.busyTarget = target;
+    bridge.tama.set("thinking");
+    bridge.tama.say(t("sidebar.deleting", { name: target }));
+    try {
+      const res = await commands.deleteRemoteBranch(bridge.CUR_REPO as unknown as string, remote, branch);
+      if (res && res.ok) {
+        await bridge.reloadGraph(true);
+        bridge.tama.set("celebrate");
+        bridge.tama.say(be(res.message) || t("sidebar.deleted", { name: target }), 4200);
+      } else {
+        bridge.tama.warn(be(res && res.message) || t("sidebar.couldnt_delete", { name: target }));
+      }
+    } catch (e) {
+      bridge.tama.warn(t("sidebar.delete_failed", { error: be(String(e)) }));
+      console.error(e);
+    } finally {
+      this.busy = false;
+      this.busyTarget = null;
+    }
+  }
+
   resetToUpstream(name: string, upstream: string) {
     bridge.tama.set("danger");
     bridge.tama.say(t("sidebar.reset_arm", { name, upstream }), 6000);
