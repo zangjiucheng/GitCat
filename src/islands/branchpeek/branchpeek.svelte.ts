@@ -61,6 +61,10 @@ class BranchPeekState {
 
   private treeSeq = 0;
   private previewSeq = 0;
+  // Invalidates an in-flight "Open externally" when the file/branch changes:
+  // the OS call can outlive the selection, and its late result must not
+  // overwrite the temp path shown for a different file.
+  private externalSeq = 0;
 
   get filtered(): BranchTreeEntry[] {
     const q = this.query.trim().toLowerCase();
@@ -86,6 +90,7 @@ class BranchPeekState {
     this.truncated = false;
     this.tempPath = "";
     this.externalBusy = false;
+    this.externalSeq++;
     this.open = true;
     if (!this.repo) {
       this.treeError = t("branchpeek.open_repo_first");
@@ -98,6 +103,8 @@ class BranchPeekState {
     this.open = false;
     this.treeSeq++;
     this.previewSeq++;
+    this.externalSeq++;
+    this.externalBusy = false;
   }
 
   retry(): void {
@@ -141,6 +148,8 @@ class BranchPeekState {
 
   select(path: string): void {
     if (this.selected === path && this.preview.kind !== "error") return;
+    this.externalSeq++;
+    this.externalBusy = false;
     this.selected = path;
     this.tempPath = "";
     this.preview = { kind: "loading" };
@@ -239,11 +248,14 @@ class BranchPeekState {
       bridge.tama.say(t("branchpeek.demo_external"));
       return;
     }
+    const my = ++this.externalSeq;
     this.externalBusy = true;
     bridge.tama.set("thinking");
     bridge.tama.say(t("branchpeek.opening"));
     try {
       const r = await commands.openBranchFileExternally(this.repo, this.source, path);
+      // Drop a result that belongs to a file/branch the user has since left.
+      if (my !== this.externalSeq || !this.open || this.selected !== path) return;
       if (r.status === "ok") {
         this.tempPath = r.data.path;
         bridge.tama.set("celebrate");
@@ -252,9 +264,10 @@ class BranchPeekState {
         bridge.tama.warn(be(r.error) || t("branchpeek.open_failed"));
       }
     } catch (e) {
+      if (my !== this.externalSeq) return;
       bridge.tama.warn(t("branchpeek.open_failed_detail", { err: be(String(e)) }));
     } finally {
-      this.externalBusy = false;
+      if (my === this.externalSeq) this.externalBusy = false;
     }
   }
 

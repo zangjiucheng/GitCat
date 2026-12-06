@@ -93,8 +93,11 @@ fn materializes_the_branch_blob_into_a_temp_file() {
     let repo = peek_repo("branch_peek_materialize");
     let out = materialize_branch_file_inner(&repo.path(), "feature", "docs/new.md").expect("materialize failed");
 
-    assert!(out.path.starts_with(&std::env::temp_dir().to_string_lossy().to_string()));
-    assert!(out.path.ends_with("docs/new.md"));
+    // Path::starts_with/ends_with compare components, so these hold on
+    // Windows too (the raw string uses backslashes there).
+    let materialized = std::path::Path::new(&out.path);
+    assert!(materialized.starts_with(std::env::temp_dir()));
+    assert!(materialized.ends_with("docs/new.md"));
     assert_eq!(std::fs::read_to_string(&out.path).unwrap(), "# new on feature\n");
     assert_eq!(out.size, "# new on feature\n".len());
 
@@ -120,7 +123,7 @@ fn a_glob_character_in_a_filename_is_read_and_materialized_literally() {
     let text = read_branch_file_inner(&repo.path(), "feature", "report[1].txt").expect("read glob path");
     assert_eq!(text.text, "bracketed\n");
     let out = materialize_branch_file_inner(&repo.path(), "feature", "report[1].txt").expect("materialize glob path");
-    assert!(out.path.ends_with("report[1].txt"));
+    assert!(std::path::Path::new(&out.path).ends_with("report[1].txt"));
     assert_eq!(std::fs::read_to_string(&out.path).unwrap(), "bracketed\n");
 }
 
