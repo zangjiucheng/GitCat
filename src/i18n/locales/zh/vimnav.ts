@@ -42,7 +42,7 @@ export default {
   fetch: "获取(从远程下载)",
   pull: "拉取",
   push: "推送",
-  jump_uncommitted: "跳到未提交的改动",
+  jump_uncommitted: "审查未提交的改动",
   jump_head: "跳到当前提交(HEAD)",
   focus_mode: "专注模式(收起两侧面板)",
   zoom: "缩放图谱",

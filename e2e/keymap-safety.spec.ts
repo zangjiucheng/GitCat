@@ -152,6 +152,7 @@ repoTest.describe("code search text-input guard", () => {
     // Ctrl+Shift+U lands on the working tree, whose Commit tab holds the
     // message textarea (see e2e/staging.spec.ts's openChangesTab).
     await page.keyboard.press("Control+Shift+U");
+    await page.locator("#detail .d-tabs .d-tab").first().click(); // Commit tab
     const msg = page.locator("#detail textarea.wd-msg");
     await repoExpect(msg).toBeVisible();
 

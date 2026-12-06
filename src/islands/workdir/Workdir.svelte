@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { workdirCtrl, canBlameWorkdirFile, blameTargetForWorkdirFile, type WdTreeDir } from "./workdir.svelte.ts";
   import * as bridge from "../../legacy/bridge";
   import { blameCtrl } from "../blame/blame.svelte.ts";
@@ -32,6 +33,14 @@
 
   function repo(): string {
     return bridge.CUR_REPO as unknown as string;
+  }
+
+  // Every row previews its diff on focus, so j/k (vimnav's DOM path) opens
+  // the next file without a click. Guard the redundant fetch when a click's
+  // focus event and its onclick both land on the row that is already open.
+  function previewFile(path: string, staged: boolean) {
+    if (workdirCtrl.selectedDiffFile === path && workdirCtrl.selectedDiffStaged === staged) return;
+    workdirCtrl.selectDiffFile(path, staged);
   }
 
   // Repo-relative paths that are submodules (from the sidebar's already-loaded
@@ -101,6 +110,21 @@
       diffviewExpandedEl.scrollLeft = 0;
       diffviewExpandedEl.scrollTop = 0;
     }
+  });
+
+  // ⌘⇧U entry (legacy/main.ts goToUncommitted): once the Changes tab and its
+  // status list are rendered, focus the first changed row. The row's onfocus
+  // preview then opens its diff, so the whole review flow works from the
+  // keyboard without clicking Uncommitted → Changes → a file.
+  $effect(() => {
+    if (!workdirCtrl.pendingFileFocus) return;
+    if (detailPanelCtrl.worktreeTab !== "changes" || workdirCtrl.loading) return;
+    void tick().then(() => {
+      if (!workdirCtrl.pendingFileFocus) return;
+      const first = document.querySelector<HTMLElement>(".d-split-files .wd-file");
+      workdirCtrl.clearFileFocusRequest();
+      first?.focus();
+    });
   });
 
   // Expand the uncommitted-changes diff into the same near-fullscreen modal the
@@ -246,6 +270,7 @@
   <div
     class="d-split-files"
     style={detailPanelCtrl.changesSplitAxis === "x" ? `width:${filesSize}px` : `height:${filesSize}px`}
+    data-vimnav-list
   >
 <section>
   <div class="wd-sec-head">
@@ -262,7 +287,7 @@
   {#if !workdirCtrl.status?.staged.length}
     <div class="mut" style="font-size:12px">{t("workdir.nothing_staged")}</div>
   {:else}
-    <div class="wd-files tree" data-vimnav-list>
+    <div class="wd-files tree">
       {@render stagedDirNode(workdirCtrl.stagedTree)}
     </div>
   {/if}
@@ -293,7 +318,7 @@
   {#if !workdirCtrl.status?.unstaged.length}
     <div class="mut" style="font-size:12px">{t("workdir.no_unstaged")}</div>
   {:else}
-    <div class="wd-files tree" data-vimnav-list>
+    <div class="wd-files tree">
       {@render unstagedDirNode(workdirCtrl.unstagedTree)}
     </div>
   {/if}
@@ -329,6 +354,8 @@
       {@render workdirDiffBody(file)}
     </div>
   </section>
+{:else}
+  <div class="wd-empty mut">{t("workdir.review_hint")}</div>
 {/if}
   </div>
 </div>
@@ -673,14 +700,15 @@
       data-wd-path={f.path}
       data-wd-staged={true}
       data-wd-untracked={f.status === "?"}
-      onclick={() => workdirCtrl.selectDiffFile(f.path, true)}
+      onclick={() => previewFile(f.path, true)}
+      onfocus={() => previewFile(f.path, true)}
       oncontextmenu={(e) => {
         e.preventDefault();
         // Select first, so the menu always acts on the highlighted row.
-        workdirCtrl.selectDiffFile(f.path, true);
+        previewFile(f.path, true);
         workdirCtrl.openRowMenu(f.path, f.status === "?", true, f.status !== "D", e.clientX, e.clientY);
       }}
-      onkeydown={(e) => (e.key === "Enter" || e.key === " ") && workdirCtrl.selectDiffFile(f.path, true)}
+      onkeydown={(e) => (e.key === "Enter" || e.key === " ") && previewFile(f.path, true)}
     >
       <span class="st" data-status={f.status}>{STATUS_LABEL[f.status] ?? f.status}</span>
       <span class="wd-path" title={f.path}>{f.oldPath ? f.oldPath + " → " + f.path : f.name}</span>
@@ -778,11 +806,12 @@
       data-wd-path={f.path}
       data-wd-staged={false}
       data-wd-untracked={f.status === "?"}
-      onclick={() => workdirCtrl.selectDiffFile(f.path, false)}
-      onkeydown={(e) => (e.key === "Enter" || e.key === " ") && workdirCtrl.selectDiffFile(f.path, false)}
+      onclick={() => previewFile(f.path, false)}
+      onfocus={() => previewFile(f.path, false)}
+      onkeydown={(e) => (e.key === "Enter" || e.key === " ") && previewFile(f.path, false)}
       oncontextmenu={(e) => {
         e.preventDefault();
-        workdirCtrl.selectDiffFile(f.path, false);
+        previewFile(f.path, false);
         workdirCtrl.openRowMenu(f.path, f.status === "?", false, f.status !== "D", e.clientX, e.clientY);
       }}
     >

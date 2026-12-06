@@ -7,6 +7,7 @@ import { bisectDrawerCtrl } from "../islands/bisectdrawer/bisectdrawer.svelte.ts
 import { loadSettings, saveSettings, pruneSnapshotsPerPolicy, applyPersistedTamaSkin, applyPersistedTamaMotion } from "../islands/settings/settings.svelte.ts";
 import { sidebarCtrl } from "../islands/sidebar/sidebar.svelte.ts";
 import { workdirCtrl } from "../islands/workdir/workdir.svelte.ts";
+import { detailPanelCtrl } from "../islands/detailpanel/detailpanel.svelte.ts";
 import { commitMenuCtrl } from "../islands/commitmenu/commitmenu.svelte.ts";
 import { snapshotPreviewCtrl } from "../islands/snapshotpreview/snapshotpreview.svelte.ts";
 import { submoduleNavCtrl } from "../islands/submodulenav/submodulenav.svelte.ts";
@@ -2035,13 +2036,20 @@ function select(row){ state.selectedRow=row; workdirCtrl.deselect(); detailCtrl.
 // to the Workdir Svelte island instead of a real commit's detail. -2 is
 // distinct from -1 (nothing selected) and any real row (>=0).
 function selectWorkdir(){ state.selectedRow=-2; workdirCtrl.select(CUR_REPO); dirty=true; }
-// "Uncommitted Changes" (Tools menu / ⌘K, see menu.rs/cmdk.svelte.ts) — a fast
-// jump to the pinned row above, equivalent to clicking it directly, PLUS a
-// scroll reset: the band is always visible regardless of scroll position, but
-// resetting scrollTarget re-orients a user who was deep in history rather than
-// leaving the rest of the canvas showing unrelated old commits. cv.focus() is
-// best-effort, same convention as cmdk's own jump().
-function goToUncommitted(){ selectWorkdir(); state.scrollTarget=0; try{cv.focus()}catch(_){} }
+// "Uncommitted Changes" (Tools menu / ⌘K / ⌘⇧U) — one keyboard step into a
+// gitui-style review session: select the pinned working-tree row, open the
+// detail panel's Changes tab, expand the panel if it was collapsed, and ask
+// Workdir.svelte to focus the first changed file. That focus then previews
+// its diff, and j/k keeps moving through the list with the diff following —
+// no mouse clicks on Uncommitted → Changes → a file.
+function goToUncommitted(){
+  selectWorkdir();
+  detailPanelCtrl.select("worktree","changes");
+  workdirCtrl.requestFileFocus();
+  expandDetailPanel();
+  state.scrollTarget=0;
+  dirty=true;
+}
 // Jump to the current commit (HEAD = the current branch's tip). Finds HEAD's row
 // across ALL loaded rows (the "head"-kind ref), then hands off to focusRow to
 // select it, centre it in the scrollable viewport, and focus the canvas. Warns
@@ -2406,6 +2414,12 @@ function toggleSidebar(){ sidebarHandle?.toggle?.(); }
 function toggleDetailPanel(){
   const bottom=document.documentElement.getAttribute("data-detail-placement")==="bottom";
   (bottom?detailBottomHandle:detailRightHandle)?.toggle?.();
+}
+// Expand-only counterpart used by goToUncommitted: landing in the Changes tab
+// must not collapse a panel the user happened to have open.
+function expandDetailPanel(){
+  const bottom=document.documentElement.getAttribute("data-detail-placement")==="bottom";
+  (bottom?detailBottomHandle:detailRightHandle)?.expand?.();
 }
 function activePanelHandles(){
   const bottom=document.documentElement.getAttribute("data-detail-placement")==="bottom";

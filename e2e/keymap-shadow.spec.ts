@@ -124,8 +124,8 @@ test("the sync chords shadow one binding each, not all three", async ({ page }) 
 test("navigation chords shadow their bindings and still move the view", async ({ page }) => {
   await page.keyboard.press("Control+Shift+U");
   expect(await shadowCount(page, "nav.uncommitted")).toBe(1);
-  // Legacy still owns the jump: the working-tree panel is what ⌘⇧U produces.
-  await expect(page.locator("#detail .d-subject")).toBeVisible();
+  // Legacy still owns the jump: ⌘⇧U lands in the working tree's Changes tab.
+  await expect(page.locator("#detail .d-tabs .d-tab.on")).toHaveText(/Changes/);
 
   await reset(page);
   await page.keyboard.press("Control+Shift+H");

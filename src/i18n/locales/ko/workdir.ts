@@ -35,6 +35,7 @@ export default {
   // 저장소에서 실제로 그 행을 확인하고 늘려주세요.
   discard_all: "다 버리기",
   no_unstaged: "스테이징 안 된 변경사항 없음",
+  review_hint: "변경된 파일을 선택하면 여기에 diff가 표시돼요.",
   // Diff.
   diff: "Diff",
   expand_diff: "diff 확대",

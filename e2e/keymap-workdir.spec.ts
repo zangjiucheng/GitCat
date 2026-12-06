@@ -92,6 +92,7 @@ test("a bare letter in the commit message box types, it does not stage", async (
   await page.goto("/");
   await openRepo(page);
   await page.keyboard.press("Control+Shift+U");
+  await page.locator("#detail .d-tabs .d-tab").first().click(); // Commit tab
 
   const msg = page.locator("#detail textarea.wd-msg");
   await expect(msg).toBeVisible();
@@ -169,6 +170,7 @@ test("stage and commit without touching the mouse", async ({ page, repo, calls }
   await openRepo(page);
 
   await page.keyboard.press("Control+Shift+U");
+  await page.locator("#detail .d-tabs .d-tab").first().click(); // Commit tab
   await expect(page.locator("#detail textarea.wd-msg")).toBeVisible();
 
   // ⌘⇧S-style bulk staging: S stages everything, from anywhere in the pane.

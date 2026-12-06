@@ -4,7 +4,7 @@ description: How to stage and commit in GitCat — the working-directory view, h
 
 # Committing & staging
 
-Committing in GitCat happens in the **working-directory view**. Open it by selecting the **Uncommitted changes** row pinned at the top of the graph (or **Tools ▸ Uncommitted Changes**, which jumps straight to it).
+Committing in GitCat happens in the **working-directory view**. Open it by selecting the **Uncommitted changes** row pinned at the top of the graph (or **Tools ▸ Uncommitted Changes**). To go straight to review mode, press **⌘⇧U** / **Ctrl+Shift+U**: it opens the **Changes** tab, focuses the first changed file and previews its diff; **j** / **k** then walk the staged and unstaged rows, updating the diff as you go — no clicking through the row and tabs first.
 
 Like the commit detail panel, it's split into tabs: **Commit** (write your message and commit), **Changes** (stage and review), and **Stash**.
 

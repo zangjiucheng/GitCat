@@ -80,6 +80,7 @@ test.describe("design mode", () => {
     const commitTab = await activeTab(page).textContent();
 
     await page.keyboard.press("Control+Shift+U"); // to the working tree
+    await tabs(page).first().click(); // Commit tab
     await expect(page.locator("#detail textarea.wd-msg")).toBeVisible();
     // No pane focusing needed: which view `t` acts on comes from
     // workdirCtrl.selected, the same signal DetailPanel derives from.
@@ -91,6 +92,7 @@ test.describe("design mode", () => {
 
   test("t does nothing while typing in the commit message", async ({ page }) => {
     await page.keyboard.press("Control+Shift+U");
+    await tabs(page).first().click(); // Commit tab
     const msg = page.locator("#detail textarea.wd-msg");
     await expect(msg).toBeVisible();
     const before = await activeTab(page).textContent();
@@ -110,6 +112,7 @@ test.describe("design mode", () => {
     const commitTabBefore = await activeTab(page).textContent();
 
     await page.keyboard.press("Control+Shift+U");
+    await tabs(page).first().click(); // Commit tab
     await expect(page.locator("#detail textarea.wd-msg")).toBeVisible();
 
     // Focus the TAB STRIP itself — chrome of the detail pane, not the workdir one.

@@ -216,6 +216,7 @@ for (const placement of ["right", "bottom"] as const) {
       // selection lands on, so no tab click needed here.
       await page.keyboard.press("Control+Shift+U");
       await expect(page.locator("#detail .d-tabs .d-tab")).toHaveCount(3);
+      await page.locator("#detail .d-tabs .d-tab").first().click(); // Commit tab
 
       const msgBox = page.locator("#detail .wd-msg");
       await expect(msgBox).toBeVisible();

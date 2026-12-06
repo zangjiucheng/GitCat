@@ -1352,6 +1352,8 @@ body.diff-only .modal-foot{display:none}
 .wd-file{display:flex;align-items:center;gap:7px;padding:4px 5px;border-radius:6px;cursor:pointer;font-size:12px}
 .wd-file:hover{background:var(--elevated)}
 .wd-file.active{background:color-mix(in srgb,var(--accent) 15%,transparent)}
+.wd-file:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.wd-empty{padding:18px 14px;font-size:12px;line-height:1.5}
 .wd-file .st{width:14px;text-align:center;font-family:var(--mono);font-weight:700;font-size:11px;flex:none}
 .wd-file .st[data-status="M"]{color:var(--warning)}
 .wd-file .st[data-status="A"]{color:var(--success)}
