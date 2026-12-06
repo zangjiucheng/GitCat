@@ -117,6 +117,10 @@ fn specta_builder() -> Builder<tauri::Wry> {
         git_write::create_branch,
         git_write::checkout,
         git_write::checkout_discard,
+        // Partial checkout: take individual files from another branch into the
+        // working tree without switching HEAD.
+        git_write::list_branch_files,
+        git_write::checkout_files_from_branch,
         git_write::reset_head_to_commit,
         git_write::delete_branch,
         git_write::rename_branch,
