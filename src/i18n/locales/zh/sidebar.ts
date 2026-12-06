@@ -86,6 +86,7 @@ export default {
   force_push_override: "强制推送 —— 覆盖远程…",
   merge_into_current: "合并到当前分支…",
   compare_with_current: "与当前分支对比",
+  checkout_files: "从该分支取出文件……",
   rebase_onto: "将当前分支变基到此处",
   interactive_rebase_onto: "交互式变基到此处…",
   reset_to_upstream: "重置到 {upstream}…",

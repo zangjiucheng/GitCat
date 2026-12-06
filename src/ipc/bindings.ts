@@ -498,6 +498,47 @@ async checkoutDiscard(path: string, name: string, startPoint: string | null) : P
     return await TAURI_INVOKE("checkout_discard", { path, name, startPoint });
 },
 /**
+ * Tauri command: list the paths that differ between HEAD and `branch`, in the
+ * direction "what a checkout of `branch` would do to the working tree".
+ * Read-only (git2, no snapshot). `branch` is any commit-ish the user could
+ * name in the sidebar (a local branch, a remote-tracking ref, or a tag).
+ */
+async listBranchFiles(path: string, branch: string) : Promise<Result<BranchFileList, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_branch_files", { path, branch }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Copy selected files from `branch` into the working tree WITHOUT switching
+ * branches or touching the index.
+ * 
+ * This is `git restore --source=<branch> --worktree -- <paths>` plus explicit
+ * removal for paths that exist in HEAD but not in the source branch (which
+ * `git restore` cannot express: a missing source path is a pathspec error, not
+ * a delete). The operation is intentionally worktree-only and leaves every
+ * change UNSTAGED, so the normal staging panel remains the place where the
+ * user reviews and commits what they took.
+ * 
+ * No Safety Manager snapshot: a snapshot pins committed history, and this
+ * command changes no ref or commit. The modal warns that uncommitted edits to
+ * the selected paths are overwritten — the same consent boundary as
+ * `discard_file`, which likewise has no committed state to back up.
+ * 
+ * `files` is intersected with a freshly recomputed delta from HEAD to the
+ * branch, so a forged/stale path can never escape the set the picker showed.
+ * Paths that vanished from the delta (e.g. the branch moved while the modal
+ * was open) are silently skipped; failing every other selected path over one
+ * stale row would be worse.
+ * 
+ * JS: `commands.checkoutFilesFromBranch(path, branch, files)`.
+ */
+async checkoutFilesFromBranch(path: string, branch: string, files: string[]) : Promise<WriteResult> {
+    return await TAURI_INVOKE("checkout_files_from_branch", { path, branch, files });
+},
+/**
  * Reset the current HEAD (and, when on a branch, that branch ref) to `target`,
  * with `mode` one of `"soft" | "mixed" | "hard"`:
  * - soft:  move HEAD only; index AND working tree untouched.
@@ -3796,6 +3837,25 @@ data: string | null }
  * manifest author has to remember.
  */
 export type BlockComment = { start: string; end: string }
+/**
+ * One changed path in the "files from another branch" picker. `status` uses
+ * git's one-letter porcelain alphabet: `A` (only in the source branch),
+ * `M` (content/type differs), `D` (only in HEAD). Rename detection is
+ * deliberately OFF: a rename is two independent rows here, so the user can
+ * take the new path, drop the old one, or both — which is the whole point of
+ * a partial checkout.
+ */
+export type BranchFileEntry = { path: string; status: string }
+/**
+ * The file-level delta from HEAD to `source`, i.e. exactly what a checkout of
+ * that branch would change in the working tree. Capped so a pathological
+ * branch-pair still opens the picker instead of freezing the webview.
+ */
+export type BranchFileList = { source: string; 
+/**
+ * Current branch shorthand, or `None` when HEAD is detached/unborn.
+ */
+head: string | null; files: BranchFileEntry[]; truncated: boolean }
 /**
  * Which local branches are already fully merged into the repo's own
  * default branch, plus the resolved default branch's own name.
