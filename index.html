@@ -1322,13 +1322,23 @@ body.diff-only .modal-foot{display:none}
 /* Gitui-style Changes tab: the split owns the remaining height and the commit
    composer is docked below it, so the message box stays visible while reading
    diffs instead of living on a separate tab. */
+.modal.wd-review-modal{width:min(1180px,96vw);height:min(820px,90vh);display:flex;flex-direction:column;overflow:hidden}
+.modal.wd-review-modal .modal-head{background:var(--panel);flex:none}
+.wd-review-head-main{flex:1;min-width:0}
+.wd-review-head-main h3{margin:0}
+.wd-review-head-main p{display:flex;align-items:center;gap:4px;margin:2px 0 0;color:var(--muted);font-size:12px}
+.wd-review-body{flex:1;min-height:0;padding:0;display:flex;flex-direction:column;overflow:hidden}
+.wd-review-body .d-tabs{flex:none}
+.wd-review-body .d-view{flex:1;min-height:0;overflow:hidden}
+.modal.wd-review-modal .d-split{flex-direction:row}
+.modal.wd-review-modal .d-split-files{height:auto!important}
 .d-view.wd-reviewing{overflow:hidden}
-.wd-review-head{display:flex;flex-direction:column;align-items:stretch;gap:2px;padding:2px 0 6px;flex:none}
+.wd-review-head{display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:0 0 6px;flex:none}
 .wd-review-title{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;min-width:0}
 .wd-review-title .d-subject{font-size:15px}
 .wd-review-branch{font-size:12px}
 .wd-review-head .id-strip{margin-top:0}
-.wd-review-head .id-strip{font-size:11px;gap:6px;justify-content:flex-start}
+.wd-review-head .id-strip{font-size:11px;gap:6px;justify-content:flex-end;margin:0}
 .wd-commit-dock{flex:none;padding:9px 12px 8px;border-top:1px solid var(--border);background:var(--panel)}
 .wd-commit-dock .wd-msg{height:38px;min-height:38px;resize:vertical}
 .wd-review-keys{margin-top:6px;font-size:10.5px;color:var(--muted);line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -1371,8 +1381,8 @@ body.diff-only .modal-foot{display:none}
    repo chip grew menus too — see contextmenu.svelte.ts's header. The popover
    is positioned by the component, which flips it away from the viewport edge
    rather than letting a long menu run off the bottom. */
-.ctxmenu-backdrop{position:fixed;inset:0;z-index:60}
-.ctxmenu{position:fixed;z-index:61;min-width:150px;background:var(--panel);border:1px solid var(--border);
+.ctxmenu-backdrop{position:fixed;inset:0;z-index:400}
+.ctxmenu{position:fixed;z-index:401;min-width:150px;background:var(--panel);border:1px solid var(--border);
   border-radius:var(--r-panel);box-shadow:0 10px 30px rgba(0,0,0,.35);padding:4px;display:flex;flex-direction:column}
 .ctxmenu-item{text-align:left;background:transparent;border:0;border-radius:6px;padding:7px 10px;font-size:12.5px;color:var(--text);cursor:pointer;white-space:nowrap}
 .ctxmenu-item:hover:not([disabled]){background:color-mix(in srgb,var(--text) 8%,transparent)}

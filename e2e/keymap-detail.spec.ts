@@ -86,6 +86,7 @@ test.describe("design mode", () => {
     // workdirCtrl.selected, the same signal DetailPanel derives from.
     await page.keyboard.press("t");
 
+    await page.keyboard.press("Escape"); // close the review popup
     await page.locator("#gotoHeadBtn").click(); // back to the commit view
     await expect.poll(() => activeTab(page).textContent()).toBe(commitTab);
   });
@@ -121,6 +122,7 @@ test.describe("design mode", () => {
     await page.keyboard.press("t");
     await expect.poll(() => activeTab(page).textContent()).not.toBe(wtBefore);
 
+    await page.keyboard.press("Escape"); // close the review popup
     // The commit view's own tab is untouched.
     await page.locator("#gotoHeadBtn").click();
     await expect.poll(() => activeTab(page).textContent()).toBe(commitTabBefore);

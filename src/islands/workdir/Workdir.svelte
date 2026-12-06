@@ -17,6 +17,7 @@
   import ChevronsDownUp from "@lucide/svelte/icons/chevrons-down-up";
   import ChevronsUpDown from "@lucide/svelte/icons/chevrons-up-down";
   import Maximize2 from "@lucide/svelte/icons/maximize-2";
+  import X from "@lucide/svelte/icons/x";
   import Splitter from "../detailpanel/Splitter.svelte";
   import TabStrip from "../detailpanel/TabStrip.svelte";
   import { detailPanelCtrl, WORKTREE_VIEW_TABS, WORKTREE_CHANGES_SPLIT, DIFFX_SPLIT } from "../detailpanel/detailpanel.svelte.ts";
@@ -135,8 +136,17 @@
   // clicking the pinned workdir band calls workdirCtrl.expandDiff(), the same
   // way double-clicking a commit row calls detailCtrl.expandDiff().
   function onKeydown(e: KeyboardEvent) {
-    if (e.key === "Escape" && workdirCtrl.diffExpanded) {
+    if (e.key !== "Escape") return;
+    if (workdirCtrl.diffExpanded) {
       workdirCtrl.collapseDiff();
+      e.stopPropagation();
+      return;
+    }
+    // The review surface is a modal now: Escape closes it, but only after any
+    // stacked modal (e.g. the expanded diff, or a typed-confirm dialog) has
+    // had its own chance to close.
+    if (workdirCtrl.selected && !document.querySelector(".scrim.on:not(.wd-review-scrim)")) {
+      workdirCtrl.deselect();
       e.stopPropagation();
     }
   }
@@ -158,14 +168,43 @@
   // commit view's one, so it needs its own bounds — see that constant's own
   // doc comment for the full reasoning. Seeded from whichever axis is
   // current; Splitter.svelte overwrites this from storage on mount, and the
-  // {#key detailPanelCtrl.changesSplitAxis} wrapper below remounts it
+  // {#key "x"} wrapper below remounts it
   // (re-seeding from the OTHER axis's own storage) whenever the placement
   // changes live, rather than carrying one axis's pixel value over as the
   // other's — exact same convention as Detail.svelte's own "changes" tab.
-  let filesSize = $state(WORKTREE_CHANGES_SPLIT[detailPanelCtrl.changesSplitAxis].defaultSize);
+  let filesSize = $state(WORKTREE_CHANGES_SPLIT.x.defaultSize);
 </script>
 
 <svelte:window on:keydown={onKeydown} />
+
+<!-- Uncommitted changes is a dedicated review surface, not the side detail
+     panel used for commit details. The component is still mounted by
+     DetailPanel only while workdirCtrl.selected, but its whole UI renders in
+     this near-fullscreen dialog so the file tree, diff and commit composer get
+     the room a gitui-style review needs. -->
+{#if workdirCtrl.selected}
+<div
+  class="scrim on wd-review-scrim"
+  role="presentation"
+  onpointerdown={(e) => { if (e.target === e.currentTarget) workdirCtrl.deselect(); }}
+>
+  <div class="modal wd-review-modal" role="dialog" aria-modal="true" aria-labelledby="wd-review-title">
+    <div class="modal-head">
+      <div class="wd-review-head-main">
+        <h3 id="wd-review-title">{t("workdir.uncommitted_changes")}</h3>
+        <p>
+          {#if workdirCtrl.status?.branch}
+            {t("workdir.on")} <span class="mono">{workdirCtrl.status.branch}</span>
+          {:else}
+            {t("workdir.detached_head")}
+          {/if}
+        </p>
+      </div>
+      <button class="cp-x" onclick={() => workdirCtrl.deselect()} aria-label={t("common.close")}>
+        <X size={16} aria-hidden="true" />
+      </button>
+    </div>
+    <div class="modal-body wd-review-body">
 
 <!-- The working tree's three tabs: the six sections that used to
      stack in this panel — most crampingly in the right-hand column, the
@@ -192,16 +231,6 @@
      beside the diff in the middle, and the commit composer docked at the
      bottom — no separate Commit tab to click through before writing a message. -->
 <div class="wd-review-head">
-  <div class="wd-review-title">
-    <span class="d-subject">{t("workdir.uncommitted_changes")}</span>
-    <span class="wd-review-branch mut">
-      {#if workdirCtrl.status?.branch}
-        {t("workdir.on")} <b class="mono">{workdirCtrl.status.branch}</b>
-      {:else}
-        {t("workdir.detached_head")}
-      {/if}
-    </span>
-  </div>
   <div class="id-strip">
     {#if workdirCtrl.status}
       {@const s = workdirCtrl.status}
@@ -230,11 +259,11 @@
      $derived reading a DOM attribute can't track it). Keyed on the axis so
      a live placement switch remounts the Splitter and re-seeds `filesSize`
      from THAT axis's own storage key. -->
-{#key detailPanelCtrl.changesSplitAxis}
+{#key "x"}
 <div class="d-split">
   <div
     class="d-split-files"
-    style={detailPanelCtrl.changesSplitAxis === "x" ? `width:${filesSize}px` : `height:${filesSize}px`}
+    style={`width:${filesSize}px`}
     data-vimnav-list
   >
 <section>
@@ -290,13 +319,13 @@
 </section>
   </div>
   <Splitter
-    axis={detailPanelCtrl.changesSplitAxis}
+    axis="x"
     bind:size={filesSize}
-    min={WORKTREE_CHANGES_SPLIT[detailPanelCtrl.changesSplitAxis].min}
-    max={WORKTREE_CHANGES_SPLIT[detailPanelCtrl.changesSplitAxis].max}
-    defaultSize={WORKTREE_CHANGES_SPLIT[detailPanelCtrl.changesSplitAxis].defaultSize}
+    min={WORKTREE_CHANGES_SPLIT.x.min}
+    max={WORKTREE_CHANGES_SPLIT.x.max}
+    defaultSize={WORKTREE_CHANGES_SPLIT.x.defaultSize}
     label={t("workdir.resize_file_list")}
-    storageKey={WORKTREE_CHANGES_SPLIT[detailPanelCtrl.changesSplitAxis].storageKey}
+    storageKey={WORKTREE_CHANGES_SPLIT.x.storageKey}
   />
   <div class="d-split-diff">
 {#if workdirCtrl.selectedDiffFile}
@@ -430,6 +459,10 @@
 </section>
 {/if}
 </div>
+    </div>
+  </div>
+</div>
+{/if}
 
 <!-- Expanded uncommitted-changes diff — the SAME near-fullscreen .diffx modal
      the commit view uses (see Detail.svelte), for reading a big working-tree

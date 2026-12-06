@@ -103,7 +103,7 @@ test("Ctrl+K and / both shadow the palette, and the palette still opens", async 
   // focus out first, or this would test the guard instead of the chord.
   const canvas = page.locator("canvas#cv");
   await expect(canvas).toBeVisible();
-  await canvas.click({ position: { x: 20, y: 20 } });
+  await canvas.click({ position: { x: 300, y: 300 } });
   await expect
     .poll(() => page.evaluate(() => !document.activeElement?.closest("#cmdk")))
     .toBe(true);

@@ -258,6 +258,7 @@ test("each view remembers its own tab across a switch", async ({ page }) => {
   // working tree must not reset the commit view's own selection.
   await page.keyboard.press("Control+Shift+U");
   await expect(page.locator("#detail .d-tabs .d-tab")).toHaveCount(2); // the working tree's own tabs, not the commit view's
+  await page.keyboard.press("Escape"); // close the review popup before reaching the topbar
   await page.locator("#gotoHeadBtn").click();
   await expect(page.locator("#detail .d-tabs .d-tab").nth(1)).toHaveClass(/\bon\b/);
 });

@@ -167,7 +167,9 @@ repoTest.describe("code search text-input guard", () => {
 
     // Same chord with focus outside a text field still opens it, so the guard
     // narrowed the binding rather than breaking it.
-    await page.locator("canvas#cv").click({ position: { x: 20, y: 20 } });
+    // Move focus out of the commit box without leaving the review popup: the
+    // canvas is behind its scrim now, so use the popup's own tab strip.
+    await page.locator("#detail .d-tabs .d-tab").first().click();
     await page.keyboard.press("Control+f");
     await repoExpect(codeSearch).toHaveClass(/\bon\b/);
   });
