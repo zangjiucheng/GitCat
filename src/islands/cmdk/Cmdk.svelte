@@ -97,7 +97,12 @@
       cmdkCtrl.setSel(cmdkCtrl.results.length - 1);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      cmdkCtrl.jump(cmdkCtrl.results[cmdkCtrl.sel]);
+      const it = cmdkCtrl.results[cmdkCtrl.sel];
+      if ((e.metaKey || e.ctrlKey) && it?.type === "ref" && (it.kind === "branch" || it.kind === "remote")) {
+        cmdkCtrl.checkoutRef(it);
+      } else {
+        cmdkCtrl.jump(it);
+      }
     } else if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -123,7 +128,15 @@
 
   function onListClick(e: MouseEvent) {
     const row = (e.target as HTMLElement).closest<HTMLElement>(".cmdk-row");
-    if (row) cmdkCtrl.jump(cmdkCtrl.results[+row.dataset.i!]);
+    if (row) {
+      const it = cmdkCtrl.results[+row.dataset.i!];
+      if ((e.metaKey || e.ctrlKey) && it?.type === "ref" && (it.kind === "branch" || it.kind === "remote")) {
+        cmdkCtrl.checkoutRef(it);
+      } else {
+        cmdkCtrl.jump(it);
+        if (cmdkCtrl.open) inputEl?.focus();
+      }
+    }
   }
 </script>
 
@@ -166,7 +179,13 @@
       onmousemove={onListMousemove}
     >
       {#if !cmdkCtrl.results.length}
-        <div class="cmdk-empty">{cmdkCtrl.hasData ? t("cmdk.empty_nomatch") : t("cmdk.empty_norepo")}</div>
+        <div class="cmdk-empty">
+          {cmdkCtrl.checkoutMode
+            ? t("cmdk.empty_nobranch")
+            : cmdkCtrl.hasData
+              ? t("cmdk.empty_nomatch")
+              : t("cmdk.empty_norepo")}
+        </div>
       {:else}
         {#each cmdkCtrl.results as it, i (it.type + ":" + (it.type === "ref" ? it.name : it.type === "action" ? it.id : it.row))}
           <div class="cmdk-row" class:on={i === cmdkCtrl.sel} data-i={i} role="option" aria-selected={i === cmdkCtrl.sel}>
@@ -182,7 +201,7 @@
               <div class="main"><div class="ttl">{@html cmdkCtrl.hl(it.name)}</div></div>
               <span class="sha">{shortSha(it.sha)}</span>
             {:else if it.type === "action"}
-              <span class="kind action">action</span>
+              <span class="kind {it.badge === 'branch' ? 'head' : it.badge === 'remote' ? 'remote' : 'action'}">{it.badge ?? "action"}</span>
               <div class="main">
                 <div class="ttl">{@html cmdkCtrl.hl(it.label)}</div>
                 <div class="sub">{it.hint}</div>
@@ -203,7 +222,10 @@
       {/if}
     </div>
     <div class="cmdk-foot">
-      <span><kbd>&#8593;</kbd><kbd>&#8595;</kbd> {t("cmdk.foot_navigate")}</span><span><kbd>&#8629;</kbd> {t("cmdk.foot_jump")}</span>
+      <span><kbd>&#8593;</kbd><kbd>&#8595;</kbd> {t("cmdk.foot_navigate")}</span><span><kbd>&#8629;</kbd> {cmdkCtrl.checkoutMode ? t("cmdk.foot_checkout") : t("cmdk.foot_jump")}</span>
+      {#if cmdkCtrl.results[cmdkCtrl.sel]?.type === "ref" && (cmdkCtrl.results[cmdkCtrl.sel] as { kind?: string }).kind !== "tag" && (cmdkCtrl.results[cmdkCtrl.sel] as { kind?: string }).kind !== "head"}
+        <span><kbd>{t("cmdk.foot_checkout_key")}</kbd> {t("cmdk.foot_checkout")}</span>
+      {/if}
       <span class="sp" id="cmdkCount"
         >{cmdkCtrl.results.length
           ? t(cmdkCtrl.results.length === 1 ? "cmdk.result_one" : "cmdk.result_other", {

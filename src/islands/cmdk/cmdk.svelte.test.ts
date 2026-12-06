@@ -36,6 +36,7 @@ import { cmdkCtrl } from "./cmdk.svelte.ts";
 import { plumbing } from "../plumbing/plumbing.svelte.ts";
 import { repoTabsCtrl } from "../repotabs/repotabs.svelte.ts";
 import { projectSwitcherCtrl } from "../projectswitcher/projectswitcher.svelte.ts";
+import { sidebarCtrl } from "../sidebar/sidebar.svelte.ts";
 
 function setBackendGraph(rows: any[]) {
   (bridge as any).G = { N: rows.length };
@@ -62,6 +63,9 @@ function resetCmdk() {
   (bridge as any).BACKEND = null;
   repoTabsCtrl.tabs = [];
   projectSwitcherCtrl.trackedRepos = [];
+  sidebarCtrl.locals = [];
+  sidebarCtrl.remotes = [];
+  sidebarCtrl.head = null;
   vi.clearAllMocks();
 }
 
@@ -103,7 +107,7 @@ describe("filter", () => {
     setBackendGraph([{ sha: "aaa1111", subject: "Add feature", an: { n: "Dev" }, refs: [] }]);
     cmdkCtrl.show();
     const kinds = cmdkCtrl.results.map((r: any) => r.type);
-    expect(kinds.filter((t) => t === "action").length).toBe(44);
+    expect(kinds.filter((t) => t === "action").length).toBe(45);
     expect(kinds.filter((t) => t === "commit").length).toBe(1);
   });
 
@@ -435,5 +439,90 @@ describe("action ranking", () => {
     cmdkCtrl.filter("");
     expect(labels()).toEqual(first);
     expect(first[0], "the table's own first entry should stay first").not.toBe("Check for Updates…");
+  });
+});
+
+describe("checkout branch via ⌘K", () => {
+  beforeEach(() => {
+    resetCmdk();
+    sidebarCtrl.head = "main";
+    sidebarCtrl.locals = [
+      { name: "main", upstream: "origin/main", ahead: 0, behind: 0, sha: "1111111", lastCommitTime: 0 },
+      { name: "dev", upstream: "origin/dev", ahead: 1, behind: 0, sha: "2222222", lastCommitTime: 0 },
+      { name: "feat/login", upstream: null, ahead: 0, behind: 0, sha: "3333333", lastCommitTime: 0 },
+    ];
+    sidebarCtrl.remotes = [
+      { name: "origin/HEAD", sha: "1111111" } as any,
+      { name: "origin/dev", sha: "2222222" } as any,
+      { name: "origin/release-v2", sha: "4444444" } as any,
+    ];
+  });
+
+  it("lists non-HEAD local branches and remote-only branches when typing 'checkout' or 'co '", () => {
+    cmdkCtrl.show();
+    cmdkCtrl.filter("checkout");
+    expect(cmdkCtrl.checkoutMode).toBe(true);
+    expect(cmdkCtrl.results.map((r: any) => r.id)).toEqual([
+      "checkout:local:dev",
+      "checkout:local:feat/login",
+      "checkout:remote:origin/release-v2",
+    ]);
+
+    // Bare "co" does not hijack normal search ("code", "commit"), while "co " enters checkout mode.
+    cmdkCtrl.filter("co");
+    expect(cmdkCtrl.checkoutMode).toBe(false);
+
+    cmdkCtrl.filter("co login");
+    expect(cmdkCtrl.checkoutMode).toBe(true);
+    expect(cmdkCtrl.results.map((r: any) => r.id)).toEqual(["checkout:local:feat/login"]);
+  });
+
+  it("selecting the Checkout Branch… action keeps the palette open and enters checkout mode", () => {
+    cmdkCtrl.show();
+    const action = cmdkCtrl.results.find((r: any) => r.id === "checkout-branch");
+    expect(action).toBeDefined();
+    cmdkCtrl.jump(action);
+    expect(cmdkCtrl.open).toBe(true);
+    expect(cmdkCtrl.checkoutMode).toBe(true);
+    expect(cmdkCtrl.query).toBe("checkout ");
+    expect(cmdkCtrl.results.length).toBe(3);
+  });
+
+  it("executes sidebarCtrl.checkout / checkoutRemote when choosing a checkout target", () => {
+    const localSpy = vi.spyOn(sidebarCtrl, "checkout").mockResolvedValue(undefined);
+    const remoteSpy = vi.spyOn(sidebarCtrl, "checkoutRemote").mockResolvedValue(undefined);
+
+    cmdkCtrl.show();
+    cmdkCtrl.filter("checkout dev");
+    cmdkCtrl.jump(cmdkCtrl.results[0]);
+    expect(cmdkCtrl.open).toBe(false);
+    expect(localSpy).toHaveBeenCalledWith("dev");
+
+    cmdkCtrl.show();
+    cmdkCtrl.filter("checkout release");
+    cmdkCtrl.jump(cmdkCtrl.results[0]);
+    expect(cmdkCtrl.open).toBe(false);
+    expect(remoteSpy).toHaveBeenCalledWith("origin/release-v2");
+
+    localSpy.mockRestore();
+    remoteSpy.mockRestore();
+  });
+
+  it("checkoutRef() checks out a branch/remote ref directly (⌘↵ shortcut path)", () => {
+    const localSpy = vi.spyOn(sidebarCtrl, "checkout").mockResolvedValue(undefined);
+    const remoteSpy = vi.spyOn(sidebarCtrl, "checkoutRemote").mockResolvedValue(undefined);
+
+    cmdkCtrl.show();
+    cmdkCtrl.checkoutRef({ type: "ref", name: "dev", kind: "branch", row: 0, sha: "2222222" });
+    expect(cmdkCtrl.open).toBe(false);
+    expect(localSpy).toHaveBeenCalledWith("dev");
+
+    cmdkCtrl.show();
+    cmdkCtrl.checkoutRef({ type: "ref", name: "origin/release-v2", kind: "remote", row: 1, sha: "4444444" });
+    expect(cmdkCtrl.open).toBe(false);
+    expect(remoteSpy).toHaveBeenCalledWith("origin/release-v2");
+
+    localSpy.mockRestore();
+    remoteSpy.mockRestore();
   });
 });
