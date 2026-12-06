@@ -187,6 +187,9 @@
                 <div class="ttl">{@html cmdkCtrl.hl(it.label)}</div>
                 <div class="sub">{it.hint}</div>
               </div>
+              {#if it.shortcut}
+                <kbd class="cmdk-kbd">{it.shortcut}</kbd>
+              {/if}
             {:else}
               <span class="kind">commit</span>
               <div class="main">

@@ -30,6 +30,7 @@ export const SHORTCUTS = {
   repoNew: "Mod+KeyT",
   repoClose: "Mod+Shift+KeyW",
   repoDashboard: "Mod+Alt+Digit0",
+  repoSwitch: "Mod+KeyP",
 } as const;
 
 export type ShortcutName = keyof typeof SHORTCUTS;

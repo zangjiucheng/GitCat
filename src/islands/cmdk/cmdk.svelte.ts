@@ -35,6 +35,7 @@ import { codeSearchCtrl } from "../codesearch/codesearch.svelte.ts";
 import { openBisectEntry } from "../bisectdrawer/bisectdrawer.svelte.ts";
 import { dashboardCtrl, repoBasename } from "../dashboard/dashboard.svelte.ts";
 import { repoTabsCtrl } from "../repotabs/repotabs.svelte.ts";
+import { projectSwitcherCtrl } from "../projectswitcher/projectswitcher.svelte.ts";
 import { externalToolsCtrl } from "../externaltools/externaltools.svelte.ts";
 import { pluginsCtrl } from "../plugins/plugins.svelte.ts";
 import { settingsCtrl } from "../settings/settings.svelte.ts";
@@ -43,6 +44,8 @@ import { repoFilesCtrl } from "../repofiles/repofiles.svelte.ts";
 import { filterRepoCtrl } from "../filterrepo/filterrepo.svelte.ts";
 import { keymap } from "@/keymap/registry.ts";
 import type { ScopeHandle } from "@/keymap/scopes.ts";
+import { ACCELERATORS } from "@/keymap/accelerators.ts";
+import { formatSpec, shortcutLabel } from "@/keymap/label.ts";
 import { multimergeCtrl } from "../multimerge/multimerge.svelte.ts";
 import { aboutCtrl } from "../about/about.svelte.ts";
 import { updaterCtrl } from "../updater/updater.svelte.ts";
@@ -64,7 +67,7 @@ type RefItem = { type: "ref"; name: string; kind: string; row: number; sha: stri
 // Exported so the plugin-commands controller can build entries of this exact
 // shape (plugincommands.svelte.ts imports it type-only, to avoid a runtime
 // import cycle with this module).
-export type ActionItem = { type: "action"; id: string; label: string; hint: string; run: () => void };
+export type ActionItem = { type: "action"; id: string; label: string; hint: string; shortcut?: string; run: () => void };
 export type CmdkResult = CmdItem | RefItem | ActionItem;
 
 // Backs the macOS-only "Install 'gitcat' command in PATH" action below. Writes
@@ -100,6 +103,7 @@ function buildActions(withSwitcher: boolean): ActionItem[] {
   // `repoTabsCtrl.tabs` is reactive state, but buildActions() runs inside
   // filter() on every open/keystroke, so this list is always current without
   // subscribing the palette to it.
+  const openKeys = new Set(repoTabsCtrl.tabs.map((tab) => tab.path.replace(/[/\\]+$/, "")));
   const tabActions: ActionItem[] = !withSwitcher
     ? []
     : [
@@ -108,18 +112,37 @@ function buildActions(withSwitcher: boolean): ActionItem[] {
           id: "switcher:dashboard",
           label: t("cmdk.switch_dashboard"),
           hint: t("cmdk.switch_dashboard_h"),
+          shortcut: shortcutLabel("repoDashboard"),
           run: () => repoTabsCtrl.selectDashboard(),
         },
-        ...repoTabsCtrl.tabs.map((tab) => ({
+        ...repoTabsCtrl.tabs.map((tab, idx) => ({
           type: "action" as const,
           id: `switcher:${tab.path}`,
           label: t("cmdk.switch_tab", { name: repoBasename(tab.path) }),
           hint: tab.path,
+          ...(idx < 9 ? { shortcut: formatSpec(`Mod+Alt+Digit${idx + 1}`) } : {}),
           run: () => void repoTabsCtrl.selectTab(tab.path),
         })),
+        ...projectSwitcherCtrl.trackedRepos
+          .filter((r) => !openKeys.has(r.path.replace(/[/\\]+$/, "")))
+          .map((r) => ({
+            type: "action" as const,
+            id: `switcher:repo:${r.path}`,
+            label: t("cmdk.open_repo_tab", { name: repoBasename(r.path) }),
+            hint: r.path,
+            run: () => void repoTabsCtrl.selectTab(r.path),
+          })),
       ];
   return [
   ...tabActions,
+  {
+    type: "action",
+    id: "switch-project",
+    label: t("cmdk.switch_project"),
+    hint: t("cmdk.switch_project_h"),
+    shortcut: shortcutLabel("repoSwitch"),
+    run: () => projectSwitcherCtrl.show(),
+  },
   { type: "action", id: "bisect", label: t("cmdk.bisect"), hint: t("cmdk.bisect_h"), run: () => openBisectEntry() },
   {
     type: "action",
@@ -148,6 +171,7 @@ function buildActions(withSwitcher: boolean): ActionItem[] {
     id: "uncommitted-changes",
     label: t("cmdk.uncommitted"),
     hint: t("cmdk.uncommitted_h"),
+    shortcut: shortcutLabel("uncommitted"),
     run: () => bridge.goToUncommitted(),
   },
   {
@@ -155,6 +179,7 @@ function buildActions(withSwitcher: boolean): ActionItem[] {
     id: "goto-head",
     label: t("cmdk.goto_head"),
     hint: t("cmdk.goto_head_h"),
+    shortcut: shortcutLabel("head"),
     run: () => bridge.goToHead(),
   },
   {
@@ -162,6 +187,7 @@ function buildActions(withSwitcher: boolean): ActionItem[] {
     id: "focus-mode",
     label: t("cmdk.focus_mode"),
     hint: t("cmdk.focus_mode_h"),
+    shortcut: shortcutLabel("focusMode"),
     run: () => bridge.toggleFocusMode(),
   },
   // Each side panel on its own (#136); focus-mode above moves both at once.
@@ -184,6 +210,7 @@ function buildActions(withSwitcher: boolean): ActionItem[] {
     id: "shortcuts",
     label: t("cmdk.shortcuts"),
     hint: t("cmdk.shortcuts_h"),
+    shortcut: "?",
     run: () => vimnavCtrl.openHelp(),
   },
   {
@@ -219,6 +246,7 @@ function buildActions(withSwitcher: boolean): ActionItem[] {
     id: "pickaxe-search",
     label: t("cmdk.pickaxe"),
     hint: t("cmdk.pickaxe_h"),
+    shortcut: shortcutLabel("pickaxe"),
     run: () => pickaxeSearchCtrl.show(bridge.CUR_REPO as unknown as string),
   },
   {
@@ -233,6 +261,7 @@ function buildActions(withSwitcher: boolean): ActionItem[] {
     id: "code-search",
     label: t("cmdk.code_search"),
     hint: t("cmdk.code_search_h"),
+    shortcut: shortcutLabel("codeSearch"),
     run: () => codeSearchCtrl.show(bridge.CUR_REPO as unknown as string),
   },
   // Multi-repository dashboard (backlog #11): the ONE action here that does
@@ -274,6 +303,7 @@ function buildActions(withSwitcher: boolean): ActionItem[] {
     id: "settings",
     label: t("cmdk.settings"),
     hint: t("cmdk.settings_h"),
+    shortcut: formatSpec(ACCELERATORS["settings"]),
     run: () => settingsCtrl.show(bridge.CUR_REPO as unknown as string),
   },
   // fsck-based dangling-object recovery (backlog #13): repo-scoped like
@@ -344,6 +374,7 @@ function buildActions(withSwitcher: boolean): ActionItem[] {
     id: "pull-ff",
     label: t("cmdk.pull_ff"),
     hint: t("cmdk.pull_ff_h"),
+    shortcut: shortcutLabel("pull"),
     run: () => bridge.doPull(),
   },
   {
@@ -351,6 +382,7 @@ function buildActions(withSwitcher: boolean): ActionItem[] {
     id: "fetch",
     label: t("cmdk.fetch"),
     hint: t("cmdk.fetch_h"),
+    shortcut: shortcutLabel("fetch"),
     run: () => bridge.doFetch(),
   },
   {
@@ -358,6 +390,7 @@ function buildActions(withSwitcher: boolean): ActionItem[] {
     id: "push",
     label: t("cmdk.push"),
     hint: t("cmdk.push_h"),
+    shortcut: shortcutLabel("push"),
     run: () => bridge.doPush(),
   },
   {
@@ -365,6 +398,7 @@ function buildActions(withSwitcher: boolean): ActionItem[] {
     id: "new-branch",
     label: t("cmdk.new_branch"),
     hint: t("cmdk.new_branch_h"),
+    shortcut: formatSpec(ACCELERATORS["new-branch"]),
     run: () => sidebarCtrl.startNewBranch(),
   },
   {
@@ -400,6 +434,7 @@ function buildActions(withSwitcher: boolean): ActionItem[] {
     id: "open-terminal",
     label: t("cmdk.open_terminal"),
     hint: t("cmdk.open_terminal_h"),
+    shortcut: formatSpec(ACCELERATORS["open-terminal"]),
     run: () => terminalCtrl.toggle(bridge.CUR_REPO as unknown as string),
   },
   {
@@ -781,6 +816,11 @@ class CmdkState {
     void pluginPanelsCtrl.ensureLoaded().then(() => {
       if (this.open) this.filter(this.query);
     });
+    if (IN_TAURI) {
+      void projectSwitcherCtrl.loadTrackedRepos().then(() => {
+        if (this.open && this.query.trim()) this.filter(this.query);
+      });
+    }
   }
 
   close() {

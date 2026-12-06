@@ -66,6 +66,7 @@ import SetupWizard from "./islands/setupwizard/SetupWizard.svelte";
 import { setupWizardCtrl } from "./islands/setupwizard/setupwizard.svelte.ts";
 import Cmdk from "./islands/cmdk/Cmdk.svelte";
 import { cmdkCtrl } from "./islands/cmdk/cmdk.svelte.ts";
+import ProjectSwitcher from "./islands/projectswitcher/ProjectSwitcher.svelte";
 import VimNav from "./islands/vimnav/VimNav.svelte";
 import SnapshotPreview from "./islands/snapshotpreview/SnapshotPreview.svelte";
 import About from "./islands/about/About.svelte";
@@ -155,6 +156,7 @@ if (IN_TAURI) {
 }
 
 mount(Cmdk, { target: document.body });
+mount(ProjectSwitcher, { target: document.body });
 mount(VimNav, { target: document.body });
 mount(SnapshotPreview, { target: document.body });
 mount(About, { target: document.body });

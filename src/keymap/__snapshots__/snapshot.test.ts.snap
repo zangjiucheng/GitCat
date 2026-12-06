@@ -64,6 +64,8 @@ tabs.select8  global  MA|code:Digit8  js  live  -  -  -  allowInTextInput  noScr
 tabs.select8.overview  repositories  MA|code:Digit8  js  live  -  -  -  allowInTextInput  noScrimOpen,noPopoverOpen,notInTerminal  -  repotabs.select_tab
 tabs.select9  global  MA|code:Digit9  js  live  -  -  -  allowInTextInput  noScrimOpen,noPopoverOpen,notInTerminal  -  repotabs.select_tab
 tabs.select9.overview  repositories  MA|code:Digit9  js  live  -  -  -  allowInTextInput  noScrimOpen,noPopoverOpen,notInTerminal  -  repotabs.select_tab
+tabs.switchProject  global  M|code:KeyP  js  live  -  -  -  allowInTextInput  noScrimOpen,noPopoverOpen,notInTerminal  -  projectswitcher.title
+tabs.switchProject.overview  repositories  M|code:KeyP  js  live  -  -  -  allowInTextInput  noScrimOpen,noPopoverOpen,notInTerminal  -  projectswitcher.title
 terminal.focusOut  terminal  S|key:Escape  js  live  -  -  -  allowInTextInput  -  -  terminal.focus_out
 terminal.toggle  global  M|code:Backquote  accelerator  live  -  toggle  -  -  -  open-terminal  menu.open_terminal
 view.focusMode  global  M|code:Backslash MS|code:Backslash  js  shadow  -  toggle  -  -  notTextInput  -  vimnav.focus_mode
