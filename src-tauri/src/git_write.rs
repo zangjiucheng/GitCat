@@ -118,36 +118,6 @@ pub struct RefList {
     pub tags: Vec<SimpleRef>,
 }
 
-/// One changed path in the "files from another branch" picker. `status` uses
-/// git's one-letter porcelain alphabet: `A` (only in the source branch),
-/// `M` (content/type differs), `D` (only in HEAD). Rename detection is
-/// deliberately OFF: a rename is two independent rows here, so the user can
-/// take the new path, drop the old one, or both — which is the whole point of
-/// a partial checkout.
-#[derive(Serialize, specta::Type, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct BranchFileEntry {
-    pub path: String,
-    pub status: String,
-}
-
-/// The file-level delta from HEAD to `source`, i.e. exactly what a checkout of
-/// that branch would change in the working tree. Capped so a pathological
-/// branch-pair still opens the picker instead of freezing the webview.
-#[derive(Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct BranchFileList {
-    pub source: String,
-    /// Current branch shorthand, or `None` when HEAD is detached/unborn.
-    pub head: Option<String>,
-    pub files: Vec<BranchFileEntry>,
-    pub truncated: bool,
-}
-
-/// Keep the picker responsive on enormous branch diffs. The cap is on the
-/// NUMBER OF PATHS, not bytes; the UI tells the user when it was hit.
-const MAX_BRANCH_FILES: usize = 2000;
-
 // ---------------------------------------------------------------------------
 // Safety Manager bridge
 // ---------------------------------------------------------------------------
@@ -307,7 +277,7 @@ fn validate_branch_name(name: &str) -> Result<(), String> {
 /// Lighter guard for a start-point / commit-ish (may legitimately contain `~^:@{`
 /// as in `main~2` or `HEAD@{1}`); we only need to stop flag injection and control
 /// chars — `--end-of-options` handles the rest at the CLI boundary.
-fn validate_revision(rev: &str) -> Result<(), String> {
+pub(crate) fn validate_revision(rev: &str) -> Result<(), String> {
     if rev.is_empty() {
         return Err(ierr("err_workdir.start_point_empty"));
     }
@@ -422,90 +392,6 @@ fn list_refs_inner(path: &str) -> Result<RefList, git2::Error> {
     tags.sort_by(|a, b| a.name.cmp(&b.name));
 
     Ok(RefList { head, locals, remotes, tags })
-}
-
-/// Tauri command: list the paths that differ between HEAD and `branch`, in the
-/// direction "what a checkout of `branch` would do to the working tree".
-/// Read-only (git2, no snapshot). `branch` is any commit-ish the user could
-/// name in the sidebar (a local branch, a remote-tracking ref, or a tag).
-#[tauri::command]
-#[specta::specta]
-pub async fn list_branch_files(path: String, branch: String) -> Result<BranchFileList, String> {
-    crate::blocking::run_blocking(move || list_branch_files_inner(&path, &branch)).await
-}
-
-/// Pure core, `pub` for the integration suite (same pattern as
-/// `compare::commit_range_diff_inner`).
-pub fn list_branch_files_inner(path: &str, branch: &str) -> Result<BranchFileList, String> {
-    validate_revision(branch)?;
-    let repo = crate::trust::open_repo(path)
-        .map_err(|e| ierrp("err_misc.cannot_open_repo", &[("detail", e.message())]))?;
-    let (head, files, truncated) = branch_file_delta(&repo, branch)?;
-    Ok(BranchFileList { source: branch.to_string(), head, files, truncated })
-}
-
-/// Shared by the picker's read and its mutation so both operate on exactly the
-/// same delta definition. Not `pub`: callers go through the two commands.
-///
-/// Direction matters: `diff_tree_to_tree(head, source)` reports the change
-/// needed to turn HEAD into the source branch — an `A` row exists only in the
-/// source, a `D` row exists only in HEAD. That is the set the picker offers.
-fn branch_file_delta(repo: &Repository, branch: &str) -> Result<(Option<String>, Vec<BranchFileEntry>, bool), String> {
-    let source_commit = repo
-        .revparse_single(branch)
-        .and_then(|o| o.peel_to_commit())
-        .map_err(|e| {
-            ierrp(
-                "err_workdir.cannot_resolve_to_commit",
-                &[("target", &format!("{branch:?}")), ("detail", e.message())],
-            )
-        })?;
-    let source_tree = source_commit.tree().map_err(|e| e.message().to_string())?;
-
-    let (head, head_tree) = match repo.head().ok().and_then(|h| h.peel_to_commit().ok()) {
-        Some(c) => {
-            let name = repo
-                .head()
-                .ok()
-                .filter(|h| h.is_branch())
-                .and_then(|h| h.shorthand().map(|s| s.to_string()));
-            (name, Some(c.tree().map_err(|e| e.message().to_string())?))
-        }
-        None => (None, None), // unborn HEAD: every source path is an addition
-    };
-
-    let diff = repo
-        .diff_tree_to_tree(head_tree.as_ref(), Some(&source_tree), None)
-        .map_err(|e| e.message().to_string())?;
-
-    let mut files: Vec<BranchFileEntry> = Vec::with_capacity(diff.deltas().len().min(MAX_BRANCH_FILES));
-    let mut truncated = false;
-    for delta in diff.deltas() {
-        let status = match delta.status() {
-            git2::Delta::Added => "A",
-            git2::Delta::Deleted => "D",
-            git2::Delta::Modified => "M",
-            git2::Delta::Typechange => "T",
-            // Rename/copy detection is off (see BranchFileEntry's doc), but
-            // map them defensively rather than dropping a real change.
-            git2::Delta::Renamed => "R",
-            git2::Delta::Copied => "C",
-            _ => continue,
-        };
-        // A deleted delta's `new_file` can be empty; the old side is the path
-        // that actually exists in HEAD (and is what we would remove).
-        let file = if status == "D" { delta.old_file() } else { delta.new_file() };
-        let Some(p) = file.path() else { continue };
-        files.push(BranchFileEntry { path: p.to_string_lossy().into_owned(), status: status.to_string() });
-        if files.len() > MAX_BRANCH_FILES {
-            truncated = true;
-            break;
-        }
-    }
-
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    files.truncate(MAX_BRANCH_FILES);
-    Ok((head, files, truncated))
 }
 
 /// Which local branches are already fully merged into the repo's own
@@ -755,126 +641,6 @@ pub async fn checkout(path: String, name: String) -> WriteResult {
         }
     })
     .await
-}
-
-/// Copy selected files from `branch` into the working tree WITHOUT switching
-/// branches or touching the index.
-///
-/// This is `git restore --source=<branch> --worktree -- <paths>` plus explicit
-/// removal for paths that exist in HEAD but not in the source branch (which
-/// `git restore` cannot express: a missing source path is a pathspec error, not
-/// a delete). The operation is intentionally worktree-only and leaves every
-/// change UNSTAGED, so the normal staging panel remains the place where the
-/// user reviews and commits what they took.
-///
-/// No Safety Manager snapshot: a snapshot pins committed history, and this
-/// command changes no ref or commit. The modal warns that uncommitted edits to
-/// the selected paths are overwritten — the same consent boundary as
-/// `discard_file`, which likewise has no committed state to back up.
-///
-/// `files` is intersected with a freshly recomputed delta from HEAD to the
-/// branch, so a forged/stale path can never escape the set the picker showed.
-/// Paths that vanished from the delta (e.g. the branch moved while the modal
-/// was open) are silently skipped; failing every other selected path over one
-/// stale row would be worse.
-///
-/// JS: `commands.checkoutFilesFromBranch(path, branch, files)`.
-#[tauri::command]
-#[specta::specta]
-pub async fn checkout_files_from_branch(path: String, branch: String, files: Vec<String>) -> WriteResult {
-    crate::blocking::run_blocking(move || checkout_files_from_branch_inner(&path, &branch, &files)).await
-}
-
-/// Pure core, `pub` for the integration suite.
-pub fn checkout_files_from_branch_inner(path: &str, branch: &str, files: &[String]) -> WriteResult {
-    if let Err(e) = validate_revision(branch) {
-        return WriteResult::err(e);
-    }
-    if files.is_empty() {
-        return WriteResult::err(ierr("err_workdir.no_files_selected"));
-    }
-    let repo = match open_repo(path) {
-        Ok(r) => r,
-        Err(w) => return w,
-    };
-    let (_, delta, _) = match branch_file_delta(&repo, branch) {
-        Ok(d) => d,
-        Err(e) => return WriteResult::err(e),
-    };
-    let allowed: std::collections::HashMap<&str, &str> =
-        delta.iter().map(|f| (f.path.as_str(), f.status.as_str())).collect();
-
-    let mut restore: Vec<&str> = Vec::new();
-    let mut remove: Vec<&str> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for raw in files {
-        let p = raw.trim();
-        let Some(status) = allowed.get(p) else { continue };
-        if !seen.insert(p) {
-            continue;
-        }
-        if *status == "D" {
-            remove.push(p);
-        } else {
-            restore.push(p);
-        }
-    }
-    if restore.is_empty() && remove.is_empty() {
-        return WriteResult::err(ierr("err_workdir.no_matching_files"));
-    }
-
-    if !restore.is_empty() {
-        // `:(literal)` is essential: a real filename may contain `*`, `?` or
-        // `[...]`, and `--` alone does NOT disable pathspec glob magic (see
-        // workdir.rs's `literal_pathspec` doc). `--end-of-options` is not
-        // needed for `--source=<validated rev>` and would sit on the wrong
-        // side of `--` for the pathspecs anyway.
-        let mut args: Vec<String> = vec![
-            "restore".into(),
-            format!("--source={branch}"),
-            "--worktree".into(),
-            "--".into(),
-        ];
-        args.extend(restore.iter().map(|p| format!(":(literal){p}")));
-        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        match run_git(path, &arg_refs) {
-            Ok(out) if out.ok => {}
-            Ok(out) => return WriteResult::err(git_error_message(&out)),
-            Err(e) => return WriteResult::err(e),
-        }
-    }
-
-    if !remove.is_empty() {
-        let workdir = match repo.workdir() {
-            Some(w) => w.to_path_buf(),
-            None => return WriteResult::err(ierr("err_misc.cannot_open_repo")),
-        };
-        let mut failed: Vec<String> = Vec::new();
-        for p in &remove {
-            // The path came from a git tree, so it is repo-relative by
-            // construction; refuse anything that could still escape the
-            // worktree if that invariant is ever broken.
-            let rel = std::path::Path::new(p);
-            if rel.is_absolute() || rel.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
-                failed.push(format!("{p}: unsafe path"));
-                continue;
-            }
-            match std::fs::remove_file(workdir.join(rel)) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {} // already gone
-                Err(e) => failed.push(format!("{p}: {e}")),
-            }
-        }
-        if !failed.is_empty() {
-            return WriteResult::err(ierrp(
-                "err_workdir.restored_but_remove_failed",
-                &[("count", &restore.len().to_string()), ("detail", &failed.join("; "))],
-            ));
-        }
-    }
-
-    let n = restore.len() + remove.len();
-    WriteResult::ok(format!("Restored {n} file(s) from {branch}."), None)
 }
 
 /// Reset the current HEAD (and, when on a branch, that branch ref) to `target`,

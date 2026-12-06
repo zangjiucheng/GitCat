@@ -10,11 +10,6 @@ export default {
   file_path_empty: "文件路径为空。",
   file_path_looks_like_flag: "拒绝看起来像命令行参数的文件路径：{file}",
   file_path_illegal_char: "文件路径包含非法的 NUL/CR/LF 字符：{file}",
-  // 从其他分支部分检出（git_write.rs 的 list_branch_files /
-  // checkout_files_from_branch）。
-  no_files_selected: "未选择任何文件。",
-  no_matching_files: "所选文件都已不再与该分支不同——请刷新列表。",
-  restored_but_remove_failed: "已恢复 {count} 个文件，但无法移除该分支中已删除的全部路径：{detail}",
   // 文件差异。
   no_staged_changes_found: "未找到 {file} 的已暂存改动。",
   no_unstaged_changes_found: "未找到 {file} 的未暂存改动。",

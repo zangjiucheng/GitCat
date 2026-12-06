@@ -15,11 +15,6 @@ export default {
   file_path_empty: "파일 경로가 비어 있어요.",
   file_path_looks_like_flag: "플래그처럼 보이는 파일 경로는 거부해요: {file}",
   file_path_illegal_char: "파일 경로에 허용되지 않는 NUL/CR/LF 문자가 있어요: {file}",
-  // 다른 브랜치에서 일부 파일만 체크아웃(git_write.rs의 list_branch_files /
-  // checkout_files_from_branch).
-  no_files_selected: "선택한 파일이 없어요.",
-  no_matching_files: "선택한 파일이 더 이상 해당 브랜치와 다르지 않아요 — 목록을 새로 고쳐 주세요.",
-  restored_but_remove_failed: "{count}개 파일을 복원했지만 해당 브랜치에서 삭제된 경로를 모두 제거하지 못했어요: {detail}",
   // 파일 diff.
   no_staged_changes_found: "{file}에 스테이징된 변경사항이 없어요.",
   no_unstaged_changes_found: "{file}에 스테이징 안 된 변경사항이 없어요.",

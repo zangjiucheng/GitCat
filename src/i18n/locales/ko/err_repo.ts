@@ -38,6 +38,13 @@ export default {
   file_is_symlink: "{name}은(는) 심볼릭 링크예요 — 안전을 위해 이를 통한 읽기나 쓰기를 거부해요.",
   saved_file: "{name}을(를) 저장했어요.",
 
+  // branch_peek.rs — read-only branch file browser
+  branch_file_not_found: "{branch}에 {path} 파일이 없어요.",
+  branch_file_path_illegal: "브랜치 밖으로 벗어나는 경로는 거부해요: {path}",
+  branch_file_temp_failed: "임시 미리보기 폴더를 만들지 못했어요: {detail}",
+  branch_file_write_failed: "{path}의 임시 복사본을 쓰지 못했어요: {detail}",
+  branch_file_open_failed: "{path}을(를) 외부 앱으로 열지 못했어요: {detail}",
+
   // cli_shim.rs — `gitcat` 명령을 PATH에 설치
   cli_unsupported_platform: "앱에서 gitcat 명령을 설치하는 기능은 이 플랫폼에서 아직 지원하지 않아요.",
   couldnt_find_own_program: "GitCat 실행 파일을 찾을 수 없어요: {detail}",

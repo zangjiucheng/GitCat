@@ -36,6 +36,13 @@ export default {
   file_is_symlink: "{name} 是一个符号链接 —— 出于安全考虑，拒绝通过它读取或写入。",
   saved_file: "已保存 {name}。",
 
+  // branch_peek.rs — read-only branch file browser
+  branch_file_not_found: "{branch} 中没有文件 {path}。",
+  branch_file_path_illegal: "拒绝会逃出该分支的路径：{path}",
+  branch_file_temp_failed: "无法创建临时预览目录：{detail}",
+  branch_file_write_failed: "无法写入 {path} 的临时副本：{detail}",
+  branch_file_open_failed: "无法在外部应用中打开 {path}：{detail}",
+
   // cli_shim.rs —— 将 `gitcat` 命令安装到 PATH
   cli_unsupported_platform: "尚不支持从应用内在此平台上安装 gitcat 命令。",
   couldnt_find_own_program: "找不到 GitCat 自身的程序文件：{detail}",

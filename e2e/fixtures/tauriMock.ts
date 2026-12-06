@@ -29,7 +29,7 @@
 // rather than hanging, so a test's first failure always points at the gap.
 import { test as base, expect, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { TempRepo } from "./tempRepo";
 
@@ -170,26 +170,6 @@ function listRefs(repo: TempRepo) {
     return { name, sha };
   });
   return { head, locals, remotes, tags };
-}
-
-// The HEAD→branch delta, parsed straight from real git so the picker's mock
-// sees exactly the rows the Rust backend's `branch_file_delta` would produce
-// (rename detection is off there too, so no `R` rows are synthesized here).
-function branchFileDelta(repo: TempRepo, branch: string) {
-  const head = repo.git("symbolic-ref", "-q", "--short", "HEAD").trim() || null;
-  const raw = repo.git("diff", "--name-status", "HEAD", branch);
-  const files = (raw ? raw.split("\n") : [])
-    .filter(Boolean)
-    .map((line) => {
-      const [status, ...rest] = line.split("\t");
-      // A rename/copy could arrive as `R100\told\tnew` if a repo's own diff
-      // config enables it; take the destination path, matching the backend's
-      // new_file() choice.
-      const path = rest[rest.length - 1];
-      return { path, status: status.charAt(0) };
-    })
-    .sort((a, b) => a.path.localeCompare(b.path));
-  return { source: branch, head, files, truncated: false };
 }
 
 // `TempRepo.git()` (tempRepo.ts) trims the ENTIRE command output — leading
@@ -395,6 +375,32 @@ function dashboardRepoStatus(repo: TempRepo) {
 }
 
 /** compare.rs's endpoint ordering and counts, from real git. */
+
+// Read-only branch file peek (src-tauri/src/branch_peek.rs). The tree comes
+// from git's object database via ls-tree, NOT the working tree, so a spec can
+// prove the list reflects the branch even while main stays checked out.
+function branchTree(repo: TempRepo, branch: string) {
+  const sha = repo.git("rev-parse", branch + "^{commit}");
+  const files = repo
+    .git("ls-tree", "-r", "-l", "--full-tree", branch)
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const tab = line.indexOf("\t");
+      return { path: line.slice(tab + 1) };
+    })
+    .filter((f) => f.path)
+    .sort((a, b) => a.path.localeCompare(b.path));
+  return { source: branch, sha, files, truncated: false };
+}
+
+function branchFileText(repo: TempRepo, branch: string, file: string) {
+  const text = execFileSync("git", ["show", `${branch}:${file}`], { cwd: repo.dir, encoding: "utf8" });
+  const binary = text.slice(0, 8000).includes("\0");
+  const size = Buffer.byteLength(text, "utf8");
+  return { text: binary ? "" : text, size, truncated: size > 512 * 1024, binary };
+}
+
 function rangeOf(repo: TempRepo, a: string, b: string) {
   const ca = repo.git("rev-parse", a + "^{commit}").trim();
   const cb = repo.git("rev-parse", b + "^{commit}").trim();
@@ -581,34 +587,6 @@ function makeInvokeHandler(repo: TempRepo, calls: RecordedCall[], sync: PendingS
         return graphBatch(repo, args.requestId);
       case "list_refs":
         return listRefs(repo);
-      // Partial checkout (branch → working tree, no switch). Both handlers
-      // shell out to the fixture repo rather than returning canned rows, so a
-      // spec can prove the modal shows real A/M/D entries AND that applying
-      // actually rewrites/deletes the selected paths while HEAD stays put.
-      case "list_branch_files":
-        return branchFileDelta(repo, (args as { branch: string }).branch);
-      case "checkout_files_from_branch": {
-        const { branch, files } = args as { branch: string; files: string[] };
-        calls.push({ cmd, args });
-        const delta = branchFileDelta(repo, branch);
-        const status = new Map(delta.files.map((f) => [f.path, f.status]));
-        // Ignore stale/forged paths exactly like the backend's allow-list.
-        const chosen = files.filter((p) => status.has(p));
-        const restore = chosen.filter((p) => status.get(p) !== "D");
-        if (restore.length) {
-          repo.git("restore", `--source=${branch}`, "--worktree", "--", ...restore);
-        }
-        for (const p of chosen.filter((p) => status.get(p) === "D")) {
-          rmSync(join(repo.dir, p), { force: true });
-        }
-        return {
-          ok: true,
-          message: `Restored ${chosen.length} file(s) from ${branch}.`,
-          backupRef: null,
-          conflictingFiles: [],
-          cancelled: false,
-        };
-      }
       case "list_snapshots":
         return [];
       case "submodule_status":
@@ -681,6 +659,21 @@ function makeInvokeHandler(repo: TempRepo, calls: RecordedCall[], sync: PendingS
       }
       case "jobs_list":
         return [];
+      // ── branch file peek (read-only) ──────────────────────────────────
+      // list_branch_tree/read_branch_file answer from real git objects. The
+      // external-open handler records the request and returns a fake temp
+      // path WITHOUT writing or launching anything (the real command both
+      // writes and calls the opener plugin; e2e must not pop windows).
+      case "list_branch_tree":
+        return branchTree(repo, args.branch);
+      case "read_branch_file":
+        return branchFileText(repo, args.branch, args.file);
+      case "open_branch_file_externally": {
+        calls.push({ cmd, args });
+        const { file, branch } = args as { file: string; branch: string };
+        const { size } = branchFileText(repo, branch, file);
+        return { path: join(repo.dir, ".gitcat-peek", branch, file), size };
+      }
       // ── compare (#49) ───────────────────────────────────────────────────
       // Answered with real git against the fixture, in compare.rs's shape and
       // ordering (an ancestor first; a diverged pair in the caller's order).

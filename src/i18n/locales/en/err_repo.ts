@@ -39,6 +39,13 @@ export default {
   file_is_symlink: "{name} is a symlink — refusing to read or write through it for safety.",
   saved_file: "Saved {name}.",
 
+  // branch_peek.rs — read-only branch file browser
+  branch_file_not_found: "No file {path} in {branch}.",
+  branch_file_path_illegal: "Refusing a path that escapes the branch: {path}",
+  branch_file_temp_failed: "Could not create the temporary preview folder: {detail}",
+  branch_file_write_failed: "Could not write the temporary copy of {path}: {detail}",
+  branch_file_open_failed: "Could not open {path} in an external app: {detail}",
+
   // cli_shim.rs — installing the `gitcat` command into PATH
   cli_unsupported_platform: "Installing the gitcat command from the app isn't supported on this platform yet.",
   couldnt_find_own_program: "Couldn't find GitCat's own program file: {detail}",

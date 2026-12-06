@@ -498,47 +498,6 @@ async checkoutDiscard(path: string, name: string, startPoint: string | null) : P
     return await TAURI_INVOKE("checkout_discard", { path, name, startPoint });
 },
 /**
- * Tauri command: list the paths that differ between HEAD and `branch`, in the
- * direction "what a checkout of `branch` would do to the working tree".
- * Read-only (git2, no snapshot). `branch` is any commit-ish the user could
- * name in the sidebar (a local branch, a remote-tracking ref, or a tag).
- */
-async listBranchFiles(path: string, branch: string) : Promise<Result<BranchFileList, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("list_branch_files", { path, branch }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * Copy selected files from `branch` into the working tree WITHOUT switching
- * branches or touching the index.
- * 
- * This is `git restore --source=<branch> --worktree -- <paths>` plus explicit
- * removal for paths that exist in HEAD but not in the source branch (which
- * `git restore` cannot express: a missing source path is a pathspec error, not
- * a delete). The operation is intentionally worktree-only and leaves every
- * change UNSTAGED, so the normal staging panel remains the place where the
- * user reviews and commits what they took.
- * 
- * No Safety Manager snapshot: a snapshot pins committed history, and this
- * command changes no ref or commit. The modal warns that uncommitted edits to
- * the selected paths are overwritten — the same consent boundary as
- * `discard_file`, which likewise has no committed state to back up.
- * 
- * `files` is intersected with a freshly recomputed delta from HEAD to the
- * branch, so a forged/stale path can never escape the set the picker showed.
- * Paths that vanished from the delta (e.g. the branch moved while the modal
- * was open) are silently skipped; failing every other selected path over one
- * stale row would be worse.
- * 
- * JS: `commands.checkoutFilesFromBranch(path, branch, files)`.
- */
-async checkoutFilesFromBranch(path: string, branch: string, files: string[]) : Promise<WriteResult> {
-    return await TAURI_INVOKE("checkout_files_from_branch", { path, branch, files });
-},
-/**
  * Reset the current HEAD (and, when on a branch, that branch ref) to `target`,
  * with `mode` one of `"soft" | "mixed" | "hard"`:
  * - soft:  move HEAD only; index AND working tree untouched.
@@ -585,6 +544,47 @@ async deleteBranch(path: string, name: string, force: boolean) : Promise<WriteRe
  */
 async renameBranch(path: string, from: string, to: string) : Promise<WriteResult> {
     return await TAURI_INVOKE("rename_branch", { path, from, to });
+},
+/**
+ * List every blob reachable from `branch`'s tree, in path order.
+ * JS: `commands.listBranchTree(path, branch)` -> `Result<BranchTree, string>`.
+ */
+async listBranchTree(path: string, branch: string) : Promise<Result<BranchTree, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_branch_tree", { path, branch }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Read one branch file as text for the in-app preview. Binary files come
+ * back with `binary: true` and no text; the frontend asks for an external
+ * open instead.
+ * JS: `commands.readBranchFile(path, branch, file)` -> `Result<BranchFileText, string>`.
+ */
+async readBranchFile(path: string, branch: string, file: string) : Promise<Result<BranchFileText, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("read_branch_file", { path, branch, file }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Materialize one branch file into the temp directory and hand it to the
+ * desktop's default application. The command takes the repo/branch/path
+ * rather than an absolute temp path so the webview can never ask the OS to
+ * open an arbitrary file.
+ * JS: `commands.openBranchFileExternally(path, branch, file)`.
+ */
+async openBranchFileExternally(path: string, branch: string, file: string) : Promise<Result<MaterializedBranchFile, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_branch_file_externally", { path, branch, file }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 },
 /**
  * Create a tag. `target` is an optional commit-ish; defaults to HEAD when
@@ -3838,24 +3838,11 @@ data: string | null }
  */
 export type BlockComment = { start: string; end: string }
 /**
- * One changed path in the "files from another branch" picker. `status` uses
- * git's one-letter porcelain alphabet: `A` (only in the source branch),
- * `M` (content/type differs), `D` (only in HEAD). Rename detection is
- * deliberately OFF: a rename is two independent rows here, so the user can
- * take the new path, drop the old one, or both — which is the whole point of
- * a partial checkout.
+ * One file's textual preview. `binary` is true when a NUL was found in the
+ * sniff window; `text` is then empty. `truncated` means the blob was larger
+ * than [`MAX_TEXT_BYTES`] and only the prefix was decoded.
  */
-export type BranchFileEntry = { path: string; status: string }
-/**
- * The file-level delta from HEAD to `source`, i.e. exactly what a checkout of
- * that branch would change in the working tree. Capped so a pathological
- * branch-pair still opens the picker instead of freezing the webview.
- */
-export type BranchFileList = { source: string; 
-/**
- * Current branch shorthand, or `None` when HEAD is detached/unborn.
- */
-head: string | null; files: BranchFileEntry[]; truncated: boolean }
+export type BranchFileText = { text: string; size: number; truncated: boolean; binary: boolean }
 /**
  * Which local branches are already fully merged into the repo's own
  * default branch, plus the resolved default branch's own name.
@@ -3878,6 +3865,16 @@ export type BranchMergeInfo = { defaultBranch: string | null;
  * merged without something to compare against.
  */
 merged: string[] }
+/**
+ * The full blob list of one branch, plus the commit it resolved to so the UI
+ * can show a short SHA and prove it is looking at an immutable target.
+ */
+export type BranchTree = { source: string; sha: string; files: BranchTreeEntry[]; truncated: boolean }
+/**
+ * One blob in the source branch's tree. Only the path is sent eagerly; the
+ * size arrives with the preview so listing a branch does not read every blob.
+ */
+export type BranchTreeEntry = { path: string }
 export type ChurnFile = { path: string; touches: number }
 export type CodeSearchMatch = { path: string; line: number; text: string }
 export type CodeSearchResults = { matches: CodeSearchMatch[]; truncated: boolean; 
@@ -4318,6 +4315,10 @@ kind: string; id: string; name: string; description: string; author: string;
  * download; the real gate is still `read_and_validate_manifest`'s.
  */
 minGitcatVersion?: string | null; tags?: string[]; manifestUrl?: string | null; repoPath?: string | null; repo?: string | null; manifestPath?: string | null; homepage?: string | null }
+/**
+ * Where a branch file was materialized, and how big the copy is.
+ */
+export type MaterializedBranchFile = { path: string; size: number }
 /**
  * One parent of a merge commit, for the mainline chooser the UI shows before
  * cherry-picking a merge (git refuses a merge without `-m <n>`). `number` is

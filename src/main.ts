@@ -34,8 +34,8 @@ import { resolver } from "./islands/resolver/resolver.svelte.ts";
 import { forcePushCtrl } from "./islands/forcepush/forcepush.svelte.ts";
 import { resetHeadCtrl } from "./islands/resethead/resethead.svelte.ts";
 import ExportPatches from "./islands/exportpatches/ExportPatches.svelte";
+import BranchPeek from "./islands/branchpeek/BranchPeek.svelte";
 import { exportPatchesCtrl } from "./islands/exportpatches/exportpatches.svelte.ts";
-import BranchFiles from "./islands/branchfiles/BranchFiles.svelte";
 import { applyPatchCtrl } from "./islands/applypatch/applypatch.svelte.ts";
 import { terminalCtrl } from "./islands/terminal/terminal.svelte.ts";
 import PickaxeSearch from "./islands/pickaxesearch/PickaxeSearch.svelte";
@@ -258,10 +258,10 @@ mount(Remotes, { target: document.body });
 // native file dialog directly and, on a conflict, hands off to the
 // ALREADY-mounted Resolver above.
 mount(ExportPatches, { target: document.body });
-// Check out files from another branch: same on-demand-modal treatment,
-// opened directly from the sidebar's branch context menu (there is no
-// repo-global Tools/⌘K entry — the feature needs a source branch target).
-mount(BranchFiles, { target: document.body });
+// Read-only branch file peek: opened from a branch's context menu, so it has
+// no Tools/⌘K entry — it needs a source branch target. Same on-demand modal
+// treatment as the editors above; see branchpeek.svelte.ts's header doc.
+mount(BranchPeek, { target: document.body });
 // Pickaxe / diff-content search (backlog #10): same on-demand-modal
 // treatment as Export Patches/Remotes/Reflog/Rerere/Plumbing above — repo-
 // global (not tied to any file/commit target), so — unlike Blame/File

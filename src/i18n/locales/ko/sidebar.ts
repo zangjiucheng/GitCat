@@ -85,7 +85,7 @@ export default {
   force_push_override: "강제 푸시 — 원격 덮어쓰기…",
   merge_into_current: "현재 브랜치로 병합…",
   compare_with_current: "현재 브랜치와 비교",
-  checkout_files: "이 브랜치에서 파일 가져오기…",
+  peek_files: "브랜치 파일 미리보기…",
   rebase_onto: "현재 브랜치를 여기로 리베이스",
   interactive_rebase_onto: "여기로 인터랙티브 리베이스…",
   reset_to_upstream: "{upstream}(으)로 리셋…",

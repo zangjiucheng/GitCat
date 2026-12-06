@@ -1,6 +1,7 @@
 pub mod ai_resolve; // LLM Resolver: opt-in model suggestion for one conflict hunk (settings + one request per click)
 pub mod askpass; // SSH askpass helper: this same exe, re-launched, answers ssh's host-key-confirmation prompt via a native dialog — see its own module doc
 pub mod blame; // read-only line-annotation (git blame) view
+pub mod branch_peek; // read-only branch file browser: list/read/materialize a blob from another branch
 pub mod blocking; // run a repo-touching command's body off the main thread — see its own doc comment
 pub mod code_search; // Search Code: git-grep-based full-text search of the current checkout (or a chosen historical commit)
 pub mod commands;
@@ -117,13 +118,14 @@ fn specta_builder() -> Builder<tauri::Wry> {
         git_write::create_branch,
         git_write::checkout,
         git_write::checkout_discard,
-        // Partial checkout: take individual files from another branch into the
-        // working tree without switching HEAD.
-        git_write::list_branch_files,
-        git_write::checkout_files_from_branch,
         git_write::reset_head_to_commit,
         git_write::delete_branch,
         git_write::rename_branch,
+        // Read-only branch file peek: list a branch's tree, read one blob as
+        // text, or materialize it into the temp dir and open it externally.
+        branch_peek::list_branch_tree,
+        branch_peek::read_branch_file,
+        branch_peek::open_branch_file_externally,
         // Tags: create/delete/push
         git_tag::create_tag,
         git_tag::delete_tag,
