@@ -174,7 +174,9 @@ class VimNavState {
       this.closeHelp();
       return;
     }
-    if (anyOtherScrimOpen()) return; // don't cover another open modal
+    // The workdir review popup is persistent editor chrome, not a dialog to
+    // protect: "?" should open the keymap over it, like every other pane.
+    if (document.querySelector(".scrim.on:not(.wd-review-scrim)")) return;
     this.openHelp();
   }
   // Unconditionally open the help (the ⌘K "Keyboard Shortcuts" action) — unlike

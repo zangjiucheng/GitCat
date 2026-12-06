@@ -71,6 +71,8 @@ window.new  global  M|code:KeyN  accelerator  live  -  -  -  -  -  new-window  m
 workdir.amend  workdir  MS|key:Enter  js  live  -  -  -  allowInTextInput  repoOpen  -  vimnav.amend
 workdir.commit  workdir  M|key:Enter  js  live  -  -  -  allowInTextInput  repoOpen  -  vimnav.commit
 workdir.discard  workdir  |key:d  js  live  -  -  destructive  -  repoOpen  -  vimnav.discard
+workdir.hunkNext  workdir  |key:]  js  live  -  -  -  -  repoOpen  -  vimnav.hunk_next
+workdir.hunkPrev  workdir  |key:[  js  live  -  -  -  -  repoOpen  -  vimnav.hunk_prev
 workdir.stage  workdir  |key:s  js  live  -  -  -  -  repoOpen  -  vimnav.stage
 workdir.stageAll  workdir  |key:S  js  live  -  -  -  -  repoOpen  -  vimnav.stage_all
 workdir.tab  workdir  |key:t  js  live  -  -  -  -  -  -  vimnav.cycle_tab

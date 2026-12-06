@@ -26,7 +26,7 @@
       // message opened Search Code over the top of it, and it fired over an
       // open confirm dialog too. Both guards match what ⌘K/"/" already do.
       if (!codeSearchCtrl.open && isTextInputFocused(e.target as Element | null)) return;
-      if (!codeSearchCtrl.open && document.querySelector(".scrim.on")) return;
+      if (!codeSearchCtrl.open && document.querySelector(".scrim.on:not(.wd-review-scrim)")) return;
       // Last, not first: with no repo open there is nothing to search, but the
       // native find bar still has to be suppressed.
       if (!bridge.CUR_REPO) return;

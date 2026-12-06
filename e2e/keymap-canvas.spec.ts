@@ -77,12 +77,15 @@ test("ArrowUp off the first commit reaches the Uncommitted band", async ({ page 
   await page.keyboard.press("Home");
   const first = await subject(page).textContent();
 
-  // The band swaps #detail to the working tree — that is the visible proof.
+  // The band opens the uncommitted review popup — that is the visible proof.
   await page.keyboard.press("ArrowUp");
   await expect(workdirOpen(page)).toBeVisible();
 
-  await page.keyboard.press("ArrowDown");
+  // The review popup is a modal scrim, so graph navigation stays paused until
+  // Escape dismisses it; ArrowDown from the band then lands back on row 0.
+  await page.keyboard.press("Escape");
   await expect(workdirOpen(page)).toHaveCount(0);
+  await page.keyboard.press("ArrowDown");
   await expect.poll(() => subject(page).textContent()).toBe(first);
 });
 

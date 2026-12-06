@@ -30,9 +30,9 @@ async function openRepo(page: Page) {
 async function openChanges(page: Page) {
   await page.keyboard.press("Control+Shift+U");
   const tabs = page.locator("#detail .d-tabs .d-tab");
-  await expect(tabs).toHaveCount(3);
-  await tabs.nth(1).click();
-  await expect(tabs.nth(1)).toHaveClass(/\bon\b/);
+  await expect(tabs).toHaveCount(2);
+  await tabs.nth(0).click();
+  await expect(tabs.nth(0)).toHaveClass(/\bon\b/);
 }
 
 const paneOf = (page: Page) =>
@@ -92,6 +92,7 @@ test("a bare letter in the commit message box types, it does not stage", async (
   await page.goto("/");
   await openRepo(page);
   await page.keyboard.press("Control+Shift+U");
+  await page.locator("#detail .d-tabs .d-tab").first().click(); // Commit tab
 
   const msg = page.locator("#detail textarea.wd-msg");
   await expect(msg).toBeVisible();
@@ -114,8 +115,8 @@ test("⌘↵ in the stash field does not commit", async ({ page, repo, calls }) 
   await page.keyboard.press("Control+Shift+U");
 
   const tabs = page.locator("#detail .d-tabs .d-tab");
-  await expect(tabs).toHaveCount(3);
-  await tabs.nth(2).click(); // Stash
+  await expect(tabs).toHaveCount(2);
+  await tabs.nth(1).click(); // Stash
 
   // The form is behind its own "+ Stash changes" button.
   await page.locator(".wd-stash-new").click();
@@ -169,6 +170,7 @@ test("stage and commit without touching the mouse", async ({ page, repo, calls }
   await openRepo(page);
 
   await page.keyboard.press("Control+Shift+U");
+  await page.locator("#detail .d-tabs .d-tab").first().click(); // Commit tab
   await expect(page.locator("#detail textarea.wd-msg")).toBeVisible();
 
   // ⌘⇧S-style bulk staging: S stages everything, from anywhere in the pane.

@@ -39,7 +39,7 @@
       // attachCustomKeyEventHandler, so without this bail Ctrl+K in the shell
       // opens the palette instead of reaching readline's kill-line.
       if (!cmdkCtrl.open && (e.target as Element | null)?.closest(".term-drawer")) return;
-      if (!cmdkCtrl.open && document.querySelector(".scrim.on")) return; // don't cover an open confirm dialog
+      if (!cmdkCtrl.open && document.querySelector(".scrim.on:not(.wd-review-scrim)")) return; // don't cover an open confirm dialog
       e.preventDefault();
       cmdkCtrl.toggle();
       return;
@@ -54,7 +54,7 @@
       // would make the key unreachable for those layouts entirely.
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (isTextInputFocused(e.target as Element | null)) return;
-      if (!cmdkCtrl.open && document.querySelector(".scrim.on")) return;
+      if (!cmdkCtrl.open && document.querySelector(".scrim.on:not(.wd-review-scrim)")) return;
       e.preventDefault();
       cmdkCtrl.toggle();
     }

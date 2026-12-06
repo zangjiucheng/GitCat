@@ -129,6 +129,7 @@ test("the active pane's keys come first", async ({ page }) => {
 
 test("the working tree's own keys lead when it has focus", async ({ page }) => {
   await page.keyboard.press("Control+Shift+U");
+  await page.locator("#detail .d-tabs .d-tab").first().click(); // Commit tab
   await expect(page.locator("#detail textarea.wd-msg")).toBeVisible();
   await page.locator("[data-pane='workdir']").first().focus();
 
@@ -170,6 +171,7 @@ test("s and S read as different keys", async ({ page }) => {
   // stage-all (S) rendered identically in the one surface meant to tell them
   // apart.
   await page.keyboard.press("Control+Shift+U");
+  await page.locator("#detail .d-tabs .d-tab").first().click(); // Commit tab
   await expect(page.locator("#detail textarea.wd-msg")).toBeVisible();
   await page.locator("[data-pane='workdir']").first().focus();
   await openHelp(page);
