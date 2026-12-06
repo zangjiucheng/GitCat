@@ -49,6 +49,21 @@
     };
   }
 
+  // xterm.js passes `fontFamily` into a 2D <canvas> context (`ctx.font`), which
+  // cannot resolve CSS custom properties (`var(--mono)`), and WebKit's canvas
+  // font parser handles `ui-monospace` inconsistently — both fall back to a
+  // proportional font drawn inside oversized cells. Resolve `--mono` to a
+  // concrete monospace font stack instead.
+  function xtermFontFamily(): string {
+    const raw = getComputedStyle(document.documentElement).getPropertyValue("--mono").trim();
+    const concrete = raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => s && s !== "ui-monospace")
+      .join(", ");
+    return concrete || '"SF Mono", Menlo, Monaco, "Cascadia Code", Consolas, monospace';
+  }
+
   onMount(() => {
     // Fire-and-forget: the picker just renders empty (no distros beyond
     // Default) until this resolves, same as any other cached-on-first-use
@@ -57,7 +72,7 @@
     // itself is only ever mounted once (#82).
     void terminalCtrl.loadDistros();
 
-    xterm = new XTerm({ fontFamily: "var(--mono)", fontSize: 12.5, cursorBlink: true, theme: xtermTheme() });
+    xterm = new XTerm({ fontFamily: xtermFontFamily(), fontSize: 13, lineHeight: 1.2, cursorBlink: true, theme: xtermTheme() });
     fitAddon = new FitAddon();
     xterm.loadAddon(fitAddon);
     xterm.open(containerEl);
