@@ -375,6 +375,32 @@ function dashboardRepoStatus(repo: TempRepo) {
 }
 
 /** compare.rs's endpoint ordering and counts, from real git. */
+
+// Read-only branch file peek (src-tauri/src/branch_peek.rs). The tree comes
+// from git's object database via ls-tree, NOT the working tree, so a spec can
+// prove the list reflects the branch even while main stays checked out.
+function branchTree(repo: TempRepo, branch: string) {
+  const sha = repo.git("rev-parse", branch + "^{commit}");
+  const files = repo
+    .git("ls-tree", "-r", "-l", "--full-tree", branch)
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const tab = line.indexOf("\t");
+      return { path: line.slice(tab + 1) };
+    })
+    .filter((f) => f.path)
+    .sort((a, b) => a.path.localeCompare(b.path));
+  return { source: branch, sha, files, truncated: false };
+}
+
+function branchFileText(repo: TempRepo, branch: string, file: string) {
+  const text = execFileSync("git", ["show", `${branch}:${file}`], { cwd: repo.dir, encoding: "utf8" });
+  const binary = text.slice(0, 8000).includes("\0");
+  const size = Buffer.byteLength(text, "utf8");
+  return { text: binary ? "" : text, size, truncated: size > 512 * 1024, binary };
+}
+
 function rangeOf(repo: TempRepo, a: string, b: string) {
   const ca = repo.git("rev-parse", a + "^{commit}").trim();
   const cb = repo.git("rev-parse", b + "^{commit}").trim();
@@ -633,6 +659,21 @@ function makeInvokeHandler(repo: TempRepo, calls: RecordedCall[], sync: PendingS
       }
       case "jobs_list":
         return [];
+      // ── branch file peek (read-only) ──────────────────────────────────
+      // list_branch_tree/read_branch_file answer from real git objects. The
+      // external-open handler records the request and returns a fake temp
+      // path WITHOUT writing or launching anything (the real command both
+      // writes and calls the opener plugin; e2e must not pop windows).
+      case "list_branch_tree":
+        return branchTree(repo, args.branch);
+      case "read_branch_file":
+        return branchFileText(repo, args.branch, args.file);
+      case "open_branch_file_externally": {
+        calls.push({ cmd, args });
+        const { file, branch } = args as { file: string; branch: string };
+        const { size } = branchFileText(repo, branch, file);
+        return { path: join(repo.dir, ".gitcat-peek", branch, file), size };
+      }
       // ── compare (#49) ───────────────────────────────────────────────────
       // Answered with real git against the fixture, in compare.rs's shape and
       // ordering (an ancestor first; a diverged pair in the caller's order).

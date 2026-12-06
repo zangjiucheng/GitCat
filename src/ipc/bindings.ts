@@ -546,6 +546,47 @@ async renameBranch(path: string, from: string, to: string) : Promise<WriteResult
     return await TAURI_INVOKE("rename_branch", { path, from, to });
 },
 /**
+ * List every blob reachable from `branch`'s tree, in path order.
+ * JS: `commands.listBranchTree(path, branch)` -> `Result<BranchTree, string>`.
+ */
+async listBranchTree(path: string, branch: string) : Promise<Result<BranchTree, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_branch_tree", { path, branch }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Read one branch file as text for the in-app preview. Binary files come
+ * back with `binary: true` and no text; the frontend asks for an external
+ * open instead.
+ * JS: `commands.readBranchFile(path, branch, file)` -> `Result<BranchFileText, string>`.
+ */
+async readBranchFile(path: string, branch: string, file: string) : Promise<Result<BranchFileText, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("read_branch_file", { path, branch, file }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Materialize one branch file into the temp directory and hand it to the
+ * desktop's default application. The command takes the repo/branch/path
+ * rather than an absolute temp path so the webview can never ask the OS to
+ * open an arbitrary file.
+ * JS: `commands.openBranchFileExternally(path, branch, file)`.
+ */
+async openBranchFileExternally(path: string, branch: string, file: string) : Promise<Result<MaterializedBranchFile, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_branch_file_externally", { path, branch, file }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Create a tag. `target` is an optional commit-ish; defaults to HEAD when
  * omitted (mirrors `create_branch`'s `start_point` handling exactly: the arg
  * is simply left off the git invocation and git itself defaults to HEAD —
@@ -3797,6 +3838,12 @@ data: string | null }
  */
 export type BlockComment = { start: string; end: string }
 /**
+ * One file's textual preview. `binary` is true when a NUL was found in the
+ * sniff window; `text` is then empty. `truncated` means the blob was larger
+ * than [`MAX_TEXT_BYTES`] and only the prefix was decoded.
+ */
+export type BranchFileText = { text: string; size: number; truncated: boolean; binary: boolean }
+/**
  * Which local branches are already fully merged into the repo's own
  * default branch, plus the resolved default branch's own name.
  * 
@@ -3818,6 +3865,16 @@ export type BranchMergeInfo = { defaultBranch: string | null;
  * merged without something to compare against.
  */
 merged: string[] }
+/**
+ * The full blob list of one branch, plus the commit it resolved to so the UI
+ * can show a short SHA and prove it is looking at an immutable target.
+ */
+export type BranchTree = { source: string; sha: string; files: BranchTreeEntry[]; truncated: boolean }
+/**
+ * One blob in the source branch's tree. Only the path is sent eagerly; the
+ * size arrives with the preview so listing a branch does not read every blob.
+ */
+export type BranchTreeEntry = { path: string }
 export type ChurnFile = { path: string; touches: number }
 export type CodeSearchMatch = { path: string; line: number; text: string }
 export type CodeSearchResults = { matches: CodeSearchMatch[]; truncated: boolean; 
@@ -4258,6 +4315,10 @@ kind: string; id: string; name: string; description: string; author: string;
  * download; the real gate is still `read_and_validate_manifest`'s.
  */
 minGitcatVersion?: string | null; tags?: string[]; manifestUrl?: string | null; repoPath?: string | null; repo?: string | null; manifestPath?: string | null; homepage?: string | null }
+/**
+ * Where a branch file was materialized, and how big the copy is.
+ */
+export type MaterializedBranchFile = { path: string; size: number }
 /**
  * One parent of a merge commit, for the mainline chooser the UI shows before
  * cherry-picking a merge (git refuses a merge without `-m <n>`). `number` is

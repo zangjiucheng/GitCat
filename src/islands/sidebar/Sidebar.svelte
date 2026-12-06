@@ -5,6 +5,7 @@
   import { pullFromCtrl, splitRemoteRef } from "../pullfrom/pullfrom.svelte.ts";
   import { dashboardCtrl } from "../dashboard/dashboard.svelte.ts";
   import { forcePushCtrl } from "../forcepush/forcepush.svelte.ts";
+  import { branchPeekCtrl } from "../branchpeek/branchpeek.svelte.ts";
   import { snapshotPreviewCtrl } from "../snapshotpreview/snapshotpreview.svelte.ts";
   import * as bridge from "../../legacy/bridge";
   import type { SubmoduleInfo } from "../../ipc/bindings";
@@ -942,6 +943,7 @@
       <button onclick={() => { const name = menu.name; sidebarCtrl.closeMenu(); sidebarCtrl.rebaseOnto(name); }}>{t("sidebar.rebase_onto")}</button>
       <button onclick={() => { const name = menu.name; sidebarCtrl.closeMenu(); sidebarCtrl.interactiveRebaseOnto(name); }}>{t("sidebar.interactive_rebase_onto")}</button>
       <button onclick={() => { const name = menu.name; const x = menu.x, y = menu.y; sidebarCtrl.closeMenu(); sidebarCtrl.compareWithHead("branch", name, x, y); }}>{t("sidebar.compare_with_current")}</button>
+      <button onclick={() => { const name = menu.name; sidebarCtrl.closeMenu(); branchPeekCtrl.show(name); }}>{t("sidebar.peek_files")}</button>
     {/if}
     {#if menu.upstream}
       <button class="danger" onclick={() => { const name = menu.name; const upstream = menu.upstream as string; sidebarCtrl.closeMenu(); sidebarCtrl.resetToUpstream(name, upstream); }}>{t("sidebar.reset_to_upstream", { upstream: menu.upstream })}</button>

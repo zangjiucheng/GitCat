@@ -88,6 +88,7 @@ export default {
   force_push_override: "Force push — override remote…",
   merge_into_current: "Merge into current…",
   compare_with_current: "Compare with current branch",
+  peek_files: "Peek at files…",
   rebase_onto: "Rebase current branch onto here",
   interactive_rebase_onto: "Interactive rebase onto here…",
   reset_to_upstream: "Reset to {upstream}…",

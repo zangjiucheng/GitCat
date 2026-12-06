@@ -277,7 +277,7 @@ fn validate_branch_name(name: &str) -> Result<(), String> {
 /// Lighter guard for a start-point / commit-ish (may legitimately contain `~^:@{`
 /// as in `main~2` or `HEAD@{1}`); we only need to stop flag injection and control
 /// chars — `--end-of-options` handles the rest at the CLI boundary.
-fn validate_revision(rev: &str) -> Result<(), String> {
+pub(crate) fn validate_revision(rev: &str) -> Result<(), String> {
     if rev.is_empty() {
         return Err(ierr("err_workdir.start_point_empty"));
     }
