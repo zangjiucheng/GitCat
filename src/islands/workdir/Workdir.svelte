@@ -189,64 +189,51 @@
   onpointerdown={(e) => { if (e.target === e.currentTarget) workdirCtrl.deselect(); }}
 >
   <div class="modal wd-review-modal" role="dialog" aria-modal="true" aria-labelledby="wd-review-title">
-    <div class="modal-head">
+    <div class="modal-head wd-review-topbar">
       <div class="wd-review-head-main">
-        <h3 id="wd-review-title">{t("workdir.uncommitted_changes")}</h3>
-        <p>
-          {#if workdirCtrl.status?.branch}
-            {t("workdir.on")} <span class="mono">{workdirCtrl.status.branch}</span>
-          {:else}
-            {t("workdir.detached_head")}
+        <div class="wd-review-title-row">
+          <h3 id="wd-review-title">{t("workdir.uncommitted_changes")}</h3>
+          <span class="wd-branch-pill mono">
+            {#if workdirCtrl.status?.branch}
+              {workdirCtrl.status.branch}
+            {:else}
+              {t("workdir.detached_head")}
+            {/if}
+          </span>
+          {#if workdirCtrl.status}
+            {@const s = workdirCtrl.status}
+            <div class="id-strip wd-head-status">
+              {#if s.conflicted}
+                <span class="gpg bad">{t("workdir.n_conflicted", { n: s.conflicted })}</span>
+              {:else if s.staged.length || s.unstaged.length}
+                <span class="hash">{t("workdir.staged_unstaged", { staged: s.staged.length, unstaged: s.unstaged.length })}</span>
+              {:else}
+                <span class="gpg good">&#10003; {t("workdir.clean")}</span>
+              {/if}
+              {#if workdirCtrl.loading}<span class="spinner"></span>{/if}
+            </div>
+          {:else if workdirCtrl.loading}
+            <span class="spinner"></span>
           {/if}
-        </p>
+        </div>
       </div>
-      <button class="cp-x" onclick={() => workdirCtrl.deselect()} aria-label={t("common.close")}>
-        <X size={16} aria-hidden="true" />
-      </button>
+      <div class="wd-review-head-right">
+        <TabStrip
+          tabs={WORKTREE_VIEW_TABS}
+          active={detailPanelCtrl.worktreeTab}
+          onselect={(id) => detailPanelCtrl.select("worktree", id)}
+        />
+        <button class="cp-x" onclick={() => workdirCtrl.deselect()} aria-label={t("common.close")}>
+          <X size={16} aria-hidden="true" />
+        </button>
+      </div>
     </div>
     <div class="modal-body wd-review-body">
 
-<!-- The working tree's three tabs: the six sections that used to
-     stack in this panel — most crampingly in the right-hand column, the
-     default, where they competed for a 344px width — now split into the
-     commit box, the staged/unstaged trees beside their diff, and the
-     stash (previously the last section, requiring a scroll to reach; now
-     one click). Same TabStrip/detailPanelCtrl registry as the commit view,
-     so both views share one tab-strip implementation. -->
-<TabStrip
-  tabs={WORKTREE_VIEW_TABS}
-  active={detailPanelCtrl.worktreeTab}
-  onselect={(id) => detailPanelCtrl.select("worktree", id)}
-/>
-
-<!-- .d-view (index.html): the panel is a flex column and this is the item
-     that takes whatever height the tab strip leaves, so the "changes" tab's
-     diff below can fill a taller panel instead of stopping at .diffview's
-     320px cap. It is also this tab content's own scroller — the panel used
-     to be that — so a tab of stacked sections still scrolls. Detail.svelte's
-     commit view wraps its own tabs the same way. -->
 <div class="d-view" class:wd-reviewing={detailPanelCtrl.worktreeTab === "changes"} data-pane="workdir" tabindex="-1">
 {#if detailPanelCtrl.worktreeTab === "changes"}
-<!-- One-screen gitui-style review: status at the top, staged/unstaged trees
-     beside the diff in the middle, and the commit composer docked at the
-     bottom — no separate Commit tab to click through before writing a message. -->
-<div class="wd-review-head">
-  <div class="id-strip">
-    {#if workdirCtrl.status}
-      {@const s = workdirCtrl.status}
-      {#if s.conflicted}
-        <span class="gpg bad">{t("workdir.n_conflicted", { n: s.conflicted })}</span>
-      {:else if s.staged.length || s.unstaged.length}
-        <span class="hash">{t("workdir.staged_unstaged", { staged: s.staged.length, unstaged: s.unstaged.length })}</span>
-      {:else}
-        <span class="gpg good">&#10003; {t("workdir.clean")}</span>
-      {/if}
-    {/if}
-    {#if workdirCtrl.loading}<span class="spinner"></span>{/if}
-  </div>
-</div>
 {#if workdirCtrl.status?.conflicted}
-  <div class="pl-err" style="margin:0 0 8px">
+  <div class="pl-err wd-conflict-banner">
     {t("workdir.conflicted_hint", { n: workdirCtrl.status.conflicted, files: workdirCtrl.status.conflicted === 1 ? t("workdir.file") : t("workdir.files_plural") })}
   </div>
 {/if}
@@ -330,13 +317,21 @@
   <div class="d-split-diff">
 {#if workdirCtrl.selectedDiffFile}
   {@const file = workdirCtrl.selectedDiffFile}
-  <section>
-    <div class="wd-sec-head">
-      <h4 class="d-lab" style="margin:0">{t("workdir.diff")}</h4>
-      {@render workdirLinesBar(file)}
-      <button class="wd-act" title={t("workdir.expand_diff")} aria-label={t("workdir.expand_diff_aria")} onclick={() => workdirCtrl.expandDiff()}>
-        <Maximize2 class="ico" size={13} aria-hidden="true" />
-      </button>
+  <section class="wd-diff-section">
+    <div class="wd-diff-bar">
+      <span class="wd-diff-badge" class:staged={workdirCtrl.selectedDiffStaged}>
+        {(workdirCtrl.selectedDiffStaged
+          ? t("workdir.staged", { n: 0 })
+          : t("workdir.unstaged", { n: 0 })
+        ).replace(/\s*\([^)]*\)\s*$/, "")}
+      </span>
+      <span class="diff-file-h wd-diff-bar-path mono" title={file}>{workdirCtrl.diffHeader || file}</span>
+      <div class="wd-diff-bar-right">
+        {@render workdirLinesBar(file)}
+        <button class="wd-act" title={t("workdir.expand_diff")} aria-label={t("workdir.expand_diff_aria")} onclick={() => workdirCtrl.expandDiff()}>
+          <Maximize2 class="ico" size={13} aria-hidden="true" />
+        </button>
+      </div>
     </div>
     <!-- A scrollable region takes tabindex="0" ON PURPOSE: WAI-ARIA APG says a
          region the user must scroll has to be keyboard-reachable, and on macOS
@@ -345,7 +340,7 @@
          about that exception. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div class="diffview" bind:this={diffviewEl} tabindex="0" role="region" aria-label={t("detail.diff_region")}>
-      {@render workdirDiffBody(file)}
+      {@render workdirDiffBody(file, true)}
     </div>
   </section>
 {:else}
@@ -362,7 +357,7 @@
   <textarea
     class="wd-msg"
     data-wd-commit-box
-    rows="1"
+    rows="2"
     bind:this={msgEl}
     placeholder={workdirCtrl.amend ? t("workdir.msg_placeholder_amend") : t("workdir.msg_placeholder")}
     bind:value={workdirCtrl.message}
@@ -382,18 +377,22 @@
       {#if workdirCtrl.generating}<span class="spinner"></span>{:else}&#10024;{/if}
     </button>
     <button
-      class="btn"
+      class="btn wd-commit-btn"
       disabled={(workdirCtrl.busy && workdirCtrl.busyTarget === "__commit__") || (!workdirCtrl.amend && !workdirCtrl.message.trim())}
       onclick={() => workdirCtrl.commit(repo())}
     >
       {#if workdirCtrl.busy && workdirCtrl.busyTarget === "__commit__"}<span class="spinner"></span>{/if}
-      {workdirCtrl.amend ? t("workdir.amend") : t("workdir.commit_btn")}
+      {workdirCtrl.amend
+        ? t("workdir.amend")
+        : workdirCtrl.status?.staged.length
+          ? `${t("workdir.commit_btn")} (${workdirCtrl.status.staged.length})`
+          : t("workdir.commit_btn")}
     </button>
   </div>
   <div class="wd-review-keys">{t("workdir.review_keys")}</div>
 </section>
 {:else}
-<section>
+<section class="wd-stash-pane">
   <div class="wd-sec-head">
     <h4 class="d-lab" style="margin:0">{t("workdir.stash")}</h4>
   </div>
@@ -590,14 +589,14 @@
   {/if}
 {/snippet}
 
-{#snippet workdirDiffBody(file: string)}
+{#snippet workdirDiffBody(file: string, omitHeader = false)}
   {#if workdirCtrl.diffLoading}
     <div class="diff-file-h mut"><span class="spinner"></span> {t("workdir.loading_diff")}</div>
   {:else if workdirCtrl.diffError}
-    <div class="diff-file-h">{workdirCtrl.diffHeader}</div>
+    {#if !omitHeader}<div class="diff-file-h">{workdirCtrl.diffHeader}</div>{/if}
     <div class="diff-line"><span class="ln"></span><span class="mk"></span><code class="mut">{workdirCtrl.diffError}</code></div>
   {:else if workdirCtrl.diffFile}
-    <div class="diff-file-h">{workdirCtrl.diffHeader}</div>
+    {#if !omitHeader}<div class="diff-file-h">{workdirCtrl.diffHeader}</div>{/if}
     <div class="diff-rows">
       {#if workdirCtrl.diffFile.binary}
         {#if previewKind(workdirCtrl.diffFile.path)}
@@ -754,28 +753,40 @@
       {#if workdirCtrl.busyTarget === f.path}
         <span class="spinner"></span>
       {:else}
+        <span class="wd-row-acts">
+          <button
+            class="wd-act wd-act-sec"
+            title={t("workdir.blame")}
+            aria-label={t("workdir.blame_file", { path: f.path })}
+            disabled={workdirCtrl.busy || !canBlameWorkdirFile(f)}
+            onclick={(e) => {
+              e.stopPropagation();
+              blameCtrl.openFor(repo(), null, blameTargetForWorkdirFile(f), null);
+            }}><Eye class="ico" size={14} aria-hidden="true" /></button
+          >
+          <button
+            class="wd-act wd-act-sec"
+            title={t("workdir.history")}
+            aria-label={t("workdir.history_file", { path: f.path })}
+            disabled={workdirCtrl.busy || !canBlameWorkdirFile(f)}
+            onclick={(e) => {
+              e.stopPropagation();
+              fileHistoryCtrl.openFor(repo(), null, blameTargetForWorkdirFile(f));
+            }}><History class="ico" size={14} aria-hidden="true" /></button
+          >
+          <button
+            class="wd-act wd-act-sec"
+            title={t("workdir.open_external_diff")}
+            aria-label={t("workdir.open_external_diff_for", { path: f.path })}
+            disabled={workdirCtrl.busy}
+            onclick={(e) => {
+              e.stopPropagation();
+              externalToolsCtrl.openDiff(repo(), f.path, true);
+            }}><ExternalLink class="ico" size={14} aria-hidden="true" /></button
+          >
+        </span>
         <button
-          class="wd-act"
-          title={t("workdir.blame")}
-          aria-label={t("workdir.blame_file", { path: f.path })}
-          disabled={workdirCtrl.busy || !canBlameWorkdirFile(f)}
-          onclick={(e) => {
-            e.stopPropagation();
-            blameCtrl.openFor(repo(), null, blameTargetForWorkdirFile(f), null);
-          }}><Eye class="ico" size={14} aria-hidden="true" /></button
-        >
-        <button
-          class="wd-act"
-          title={t("workdir.history")}
-          aria-label={t("workdir.history_file", { path: f.path })}
-          disabled={workdirCtrl.busy || !canBlameWorkdirFile(f)}
-          onclick={(e) => {
-            e.stopPropagation();
-            fileHistoryCtrl.openFor(repo(), null, blameTargetForWorkdirFile(f));
-          }}><History class="ico" size={14} aria-hidden="true" /></button
-        >
-        <button
-          class="wd-act"
+          class="wd-act wd-act-primary"
           title={t("workdir.unstage")}
           aria-label={t("workdir.unstage_named", { path: f.path })}
           disabled={workdirCtrl.busy}
@@ -783,16 +794,6 @@
             e.stopPropagation();
             workdirCtrl.unstageFile(repo(), f.path);
           }}>&#8722;</button
-        >
-        <button
-          class="wd-act"
-          title={t("workdir.open_external_diff")}
-          aria-label={t("workdir.open_external_diff_for", { path: f.path })}
-          disabled={workdirCtrl.busy}
-          onclick={(e) => {
-            e.stopPropagation();
-            externalToolsCtrl.openDiff(repo(), f.path, true);
-          }}><ExternalLink class="ico" size={14} aria-hidden="true" /></button
         >
       {/if}
     </div>
@@ -859,28 +860,50 @@
       {#if workdirCtrl.busyTarget === f.path}
         <span class="spinner"></span>
       {:else}
+        <span class="wd-row-acts">
+          <button
+            class="wd-act wd-act-sec"
+            title={t("workdir.blame")}
+            aria-label={t("workdir.blame_file", { path: f.path })}
+            disabled={workdirCtrl.busy || !canBlameWorkdirFile(f)}
+            onclick={(e) => {
+              e.stopPropagation();
+              blameCtrl.openFor(repo(), null, blameTargetForWorkdirFile(f), null);
+            }}><Eye class="ico" size={14} aria-hidden="true" /></button
+          >
+          <button
+            class="wd-act wd-act-sec"
+            title={t("workdir.history")}
+            aria-label={t("workdir.history_file", { path: f.path })}
+            disabled={workdirCtrl.busy || !canBlameWorkdirFile(f)}
+            onclick={(e) => {
+              e.stopPropagation();
+              fileHistoryCtrl.openFor(repo(), null, blameTargetForWorkdirFile(f));
+            }}><History class="ico" size={14} aria-hidden="true" /></button
+          >
+          <button
+            class="wd-act wd-act-sec danger"
+            title={t("workdir.discard")}
+            aria-label={t("workdir.discard_named", { path: f.path })}
+            disabled={workdirCtrl.busy}
+            onclick={(e) => {
+              e.stopPropagation();
+              workdirCtrl.confirmDiscard(f.path, f.status === "?");
+            }}><Trash2 class="ico" size={14} aria-hidden="true" /></button
+          >
+          <button
+            class="wd-act wd-act-sec"
+            title={t("workdir.open_external_diff")}
+            aria-label={t("workdir.open_external_diff_for", { path: f.path })}
+            disabled={workdirCtrl.busy || f.status === "?"}
+            onclick={(e) => {
+              e.stopPropagation();
+              externalToolsCtrl.openDiff(repo(), f.path, false);
+            }}><ExternalLink class="ico" size={14} aria-hidden="true" /></button
+          >
+        </span>
         <button
-          class="wd-act"
-          title={t("workdir.blame")}
-          aria-label={t("workdir.blame_file", { path: f.path })}
-          disabled={workdirCtrl.busy || !canBlameWorkdirFile(f)}
-          onclick={(e) => {
-            e.stopPropagation();
-            blameCtrl.openFor(repo(), null, blameTargetForWorkdirFile(f), null);
-          }}><Eye class="ico" size={14} aria-hidden="true" /></button
-        >
-        <button
-          class="wd-act"
-          title={t("workdir.history")}
-          aria-label={t("workdir.history_file", { path: f.path })}
-          disabled={workdirCtrl.busy || !canBlameWorkdirFile(f)}
-          onclick={(e) => {
-            e.stopPropagation();
-            fileHistoryCtrl.openFor(repo(), null, blameTargetForWorkdirFile(f));
-          }}><History class="ico" size={14} aria-hidden="true" /></button
-        >
-        <button
-          class="wd-act"
+          class="wd-act wd-act-primary"
           title={t("workdir.stage")}
           aria-label={t("workdir.stage_named", { path: f.path })}
           disabled={workdirCtrl.busy}
@@ -888,26 +911,6 @@
             e.stopPropagation();
             workdirCtrl.stageFile(repo(), f.path);
           }}>&#43;</button
-        >
-        <button
-          class="wd-act danger"
-          title={t("workdir.discard")}
-          aria-label={t("workdir.discard_named", { path: f.path })}
-          disabled={workdirCtrl.busy}
-          onclick={(e) => {
-            e.stopPropagation();
-            workdirCtrl.confirmDiscard(f.path, f.status === "?");
-          }}><Trash2 class="ico" size={14} aria-hidden="true" /></button
-        >
-        <button
-          class="wd-act"
-          title={t("workdir.open_external_diff")}
-          aria-label={t("workdir.open_external_diff_for", { path: f.path })}
-          disabled={workdirCtrl.busy || f.status === "?"}
-          onclick={(e) => {
-            e.stopPropagation();
-            externalToolsCtrl.openDiff(repo(), f.path, false);
-          }}><ExternalLink class="ico" size={14} aria-hidden="true" /></button
         >
       {/if}
     </div>

@@ -1319,47 +1319,65 @@ body.diff-only .modal-foot{display:none}
 .wd-commit-row{display:flex;align-items:center;gap:10px;margin-top:8px}
 .wd-amend{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);flex:1;min-width:0}
 .wd-commit-row .btn{margin-left:auto;flex:none}
-/* Gitui-style Changes tab: the split owns the remaining height and the commit
-   composer is docked below it, so the message box stays visible while reading
-   diffs instead of living on a separate tab. */
-.modal.wd-review-modal{width:min(1180px,96vw);height:min(820px,90vh);display:flex;flex-direction:column;overflow:hidden}
-.modal.wd-review-modal .modal-head{background:var(--panel);flex:none}
+/* Gitui-style review popup: unified header (title + branch + status + tabs),
+   recessed file-tree column beside a flush diff pane, and a spacious commit
+   composer docked along the bottom. */
+.modal.wd-review-modal{width:min(1220px,96vw);height:min(860px,92vh);display:flex;flex-direction:column;overflow:hidden}
+.modal.wd-review-modal .modal-head.wd-review-topbar{background:var(--panel);flex:none;display:flex;align-items:center;
+  justify-content:space-between;gap:14px;padding:10px 14px;border-bottom:1px solid var(--border)}
 .wd-review-head-main{flex:1;min-width:0}
-.wd-review-head-main h3{margin:0}
-.wd-review-head-main p{display:flex;align-items:center;gap:4px;margin:2px 0 0;color:var(--muted);font-size:12px}
+.wd-review-title-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.wd-review-head-main h3{margin:0;font-size:14.5px;font-weight:700;white-space:nowrap}
+.wd-branch-pill{font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:var(--r-pill);
+  background:color-mix(in srgb,var(--accent) 14%,transparent);
+  border:1px solid color-mix(in srgb,var(--accent) 34%,transparent);
+  color:var(--text);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wd-head-status{display:inline-flex;align-items:center;gap:6px;margin:0;font-size:11px}
+.wd-review-head-right{display:flex;align-items:center;gap:10px;flex:none}
+.wd-review-topbar .d-tabs{position:static;background:var(--bg);border:1px solid var(--border);
+  border-radius:var(--r-control);padding:2px;gap:2px}
+.wd-review-topbar .d-tab{border:none;border-radius:5px;padding:4px 11px;font-size:12px;font-weight:600;color:var(--muted)}
+.wd-review-topbar .d-tab.on{background:var(--elevated);color:var(--text)}
 .wd-review-body{flex:1;min-height:0;padding:0;display:flex;flex-direction:column;overflow:hidden}
-.wd-review-body .d-tabs{flex:none}
-.wd-review-body .d-view{flex:1;min-height:0;overflow:hidden}
-.modal.wd-review-modal .d-split{flex-direction:row}
-.modal.wd-review-modal .d-split-files{height:auto!important}
+.wd-review-body .d-view{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column}
+.modal.wd-review-modal .d-split{flex-direction:row;flex:1;min-height:0}
+.modal.wd-review-modal .d-split-files{height:auto!important;background:color-mix(in srgb,var(--bg) 55%,var(--panel));
+  border-right:1px solid var(--border)}
+.modal.wd-review-modal .d-split-files>section{padding:10px 10px 12px}
+.modal.wd-review-modal .d-split-diff{background:var(--bg)}
+.modal.wd-review-modal .wd-diff-section{padding:0!important;border-bottom:none!important}
+.wd-diff-bar{display:flex;align-items:center;gap:8px;padding:7px 12px;background:var(--panel);
+  border-bottom:1px solid var(--border);flex:none;min-height:36px}
+.wd-diff-badge{flex:none;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;
+  padding:2px 7px;border-radius:var(--r-pill);
+  color:var(--warning);background:color-mix(in srgb,var(--warning) 14%,transparent);
+  border:1px solid color-mix(in srgb,var(--warning) 35%,transparent)}
+.wd-diff-badge.staged{color:var(--success);background:color-mix(in srgb,var(--success) 14%,transparent);
+  border-color:color-mix(in srgb,var(--success) 35%,transparent)}
+.wd-diff-bar-path{flex:1;min-width:0;padding:0!important;background:transparent!important;border:none!important;
+  font-size:12px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wd-diff-bar-right{display:flex;align-items:center;gap:6px;flex:none}
+.wd-diff-section .diffview{border:none;border-radius:0;background:var(--bg)}
+.wd-conflict-banner{margin:8px 12px 0;flex:none}
+.wd-stash-pane{max-width:740px;width:100%;margin:0 auto;padding:18px 20px!important;border-bottom:none!important}
 .d-view.wd-reviewing{overflow:hidden}
-.wd-review-head{display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:0 0 6px;flex:none}
-.wd-review-title{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;min-width:0}
-.wd-review-title .d-subject{font-size:15px}
-.wd-review-branch{font-size:12px}
-.wd-review-head .id-strip{margin-top:0}
-.wd-review-head .id-strip{font-size:11px;gap:6px;justify-content:flex-end;margin:0}
-.wd-commit-dock{flex:none;padding:9px 12px 8px;border-top:1px solid var(--border);background:var(--panel)}
-.wd-commit-dock .wd-msg{height:38px;min-height:38px;resize:vertical}
-.wd-review-keys{margin-top:6px;font-size:10.5px;color:var(--muted);line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.wd-gen{display:grid;place-items:center;width:26px;height:26px;flex:none;border:1px solid var(--border);border-radius:6px;background:var(--elevated);color:var(--text);cursor:pointer}
+.wd-commit-dock{flex:none;padding:10px 14px 9px;border-top:1px solid var(--border);background:var(--panel)}
+.wd-commit-dock .wd-msg{height:56px;min-height:44px;max-height:180px;resize:vertical;line-height:1.45}
+.wd-commit-btn{background:var(--accent);color:var(--on-accent);border-color:transparent;font-weight:600;padding:5px 14px}
+.wd-commit-btn:hover:not([disabled]){filter:brightness(1.06)}
+.wd-commit-btn[disabled]{opacity:.45;cursor:default}
+.wd-review-keys{margin-top:7px;padding-top:6px;border-top:1px solid color-mix(in srgb,var(--border) 60%,transparent);
+  font-size:10.5px;color:var(--muted);line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wd-gen{display:grid;place-items:center;width:28px;height:28px;flex:none;border:1px solid var(--border);border-radius:6px;background:var(--elevated);color:var(--text);cursor:pointer}
 .wd-gen:hover{border-color:var(--accent)}
 .wd-gen:disabled{opacity:.5;cursor:default}
-/* Bottom placement gives the detail panel far less height. Keep the composer
-   compact (one-line message box, no hint line) so the file list/diff still
-   gets a usable slice instead of collapsing to zero. */
-[data-detail-placement="bottom"] .wd-review-head{flex-direction:row;align-items:center;justify-content:space-between;padding:0 0 4px}
-/* Two compact columns: message box on the left, Generate above Commit on the
-   right. The hint line is hidden here — the panel is only ~220px tall, and the
-   list/diff needs the rest. */
-[data-detail-placement="bottom"] .wd-commit-dock{
-  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 10px;padding:4px 10px 6px}
-[data-detail-placement="bottom"] .wd-commit-dock .wd-msg{
-  grid-column:1;grid-row:1 / span 2;height:48px;min-height:48px;padding:5px 8px;resize:none}
-[data-detail-placement="bottom"] .wd-commit-dock .wd-commit-row{
-  grid-column:2;grid-row:2;margin:0;gap:8px}
-[data-detail-placement="bottom"] .wd-commit-dock .wd-commit-row .btn{margin-left:0}
-[data-detail-placement="bottom"] .wd-review-keys{display:none}
+/* The dedicated review modal is always full-size, never cramped by the side
+   panel's bottom-placement setting. Keep bottom-placement overrides scoped
+   away from .wd-review-modal. */
+[data-detail-placement="bottom"] .wd-review-modal .wd-commit-dock{display:block;padding:10px 14px 9px}
+[data-detail-placement="bottom"] .wd-review-modal .wd-commit-dock .wd-msg{height:56px;min-height:44px;padding:8px 10px;resize:vertical}
+[data-detail-placement="bottom"] .wd-review-modal .wd-commit-dock .wd-commit-row{margin-top:8px;gap:10px}
+[data-detail-placement="bottom"] .wd-review-modal .wd-review-keys{display:block}
 .diff-line.hunk:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .wd-sec-head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
 /* Right-aligned per-section controls (Collapse/Expand-all folder buttons, plus
@@ -1391,10 +1409,20 @@ body.diff-only .modal-foot{display:none}
 .ctxmenu-item[disabled]{opacity:.5;cursor:default}
 .ctxmenu-sep{height:1px;margin:4px 6px;background:var(--border)}
 .wd-files{display:flex;flex-direction:column;gap:1px}
-.wd-file{display:flex;align-items:center;gap:7px;padding:4px 5px;border-radius:6px;cursor:pointer;font-size:12px}
+.wd-file{position:relative;display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:6px;cursor:pointer;font-size:12px}
 .wd-file:hover{background:var(--elevated)}
 .wd-file.active{background:color-mix(in srgb,var(--accent) 15%,transparent)}
 .wd-file:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;background:color-mix(in srgb,var(--accent) 12%,transparent)}
+/* Reveal secondary per-file icons (Blame / History / Discard / External diff)
+   only on hover, selection, or focus-within so filenames keep full readable
+   width at rest. Positioned as a right-edge overlay with opacity (never
+   display:none) so keyboard tabbing and automated clicks still reach them. */
+.wd-row-acts{position:absolute;right:28px;top:50%;transform:translateY(-50%);display:flex;align-items:center;gap:1px;
+  padding-left:14px;border-radius:6px;opacity:0;pointer-events:none;transition:opacity .1s;
+  background:linear-gradient(90deg,transparent,var(--elevated) 14px)}
+.wd-file.active .wd-row-acts{background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--accent) 15%,var(--panel)) 14px)}
+.wd-file:hover .wd-row-acts,.wd-file.active .wd-row-acts,.wd-file:focus-within .wd-row-acts{opacity:1;pointer-events:auto}
+.wd-act-primary{margin-left:auto;font-weight:700}
 .wd-empty{padding:18px 14px;font-size:12px;line-height:1.5}
 .wd-file .st{width:14px;text-align:center;font-family:var(--mono);font-weight:700;font-size:11px;flex:none}
 .wd-file .st[data-status="M"]{color:var(--warning)}
