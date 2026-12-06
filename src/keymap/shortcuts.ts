@@ -27,6 +27,8 @@ export const SHORTCUTS = {
   terminalFocusOut: "Shift+Escape",
   repoNext: "Ctrl+Tab",
   repoPrevious: "Ctrl+Shift+Tab",
+  repoNextVim: "L",
+  repoPreviousVim: "H",
   repoNew: "Mod+KeyT",
   repoClose: "Mod+Shift+KeyW",
   repoDashboard: "Mod+Alt+Digit0",

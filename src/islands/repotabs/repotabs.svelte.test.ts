@@ -148,6 +148,32 @@ it("reorders and cycles through the pinned Dashboard and repo tabs", async () =>
   expect(ctrl.dashboardActive).toBe(false);
 });
 
+it("cycles directly between open project tabs via cycleProjectTab without trapping on Dashboard", async () => {
+  seed(); // ["/repo/a", "/repo/b", "/repo/c"], active = "/repo/b"
+  ctrl.cycleProjectTab(1);
+  await Promise.resolve();
+  expect(ctrl.activePath).toBe("/repo/c");
+  expect(ctrl.dashboardActive).toBe(false);
+
+  // Wraps directly from last project tab back to first project tab.
+  ctrl.cycleProjectTab(1);
+  await Promise.resolve();
+  expect(ctrl.activePath).toBe("/repo/a");
+  expect(ctrl.dashboardActive).toBe(false);
+
+  // Backward wraps directly from first project tab to last project tab.
+  ctrl.cycleProjectTab(-1);
+  await Promise.resolve();
+  expect(ctrl.activePath).toBe("/repo/c");
+
+  // From Dashboard, forward enters the first tab and backward enters the last tab.
+  ctrl.selectDashboard();
+  ctrl.cycleProjectTab(1);
+  await Promise.resolve();
+  expect(ctrl.activePath).toBe("/repo/a");
+  expect(ctrl.dashboardActive).toBe(false);
+});
+
 it("refreshes status independently and does not fail all tabs for one unavailable repo", async () => {
   seed();
   vi.mocked(commands.dashboardRepoStatus).mockImplementation(async (path) => {

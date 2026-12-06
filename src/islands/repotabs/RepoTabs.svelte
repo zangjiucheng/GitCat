@@ -177,7 +177,7 @@
   </div>
 
   <button
-    class="rt-add"
+    class="rt-search"
     type="button"
     title={t("repotabs.switch_project_tip")}
     aria-label={t("repotabs.switch_project_tip")}

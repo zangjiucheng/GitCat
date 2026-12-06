@@ -42,10 +42,14 @@ tabs.next  global  C|key:Tab  js  live  -  -  -  allowInTextInput  noScrimOpen,n
 tabs.next.overview  repositories  C|key:Tab  js  live  -  -  -  allowInTextInput  noScrimOpen,noPopoverOpen,notInTerminal  -  repotabs.next_tab
 tabs.nextBracket  global  MS|code:BracketRight  js  live  -  -  -  -  noScrimOpen,noPopoverOpen,notInTerminal,notTextInputOrSelect  -  repotabs.next_tab
 tabs.nextBracket.overview  repositories  MS|code:BracketRight  js  live  -  -  -  -  noScrimOpen,noPopoverOpen,notInTerminal,notTextInputOrSelect  -  repotabs.next_tab
+tabs.nextVim  global  |key:L  js  live  -  -  -  -  noScrimOpen,noPopoverOpen,notInTerminal,notTextInputOrSelect  -  repotabs.next_tab
+tabs.nextVim.overview  repositories  |key:L  js  live  -  -  -  -  noScrimOpen,noPopoverOpen,notInTerminal,notTextInputOrSelect  -  repotabs.next_tab
 tabs.previous  global  CS|key:Tab  js  live  -  -  -  allowInTextInput  noScrimOpen,noPopoverOpen,notInTerminal  -  repotabs.previous_tab
 tabs.previous.overview  repositories  CS|key:Tab  js  live  -  -  -  allowInTextInput  noScrimOpen,noPopoverOpen,notInTerminal  -  repotabs.previous_tab
 tabs.previousBracket  global  MS|code:BracketLeft  js  live  -  -  -  -  noScrimOpen,noPopoverOpen,notInTerminal,notTextInputOrSelect  -  repotabs.previous_tab
 tabs.previousBracket.overview  repositories  MS|code:BracketLeft  js  live  -  -  -  -  noScrimOpen,noPopoverOpen,notInTerminal,notTextInputOrSelect  -  repotabs.previous_tab
+tabs.previousVim  global  |key:H  js  live  -  -  -  -  noScrimOpen,noPopoverOpen,notInTerminal,notTextInputOrSelect  -  repotabs.previous_tab
+tabs.previousVim.overview  repositories  |key:H  js  live  -  -  -  -  noScrimOpen,noPopoverOpen,notInTerminal,notTextInputOrSelect  -  repotabs.previous_tab
 tabs.select1  global  MA|code:Digit1  js  live  -  -  -  allowInTextInput  noScrimOpen,noPopoverOpen,notInTerminal  -  repotabs.select_tab
 tabs.select1.overview  repositories  MA|code:Digit1  js  live  -  -  -  allowInTextInput  noScrimOpen,noPopoverOpen,notInTerminal  -  repotabs.select_tab
 tabs.select2  global  MA|code:Digit2  js  live  -  -  -  allowInTextInput  noScrimOpen,noPopoverOpen,notInTerminal  -  repotabs.select_tab
