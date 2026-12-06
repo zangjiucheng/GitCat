@@ -12,6 +12,7 @@ export default {
   kind_force_push: "强制推送",
   kind_push_tag: "推送标签",
   kind_push_branch: "推送分支",
+  kind_delete_remote_branch: "删除远程分支",
   kind_reset_to_upstream: "重置到上游",
   kind_submodule_update: "更新子模块",
   kind_submodule_add: "添加子模块",

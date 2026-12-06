@@ -13,6 +13,7 @@ export default {
   kind_force_push: "Force push",
   kind_push_tag: "Push tag",
   kind_push_branch: "Push branch",
+  kind_delete_remote_branch: "Delete remote branch",
   kind_reset_to_upstream: "Reset to upstream",
   kind_submodule_update: "Submodule update",
   kind_submodule_add: "Add submodule",

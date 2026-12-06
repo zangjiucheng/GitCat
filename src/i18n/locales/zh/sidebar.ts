@@ -217,6 +217,16 @@ export default {
   create_failed: "创建失败 —— {error}",
   // 删除分支。
   delete_branch_arm: "正在删除 {name} —— 请输入分支名以确认。我会先固定它的 tip。",
+  delete_remote: "删除远程分支…",
+  delete_remote_branch_arm: "正在删除远程分支 {target} —— 请输入分支名以确认。",
+  delete_remote_branch_title: "删除远程分支 — {target}",
+  delete_remote_branch_desc: "这会直接删除远程服务器上的分支（git push {remote} :refs/heads/{branch}）。",
+  delete_remote_branch_lose:
+    "<h5>将会发生</h5><ul><li>在远端 <code>{remote}</code> 上永久删除分支 <code>{branch}</code></li><li>移除本地的远程跟踪引用 <code>{target}</code></li><li>本地同名分支（如有）不会被删除</li></ul>",
+  delete_remote_branch_note: "删除远程分支无法用 {undoKey} 撤销；如果本地仍保留该分支，可重新推送恢复。",
+  delete_remote_type_noun: "远程分支",
+  delete_remote_type_verb: "确认在远端删除它",
+  delete_remote_branch_confirm: "删除远程分支",
   deleted_demo: "已删除 {name}(demo)。",
   deleting: "正在删除 {name}…",
   kept_delete_cancelled: "已保留 {name} —— 删除已取消。",

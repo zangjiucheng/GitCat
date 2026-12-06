@@ -1348,6 +1348,19 @@ async pushBranchStream(path: string, branch: string, remote: string | null, remo
     return await TAURI_INVOKE("push_branch_stream", { path, branch, remote, remoteBranch });
 },
 /**
+ * Delete a branch on a configured remote via
+ * `git push --end-of-options <remote> :refs/heads/<branch>`.
+ * 
+ * Validates both `remote` and `branch`, verifies `<remote>` is configured in
+ * the repository, and qualifies the deletion refspec with `:refs/heads/` so
+ * git can never ambiguously delete a tag with the same name or misparse a
+ * dash-prefixed name as a flag.
+ * JS call: `invoke("delete_remote_branch", { path, remote, branch })`.
+ */
+async deleteRemoteBranch(path: string, remote: string, branch: string) : Promise<RemoteResult> {
+    return await TAURI_INVOKE("delete_remote_branch", { path, remote, branch });
+},
+/**
  * List every configured remote (name + fetch url + distinct push url, if
  * any). Read-only (git2), mirrors list_refs/submodule_status's own
  * git2-for-reads + `Result<T, String>` convention.
@@ -4267,7 +4280,7 @@ background: boolean; stalled: boolean; cancelling: boolean;
  * it has none — so the UI never hard-codes it.
  */
 stallSecs: number }
-export type JobKind = "fetch" | "pull" | "push" | "force_push" | "push_tag" | "push_branch" | "reset_to_upstream" | "submodule_update" | "submodule_add" | "commit" | "merge" | "cherry_pick" | "revert" | "rebase" | "apply_patch" | "mergetool"
+export type JobKind = "fetch" | "pull" | "push" | "force_push" | "push_tag" | "push_branch" | "delete_remote_branch" | "reset_to_upstream" | "submodule_update" | "submodule_add" | "commit" | "merge" | "cherry_pick" | "revert" | "rebase" | "apply_patch" | "mergetool"
 export type JobOutcome = "ok" | "failed" | "cancelled"
 /**
  * Emitted as `"job-progress"` when a job's stalled flag flips.

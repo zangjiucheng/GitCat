@@ -46,6 +46,7 @@ pub enum JobKind {
     ForcePush,
     PushTag,
     PushBranch,
+    DeleteRemoteBranch,
     ResetToUpstream,
     SubmoduleUpdate,
     SubmoduleAdd,

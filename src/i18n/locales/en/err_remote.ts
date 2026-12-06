@@ -85,6 +85,7 @@ export default {
   push_no_upstream_branch: "This branch's upstream has no branch name (branch.<name>.merge is unset).",
   push_upstream_name_differs: "\"{branch}\" tracks {upstream}, which has a different name, so Push won't update it (git's push.default=simple does the same). Use the branch menu’s “Push to…” to choose a destination.",
   no_such_local_branch: "No such local branch: {branch}",
+  no_such_remote: "No such remote: {remote}",
   // Submodule path / repository-URL validation.
   submodule_path_empty: "Submodule path is empty.",
   submodule_path_flag: "Refusing a submodule path that looks like a flag: {path}",

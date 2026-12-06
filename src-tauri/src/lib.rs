@@ -197,6 +197,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
         // always targets the checked-out branch via plain `push` above.
         git_remote::push_branch,
         git_remote::push_branch_stream,
+        git_remote::delete_remote_branch,
         // Remote CONFIG CRUD (add/rename/set-url/remove/list) — a distinct,
         // local-only concern from the network sync above; see
         // git_remote_manage.rs's own doc comment for why it's a separate module.

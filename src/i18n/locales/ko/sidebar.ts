@@ -215,6 +215,16 @@ export default {
   create_failed: "생성에 실패했어요 — {error}",
   // 브랜치 삭제.
   delete_branch_arm: "{name} 브랜치를 삭제하려고 해요 — 확인하려면 브랜치 이름을 입력해주세요. 먼저 그 브랜치의 마지막 커밋을 고정해둘게요.",
+  delete_remote: "원격에서 삭제…",
+  delete_remote_branch_arm: "원격 브랜치 {target}을(를) 삭제하려고 해요 — 확인하려면 브랜치 이름을 입력해주세요.",
+  delete_remote_branch_title: "원격 브랜치 삭제 — {target}",
+  delete_remote_branch_desc: "원격 서버에서 브랜치를 직접 삭제해요 (git push {remote} :refs/heads/{branch}).",
+  delete_remote_branch_lose:
+    "<h5>실행 내용</h5><ul><li>원격 <code>{remote}</code>에서 <code>{branch}</code> 브랜치를 영구 삭제해요</li><li>로컬 원격 추적 ref <code>{target}</code>을(를) 제거해요</li><li>로컬 브랜치(있는 경우)는 그대로 유지돼요</li></ul>",
+  delete_remote_branch_note: "원격 브랜치 삭제는 {undoKey}로 되돌릴 수 없어요. 로컬에 브랜치가 남아 있다면 다시 푸시해 복구할 수 있어요.",
+  delete_remote_type_noun: "원격 브랜치",
+  delete_remote_type_verb: "원격에서 삭제를 확인",
+  delete_remote_branch_confirm: "원격 브랜치 삭제",
   deleted_demo: "{name}을(를) 삭제했어요 (demo).",
   deleting: "{name} 삭제하는 중…",
   kept_delete_cancelled: "{name}을(를) 유지했어요 — 삭제가 취소됐어요.",
