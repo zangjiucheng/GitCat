@@ -29,7 +29,7 @@
 // rather than hanging, so a test's first failure always points at the gap.
 import { test as base, expect, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { TempRepo } from "./tempRepo";
 
@@ -170,26 +170,6 @@ function listRefs(repo: TempRepo) {
     return { name, sha };
   });
   return { head, locals, remotes, tags };
-}
-
-// The HEAD→branch delta, parsed straight from real git so the picker's mock
-// sees exactly the rows the Rust backend's `branch_file_delta` would produce
-// (rename detection is off there too, so no `R` rows are synthesized here).
-function branchFileDelta(repo: TempRepo, branch: string) {
-  const head = repo.git("symbolic-ref", "-q", "--short", "HEAD").trim() || null;
-  const raw = repo.git("diff", "--name-status", "HEAD", branch);
-  const files = (raw ? raw.split("\n") : [])
-    .filter(Boolean)
-    .map((line) => {
-      const [status, ...rest] = line.split("\t");
-      // A rename/copy could arrive as `R100\told\tnew` if a repo's own diff
-      // config enables it; take the destination path, matching the backend's
-      // new_file() choice.
-      const path = rest[rest.length - 1];
-      return { path, status: status.charAt(0) };
-    })
-    .sort((a, b) => a.path.localeCompare(b.path));
-  return { source: branch, head, files, truncated: false };
 }
 
 // `TempRepo.git()` (tempRepo.ts) trims the ENTIRE command output — leading
@@ -581,34 +561,6 @@ function makeInvokeHandler(repo: TempRepo, calls: RecordedCall[], sync: PendingS
         return graphBatch(repo, args.requestId);
       case "list_refs":
         return listRefs(repo);
-      // Partial checkout (branch → working tree, no switch). Both handlers
-      // shell out to the fixture repo rather than returning canned rows, so a
-      // spec can prove the modal shows real A/M/D entries AND that applying
-      // actually rewrites/deletes the selected paths while HEAD stays put.
-      case "list_branch_files":
-        return branchFileDelta(repo, (args as { branch: string }).branch);
-      case "checkout_files_from_branch": {
-        const { branch, files } = args as { branch: string; files: string[] };
-        calls.push({ cmd, args });
-        const delta = branchFileDelta(repo, branch);
-        const status = new Map(delta.files.map((f) => [f.path, f.status]));
-        // Ignore stale/forged paths exactly like the backend's allow-list.
-        const chosen = files.filter((p) => status.has(p));
-        const restore = chosen.filter((p) => status.get(p) !== "D");
-        if (restore.length) {
-          repo.git("restore", `--source=${branch}`, "--worktree", "--", ...restore);
-        }
-        for (const p of chosen.filter((p) => status.get(p) === "D")) {
-          rmSync(join(repo.dir, p), { force: true });
-        }
-        return {
-          ok: true,
-          message: `Restored ${chosen.length} file(s) from ${branch}.`,
-          backupRef: null,
-          conflictingFiles: [],
-          cancelled: false,
-        };
-      }
       case "list_snapshots":
         return [];
       case "submodule_status":

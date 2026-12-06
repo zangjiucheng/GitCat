@@ -15,12 +15,6 @@ export default {
   file_path_empty: "File path is empty.",
   file_path_looks_like_flag: "Refusing a file path that looks like a flag: {file}",
   file_path_illegal_char: "File path has an illegal NUL/CR/LF character: {file}",
-  // Partial checkout from another branch (git_write.rs list_branch_files /
-  // checkout_files_from_branch).
-  no_files_selected: "No files selected.",
-  no_matching_files: "None of the selected files still differ from that branch — refresh the list.",
-  restored_but_remove_failed:
-    "Restored {count} file(s), but could not remove every path deleted in that branch: {detail}",
   // File diff.
   no_staged_changes_found: "No staged changes found for {file}.",
   no_unstaged_changes_found: "No unstaged changes found for {file}.",
