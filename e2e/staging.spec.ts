@@ -84,14 +84,14 @@ function setupWorkdirRepo(repo: TempRepo) {
 
 // Jump to the working tree (Ctrl+Shift+U — see legacy/main.ts's
 // goToUncommitted, driven the same way by e2e/detail-panel-escape.spec.ts and
-// e2e/detail-placement.spec.ts) and land on its "changes" tab (index 1 of 3 —
-// Commit/Changes/Stash), where the staged/unstaged trees live.
+// e2e/detail-placement.spec.ts). Changes is index 0 of 2 (Changes/Stash) and
+// is the default, so the trees are already there.
 async function openChangesTab(page: Page) {
   await page.keyboard.press("Control+Shift+U");
   const tabs = page.locator("#detail .d-tabs .d-tab");
-  await expect(tabs).toHaveCount(3);
-  await tabs.nth(1).click();
-  await expect(tabs.nth(1)).toHaveClass(/\bon\b/);
+  await expect(tabs).toHaveCount(2);
+  await tabs.nth(0).click();
+  await expect(tabs.nth(0)).toHaveClass(/\bon\b/);
 }
 
 // Live guard, called once per test right after `page.goto("/")`: if the
@@ -212,11 +212,10 @@ for (const placement of ["right", "bottom"] as const) {
       await page.goto("/");
       await expectPlacementApplied(page, placement);
       await openRepo(page);
-      // The Commit tab is index 0 — the default tab a fresh working-tree
-      // selection lands on, so no tab click needed here.
+      // Changes is index 0 and hosts the commit composer now.
       await page.keyboard.press("Control+Shift+U");
-      await expect(page.locator("#detail .d-tabs .d-tab")).toHaveCount(3);
-      await page.locator("#detail .d-tabs .d-tab").first().click(); // Commit tab
+      await expect(page.locator("#detail .d-tabs .d-tab")).toHaveCount(2);
+      await page.locator("#detail .d-tabs .d-tab").first().click(); // Changes
 
       const msgBox = page.locator("#detail .wd-msg");
       await expect(msgBox).toBeVisible();
@@ -242,9 +241,9 @@ for (const placement of ["right", "bottom"] as const) {
       await page.keyboard.press("Control+Shift+U");
 
       const tabs = page.locator("#detail .d-tabs .d-tab");
-      await expect(tabs).toHaveCount(3);
-      await tabs.nth(2).click();
-      await expect(tabs.nth(2)).toHaveClass(/\bon\b/);
+      await expect(tabs).toHaveCount(2);
+      await tabs.nth(1).click();
+      await expect(tabs.nth(1)).toHaveClass(/\bon\b/);
 
       // Reaching the tab alone only proves navigation, not that a control ON
       // it still fires — so drive the "+ Stash changes…" form all the way

@@ -1319,6 +1319,38 @@ body.diff-only .modal-foot{display:none}
 .wd-commit-row{display:flex;align-items:center;gap:10px;margin-top:8px}
 .wd-amend{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);flex:1;min-width:0}
 .wd-commit-row .btn{margin-left:auto;flex:none}
+/* Gitui-style Changes tab: the split owns the remaining height and the commit
+   composer is docked below it, so the message box stays visible while reading
+   diffs instead of living on a separate tab. */
+.d-view.wd-reviewing{overflow:hidden}
+.wd-review-head{display:flex;flex-direction:column;align-items:stretch;gap:2px;padding:2px 0 6px;flex:none}
+.wd-review-title{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;min-width:0}
+.wd-review-title .d-subject{font-size:15px}
+.wd-review-branch{font-size:12px}
+.wd-review-head .id-strip{margin-top:0}
+.wd-review-head .id-strip{font-size:11px;gap:6px;justify-content:flex-start}
+.wd-commit-dock{flex:none;padding:9px 12px 8px;border-top:1px solid var(--border);background:var(--panel)}
+.wd-commit-dock .wd-msg{height:38px;min-height:38px;resize:vertical}
+.wd-review-keys{margin-top:6px;font-size:10.5px;color:var(--muted);line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wd-gen{display:grid;place-items:center;width:26px;height:26px;flex:none;border:1px solid var(--border);border-radius:6px;background:var(--elevated);color:var(--text);cursor:pointer}
+.wd-gen:hover{border-color:var(--accent)}
+.wd-gen:disabled{opacity:.5;cursor:default}
+/* Bottom placement gives the detail panel far less height. Keep the composer
+   compact (one-line message box, no hint line) so the file list/diff still
+   gets a usable slice instead of collapsing to zero. */
+[data-detail-placement="bottom"] .wd-review-head{flex-direction:row;align-items:center;justify-content:space-between;padding:0 0 4px}
+/* Two compact columns: message box on the left, Generate above Commit on the
+   right. The hint line is hidden here — the panel is only ~220px tall, and the
+   list/diff needs the rest. */
+[data-detail-placement="bottom"] .wd-commit-dock{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 10px;padding:4px 10px 6px}
+[data-detail-placement="bottom"] .wd-commit-dock .wd-msg{
+  grid-column:1;grid-row:1 / span 2;height:48px;min-height:48px;padding:5px 8px;resize:none}
+[data-detail-placement="bottom"] .wd-commit-dock .wd-commit-row{
+  grid-column:2;grid-row:2;margin:0;gap:8px}
+[data-detail-placement="bottom"] .wd-commit-dock .wd-commit-row .btn{margin-left:0}
+[data-detail-placement="bottom"] .wd-review-keys{display:none}
+.diff-line.hunk:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .wd-sec-head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
 /* Right-aligned per-section controls (Collapse/Expand-all folder buttons, plus
    the unstaged "Stage all"): one flex group pinned right, so a single

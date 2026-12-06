@@ -615,6 +615,12 @@ function makeInvokeHandler(repo: TempRepo, calls: RecordedCall[], sync: PendingS
       case "unstage_file":
         calls.push({ cmd, args });
         return workdirOk(`Unstaged ${args.file}.`);
+      case "stage_lines":
+        calls.push({ cmd, args });
+        return workdirOk("Staged selected lines.");
+      case "unstage_lines":
+        calls.push({ cmd, args });
+        return workdirOk("Unstaged selected lines.");
       case "stage_all":
         calls.push({ cmd, args });
         return workdirOk("Staged all changes.");

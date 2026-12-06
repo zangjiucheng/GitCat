@@ -27,17 +27,17 @@ export const COMMIT_VIEW_TABS: PanelTab[] = [
   { id: "changes", labelKey: "detail.changes" },
 ];
 
-/// The working tree gets a third: the stash is genuinely a separate thing, and
-/// today it is the last of six stacked sections you have to scroll to find.
+/// The working tree is a review surface, not a set of forms: Changes owns the
+/// file lists, diff, hunk actions and the commit composer. Stash is the one
+/// genuinely separate thing left, so it keeps its own tab.
 export const WORKTREE_VIEW_TABS: PanelTab[] = [
-  { id: "commit", labelKey: "workdir.commit" },
   { id: "changes", labelKey: "workdir.changes" },
   { id: "stash", labelKey: "workdir.stash" },
 ];
 
 class DetailPanelState {
   commitTab = $state<PanelTabId>("commit");
-  worktreeTab = $state<PanelTabId>("commit");
+  worktreeTab = $state<PanelTabId>("changes");
 
   /**
    * The `Splitter` axis for the "changes" tab's two panes (file tree + diff),

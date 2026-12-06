@@ -35,9 +35,10 @@ test("one chord opens Changes with the first file focused and previewed", async 
 
   await page.keyboard.press("Control+Shift+U");
 
-  // Landed on the Changes tab, not the commit form.
+  // Landed on the Changes tab, where review + the commit composer now live.
+  await expect(page.locator("#detail .d-tabs .d-tab")).toHaveCount(2);
   await expect(page.locator("#detail .d-tabs .d-tab.on")).toHaveText(/Changes/);
-  await expect(page.locator("#detail .wd-msg")).toHaveCount(0);
+  await expect(page.locator("#detail .wd-msg")).toBeVisible();
 
   const rows = page.locator(".d-split-files .wd-file");
   await expect(rows).toHaveCount(3);
@@ -75,4 +76,38 @@ test("j and k move across the staged/unstaged lists previewing each diff", async
   await page.keyboard.press("k");
   await expect(second).toBeFocused();
   await expect(page.locator(".d-split-diff .diff-file-h")).toContainText(secondPath!);
+});
+
+test("] and [ focus hunks, and s stages the focused hunk", async ({ page, repo, calls }) => {
+  const lines = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`);
+  repo.writeFile("long.txt", lines.join("\n") + "\n");
+  repo.commit("base");
+  lines[1] = "changed near the top";
+  lines[27] = "changed near the bottom";
+  writeFileSync(join(repo.dir, "long.txt"), lines.join("\n") + "\n");
+
+  await openRepo(page, repo);
+  await page.keyboard.press("Control+Shift+U");
+
+  const hunks = page.locator(".d-split-diff .diff-line.hunk");
+  await expect(hunks).toHaveCount(2);
+  await expect(page.locator(".d-split-files .wd-file").first()).toBeFocused();
+
+  // ] walks hunk headers; [ walks back. The hunk row itself is focused so the
+  // workdir s/u/d bindings can act on it.
+  await page.keyboard.press("]");
+  await expect(hunks.nth(0)).toBeFocused();
+  await expect(hunks.nth(0)).toHaveAttribute("data-wd-hunk-index", "0");
+  await page.keyboard.press("]");
+  await expect(hunks.nth(1)).toBeFocused();
+  await page.keyboard.press("[");
+  await expect(hunks.nth(0)).toBeFocused();
+
+  // s on a focused hunk stages that hunk, not the whole file.
+  await page.keyboard.press("s");
+  await expect.poll(() => calls.find((c) => c.cmd === "stage_lines")).toBeTruthy();
+  const call = calls.find((c) => c.cmd === "stage_lines");
+  expect(call?.args).toMatchObject({ file: "long.txt" });
+  expect(call?.args.hunks).toHaveLength(1);
+  expect(calls.find((c) => c.cmd === "stage_file")).toBeUndefined();
 });

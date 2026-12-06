@@ -32,6 +32,7 @@ export default {
   discard_all: "全部丢弃",
   no_unstaged: "没有未暂存的更改",
   review_hint: "选择一个改动的文件 — 它的差异会显示在这里。",
+  review_keys: "j/k 文件 · s/u 暂存 · d 丢弃 · [ ] 块 · ⌘↵ 提交",
   // 差异。
   diff: "差异",
   expand_diff: "放大差异",

@@ -17,6 +17,11 @@ export interface FocusedRow {
   readonly untracked: boolean;
 }
 
+export interface FocusedHunk {
+  readonly index: number;
+  readonly staged: boolean;
+}
+
 /**
  * The row the cursor is on, or null.
  *
@@ -34,6 +39,21 @@ export function focusedRow(doc: Document = document): FocusedRow | null {
     staged: el.getAttribute("data-wd-staged") === "true",
     untracked: el.getAttribute("data-wd-untracked") === "true",
   };
+}
+
+/**
+ * The diff hunk the cursor is on, or null.
+ *
+ * A hunk row is focusable (`data-wd-hunk-index`, reached with `[` / `]`), so
+ * `s`/`u`/`d` can act on the hunk instead of the file row when focus is inside
+ * one — including when it sits on one of the hunk's own toolbar buttons.
+ */
+export function focusedHunk(doc: Document = document): FocusedHunk | null {
+  const el = doc.activeElement?.closest?.<HTMLElement>("[data-wd-hunk-index]");
+  if (!el) return null;
+  const index = Number(el.getAttribute("data-wd-hunk-index"));
+  if (!Number.isInteger(index) || index < 0) return null;
+  return { index, staged: workdirCtrl.selectedDiffStaged };
 }
 
 function repo(): string | null {
@@ -60,6 +80,18 @@ function inForeignField(doc: Document = document): boolean {
   return !el.closest("[data-wd-commit-box]");
 }
 
+function focusHunk(step: number): boolean {
+  const view = document.querySelector(".d-split-diff .diffview");
+  if (!view) return false;
+  const hunks = [...view.querySelectorAll<HTMLElement>("[data-wd-hunk-index]")];
+  if (!hunks.length) return false;
+  const active = document.activeElement?.closest?.<HTMLElement>("[data-wd-hunk-index]");
+  const current = active ? hunks.indexOf(active) : -1;
+  const next = Math.min(hunks.length - 1, Math.max(0, current + step));
+  hunks[next].focus();
+  return true;
+}
+
 export const workdirKeys = {
   commit(amend: boolean): false | void {
     const r = repo();
@@ -73,6 +105,14 @@ export const workdirKeys = {
 
   stage(): false | void {
     const r = repo();
+    const hunk = focusedHunk();
+    if (hunk) {
+      const file = workdirCtrl.selectedDiffFile;
+      const target = workdirCtrl.diffHunks[hunk.index];
+      if (!r || !file || !target || hunk.staged || workdirCtrl.busy) return false;
+      void workdirCtrl.stageLines(r, file, [workdirCtrl.hunkSelectionFor(target)]);
+      return;
+    }
     const row = focusedRow();
     if (!r || !row || workdirCtrl.busy) return false;
     // Already staged — decline rather than issuing a no-op git call.
@@ -82,6 +122,14 @@ export const workdirKeys = {
 
   unstage(): false | void {
     const r = repo();
+    const hunk = focusedHunk();
+    if (hunk) {
+      const file = workdirCtrl.selectedDiffFile;
+      const target = workdirCtrl.diffHunks[hunk.index];
+      if (!r || !file || !target || !hunk.staged || workdirCtrl.busy) return false;
+      void workdirCtrl.unstageLines(r, file, [workdirCtrl.hunkSelectionFor(target)]);
+      return;
+    }
     const row = focusedRow();
     if (!r || !row || workdirCtrl.busy) return false;
     if (!row.staged) return false;
@@ -101,6 +149,14 @@ export const workdirKeys = {
   },
 
   discard(): false | void {
+    const hunk = focusedHunk();
+    if (hunk) {
+      const file = workdirCtrl.selectedDiffFile;
+      const target = workdirCtrl.diffHunks[hunk.index];
+      if (!repo() || !file || !target || hunk.staged || workdirCtrl.busy) return false;
+      workdirCtrl.confirmDiscardLines(file, [workdirCtrl.hunkSelectionFor(target)]);
+      return;
+    }
     const row = focusedRow();
     if (!repo() || !row || workdirCtrl.busy) return false;
     // Unstaged rows only. Discarding a STAGED row means unstage-then-discard,
@@ -110,5 +166,13 @@ export const workdirKeys = {
     // The same confirmation the context menu raises. A bare letter must never
     // reach an irreversible git operation directly.
     workdirCtrl.confirmDiscard(row.path, row.untracked);
+  },
+
+  hunkPrev(): false | void {
+    return focusHunk(-1) ? undefined : false;
+  },
+
+  hunkNext(): false | void {
+    return focusHunk(1) ? undefined : false;
   },
 };

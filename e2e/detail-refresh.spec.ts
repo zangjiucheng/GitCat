@@ -131,8 +131,8 @@ test("the working tree keeps the diff you were reading across a refresh", async 
 
   await page.keyboard.press("Control+Shift+U");
   const tabs = page.locator("#detail .d-tabs .d-tab");
-  await expect(tabs).toHaveCount(3);
-  await tabs.nth(1).click();
+  await expect(tabs).toHaveCount(2);
+  await tabs.nth(0).click();
 
   const row = page
     .locator("#detail .wd-file")

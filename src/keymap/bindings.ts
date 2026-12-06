@@ -369,6 +369,27 @@ export const BINDINGS: readonly Binding[] = [
     run: () => workdirKeys.discard(),
   },
 
+  {
+    id: "workdir.hunkPrev",
+    chords: ["["],
+    scope: "workdir",
+    when: ["repoOpen"],
+    dispatch: "js",
+    labelKey: "vimnav.hunk_prev",
+    help: { section: "actions", order: 12 },
+    run: () => workdirKeys.hunkPrev(),
+  },
+  {
+    id: "workdir.hunkNext",
+    chords: ["]"],
+    scope: "workdir",
+    when: ["repoOpen"],
+    dispatch: "js",
+    labelKey: "vimnav.hunk_next",
+    help: { section: "actions", order: 13 },
+    run: () => workdirKeys.hunkNext(),
+  },
+
   // ── commit graph ───────────────────────────────────────────────────────
   // Ten commit operations hung off a right-click with NO keyboard opener: every
   // one of the app's 12 oncontextmenu handlers reads e.clientX/e.clientY, and a

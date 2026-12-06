@@ -43,6 +43,8 @@ export default {
   pull: "풀",
   push: "푸시",
   jump_uncommitted: "커밋 안 된 변경사항 검토",
+  hunk_prev: "이전 hunk",
+  hunk_next: "다음 hunk",
   jump_head: "현재 커밋(HEAD)으로 이동",
   focus_mode: "포커스 모드(양쪽 사이드 패널 접기)",
   zoom: "그래프 확대/축소",

@@ -186,16 +186,21 @@
      320px cap. It is also this tab content's own scroller — the panel used
      to be that — so a tab of stacked sections still scrolls. Detail.svelte's
      commit view wraps its own tabs the same way. -->
-<div class="d-view" data-pane="workdir" tabindex="-1">
-{#if detailPanelCtrl.worktreeTab === "commit"}
-<section>
-  <div class="d-subject">{t("workdir.uncommitted_changes")}</div>
-  <div class="d-body" style="margin-top:2px">
-    {#if workdirCtrl.status?.branch}
-      {t("workdir.on")} <b class="mono">{workdirCtrl.status.branch}</b>
-    {:else}
-      {t("workdir.detached_head")}
-    {/if}
+<div class="d-view" class:wd-reviewing={detailPanelCtrl.worktreeTab === "changes"} data-pane="workdir" tabindex="-1">
+{#if detailPanelCtrl.worktreeTab === "changes"}
+<!-- One-screen gitui-style review: status at the top, staged/unstaged trees
+     beside the diff in the middle, and the commit composer docked at the
+     bottom — no separate Commit tab to click through before writing a message. -->
+<div class="wd-review-head">
+  <div class="wd-review-title">
+    <span class="d-subject">{t("workdir.uncommitted_changes")}</span>
+    <span class="wd-review-branch mut">
+      {#if workdirCtrl.status?.branch}
+        {t("workdir.on")} <b class="mono">{workdirCtrl.status.branch}</b>
+      {:else}
+        {t("workdir.detached_head")}
+      {/if}
+    </span>
   </div>
   <div class="id-strip">
     {#if workdirCtrl.status}
@@ -210,53 +215,13 @@
     {/if}
     {#if workdirCtrl.loading}<span class="spinner"></span>{/if}
   </div>
-  {#if workdirCtrl.status?.conflicted}
-    <div class="pl-err" style="margin-top:10px">
-      {t("workdir.conflicted_hint", { n: workdirCtrl.status.conflicted, files: workdirCtrl.status.conflicted === 1 ? t("workdir.file") : t("workdir.files_plural") })}
-    </div>
-  {/if}
-</section>
+</div>
+{#if workdirCtrl.status?.conflicted}
+  <div class="pl-err" style="margin:0 0 8px">
+    {t("workdir.conflicted_hint", { n: workdirCtrl.status.conflicted, files: workdirCtrl.status.conflicted === 1 ? t("workdir.file") : t("workdir.files_plural") })}
+  </div>
+{/if}
 
-<section>
-  <div class="d-lab-row">
-    <h4 class="d-lab" style="margin:0">{t("workdir.commit")}</h4>
-    <button
-      class="wd-stage-all"
-      title={t("workdir.generate_tip")}
-      disabled={workdirCtrl.busy && workdirCtrl.busyTarget === "__commit__"}
-      onclick={() => workdirCtrl.generateMessage(repo())}
-    >
-      {#if workdirCtrl.generating}<span class="spinner"></span> {t("workdir.generating")}{:else}&#10024; {t("workdir.generate")}{/if}
-    </button>
-  </div>
-  <!-- data-wd-commit-box marks the ONE field ⌘↵ may fire from. The commit
-       chords set allowInTextInput so they work from here, and the stash message
-       input lives in this same pane — without a marker, ⌘↵ there would commit
-       staged changes instead of submitting the stash form. -->
-  <textarea
-    class="wd-msg"
-    data-wd-commit-box
-    rows="3"
-    bind:this={msgEl}
-    placeholder={workdirCtrl.amend ? t("workdir.msg_placeholder_amend") : t("workdir.msg_placeholder")}
-    bind:value={workdirCtrl.message}
-    disabled={workdirCtrl.busy && workdirCtrl.busyTarget === "__commit__"}
-  ></textarea>
-  <div class="wd-commit-row">
-    <label class="wd-amend"
-      ><input type="checkbox" bind:checked={workdirCtrl.amend} disabled={workdirCtrl.busy && workdirCtrl.busyTarget === "__commit__"} /> {t("workdir.amend_previous")}</label
-    >
-    <button
-      class="btn"
-      disabled={(workdirCtrl.busy && workdirCtrl.busyTarget === "__commit__") || (!workdirCtrl.amend && !workdirCtrl.message.trim())}
-      onclick={() => workdirCtrl.commit(repo())}
-    >
-      {#if workdirCtrl.busy && workdirCtrl.busyTarget === "__commit__"}<span class="spinner"></span>{/if}
-      {workdirCtrl.amend ? t("workdir.amend") : t("workdir.commit_btn")}
-    </button>
-  </div>
-</section>
-{:else if detailPanelCtrl.worktreeTab === "changes"}
 <!-- The "changes" tab: staged + unstaged trees beside their diff, same
      .d-split/.d-split-files/.d-split-diff rules Detail.svelte's own
      "changes" tab uses (index.html) — the axis is the only thing the
@@ -360,6 +325,44 @@
   </div>
 </div>
 {/key}
+<section class="wd-commit-dock">
+  <!-- data-wd-commit-box marks the ONE field ⌘↵ may fire from. The commit
+       chords set allowInTextInput so they work from here, and the stash message
+       input lives in this same pane — without a marker, ⌘↵ there would commit
+       staged changes instead of submitting the stash form. -->
+  <textarea
+    class="wd-msg"
+    data-wd-commit-box
+    rows="1"
+    bind:this={msgEl}
+    placeholder={workdirCtrl.amend ? t("workdir.msg_placeholder_amend") : t("workdir.msg_placeholder")}
+    bind:value={workdirCtrl.message}
+    disabled={workdirCtrl.busy && workdirCtrl.busyTarget === "__commit__"}
+  ></textarea>
+  <div class="wd-commit-row">
+    <label class="wd-amend"
+      ><input type="checkbox" bind:checked={workdirCtrl.amend} disabled={workdirCtrl.busy && workdirCtrl.busyTarget === "__commit__"} /> {t("workdir.amend_previous")}</label
+    >
+    <button
+      class="wd-gen"
+      title={t("workdir.generate_tip")}
+      aria-label={t("workdir.generate")}
+      disabled={workdirCtrl.busy && workdirCtrl.busyTarget === "__commit__"}
+      onclick={() => workdirCtrl.generateMessage(repo())}
+    >
+      {#if workdirCtrl.generating}<span class="spinner"></span>{:else}&#10024;{/if}
+    </button>
+    <button
+      class="btn"
+      disabled={(workdirCtrl.busy && workdirCtrl.busyTarget === "__commit__") || (!workdirCtrl.amend && !workdirCtrl.message.trim())}
+      onclick={() => workdirCtrl.commit(repo())}
+    >
+      {#if workdirCtrl.busy && workdirCtrl.busyTarget === "__commit__"}<span class="spinner"></span>{/if}
+      {workdirCtrl.amend ? t("workdir.amend") : t("workdir.commit_btn")}
+    </button>
+  </div>
+  <div class="wd-review-keys">{t("workdir.review_keys")}</div>
+</section>
 {:else}
 <section>
   <div class="wd-sec-head">
@@ -581,8 +584,8 @@
       {:else if !workdirCtrl.diffHunks.length}
         <div class="diff-line"><span class="ln"></span><span class="mk"></span><code class="mut">{t("workdir.no_textual_diff")}</code></div>
       {:else}
-        {#each workdirCtrl.diffHunks as hunk (hunk.header)}
-          <div class="diff-line hunk">
+        {#each workdirCtrl.diffHunks as hunk, i (hunk.header)}
+          <div class="diff-line hunk" tabindex="-1" data-wd-hunk-index={i}>
             <span class="ln"></span><span class="sel"></span><span class="mk"></span><code>{hunk.header}</code>
             <span class="wd-hunk-act">
               {#if workdirCtrl.busy && workdirCtrl.busyTarget === file}

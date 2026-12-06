@@ -36,6 +36,7 @@ export default {
   discard_all: "다 버리기",
   no_unstaged: "스테이징 안 된 변경사항 없음",
   review_hint: "변경된 파일을 선택하면 여기에 diff가 표시돼요.",
+  review_keys: "j/k 파일 · s/u 스테이지 · d 버리기 · [ ] 헝크 · ⌘↵ 커밋",
   // Diff.
   diff: "Diff",
   expand_diff: "diff 확대",

@@ -43,6 +43,8 @@ export default {
   pull: "pull",
   push: "push",
   jump_uncommitted: "review uncommitted changes",
+  hunk_prev: "previous hunk",
+  hunk_next: "next hunk",
   jump_head: "jump to the current commit (HEAD)",
   focus_mode: "focus mode (collapse both side panels)",
   zoom: "zoom the graph",

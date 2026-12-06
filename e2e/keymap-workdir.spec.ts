@@ -30,9 +30,9 @@ async function openRepo(page: Page) {
 async function openChanges(page: Page) {
   await page.keyboard.press("Control+Shift+U");
   const tabs = page.locator("#detail .d-tabs .d-tab");
-  await expect(tabs).toHaveCount(3);
-  await tabs.nth(1).click();
-  await expect(tabs.nth(1)).toHaveClass(/\bon\b/);
+  await expect(tabs).toHaveCount(2);
+  await tabs.nth(0).click();
+  await expect(tabs.nth(0)).toHaveClass(/\bon\b/);
 }
 
 const paneOf = (page: Page) =>
@@ -115,8 +115,8 @@ test("⌘↵ in the stash field does not commit", async ({ page, repo, calls }) 
   await page.keyboard.press("Control+Shift+U");
 
   const tabs = page.locator("#detail .d-tabs .d-tab");
-  await expect(tabs).toHaveCount(3);
-  await tabs.nth(2).click(); // Stash
+  await expect(tabs).toHaveCount(2);
+  await tabs.nth(1).click(); // Stash
 
   // The form is behind its own "+ Stash changes" button.
   await page.locator(".wd-stash-new").click();
