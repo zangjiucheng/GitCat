@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { repoTabsCtrl } from "./repotabs.svelte.ts";
+  import { projectSwitcherCtrl } from "../projectswitcher/projectswitcher.svelte.ts";
   import { dashboardCtrl, repoBasename, isWslPath } from "../dashboard/dashboard.svelte.ts";
   import { contextMenuCtrl } from "../contextmenu/contextmenu.svelte.ts";
   import { repoMenuItems } from "../contextmenu/repoitems.ts";
@@ -8,6 +9,7 @@
   import { t } from "@/i18n/i18n.svelte.ts";
   import { keymap } from "@/keymap/registry.ts";
   import LayoutGrid from "@lucide/svelte/icons/layout-grid";
+  import Search from "@lucide/svelte/icons/search";
   import Plus from "@lucide/svelte/icons/plus";
   import X from "@lucide/svelte/icons/x";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
@@ -173,6 +175,17 @@
       </div>
     {/each}
   </div>
+
+  <button
+    class="rt-search"
+    type="button"
+    title={t("repotabs.switch_project_tip")}
+    aria-label={t("repotabs.switch_project_tip")}
+    disabled={repoTabsCtrl.switching}
+    onclick={() => projectSwitcherCtrl.show()}
+  >
+    <Search size={13} aria-hidden="true" />
+  </button>
 
   <button
     class="rt-add"

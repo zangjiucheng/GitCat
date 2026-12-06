@@ -144,9 +144,9 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
   transition:opacity .1s,background-color .1s,color .1s}
 .rt-tab:hover .rt-close,.rt-tab.active .rt-close,.rt-close:focus-visible{opacity:1}
 .rt-close:hover{background:var(--elevated);color:var(--text)}
-.rt-add{display:grid;place-items:center;width:26px;height:26px;margin:auto 0 auto 4px;padding:0;
+.rt-add,.rt-search{display:grid;place-items:center;width:26px;height:26px;margin:auto 0 auto 4px;padding:0;
   border:1px solid transparent;border-radius:6px;background:transparent;color:var(--muted);flex:none}
-.rt-add:hover{background:var(--elevated);border-color:var(--border);color:var(--text)}
+.rt-add:hover,.rt-search:hover{background:var(--elevated);border-color:var(--border);color:var(--text)}
 .rt-dash-pane{position:fixed;top:34px;left:0;right:0;bottom:0;z-index:50;
   background:var(--bg);overflow:auto;padding:24px 28px}
 .rt-dash-inner{max-width:1040px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
@@ -2120,11 +2120,38 @@ body.diff-only .modal-foot{display:none}
 .cmdk-row .ttl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cmdk-row .sub{margin-top:1px;font-size:11px;color:var(--muted);font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cmdk-row .sha{flex:none;font-family:var(--mono);font-size:11px;color:var(--muted)}
+.cmdk-row .cmdk-kbd{flex:none;font-family:var(--mono);font-size:11px;font-weight:600;letter-spacing:.25px;
+  padding:2px 7px;border-radius:5px;white-space:nowrap;
+  color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--bg));
+  border:1px solid color-mix(in srgb,var(--accent) 38%,var(--border));
+  box-shadow:0 1px 0 color-mix(in srgb,var(--accent) 22%,var(--border))}
+.cmdk-row.on .cmdk-kbd{color:var(--text);background:color-mix(in srgb,var(--accent) 28%,var(--bg));
+  border-color:color-mix(in srgb,var(--accent) 65%,var(--border))}
 .cmdk-row mark{background:color-mix(in srgb,var(--accent) 32%,transparent);color:inherit;border-radius:2px;padding:0 1px}
 .cmdk-empty{padding:28px 14px;text-align:center;color:var(--muted);font-size:12px}
 .cmdk-foot{display:flex;align-items:center;gap:14px;padding:8px 14px;background:var(--elevated);border-top:1px solid var(--border);color:var(--muted);font-size:11px}
 .cmdk-foot kbd{font-family:var(--mono);font-size:10px;padding:1px 5px;border-radius:4px;background:var(--bg);border:1px solid var(--border);margin-right:2px}
 .cmdk-foot .sp{margin-left:auto}
+/* Quick Project Switcher (⌘P / Ctrl+P) — extends .cmdk chrome */
+.ps-row .kind.ps-open{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 48%,var(--border));background:color-mix(in srgb,var(--ok) 9%,transparent)}
+.ps-row .kind.ps-repo{color:var(--muted);border-color:var(--border)}
+.ps-ttl{display:flex;align-items:center;gap:6px;min-width:0}
+.ps-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.ps-branch{flex:none;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;
+  padding:1px 6px;border-radius:var(--r-chip);color:var(--accent);
+  background:color-mix(in srgb,var(--accent) 11%,var(--bg));border:1px solid color-mix(in srgb,var(--accent) 30%,var(--border))}
+.ps-ab{flex:none;font-size:10px;color:var(--muted)}
+.ps-dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--warning)}
+.ps-conflict{flex:none;font-size:11px;color:var(--danger)}
+.ps-active-badge{flex:none;font-family:var(--mono);font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.3px;
+  padding:2px 7px;border-radius:var(--r-chip);color:var(--ok);
+  background:color-mix(in srgb,var(--ok) 12%,var(--bg));border:1px solid color-mix(in srgb,var(--ok) 40%,var(--border))}
+.ps-foot{flex-wrap:wrap;gap:10px}
+.ps-foot-acts{display:flex;align-items:center;gap:6px}
+.ps-foot-btn{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:var(--r-control);
+  border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:11px;font-family:var(--ui);cursor:pointer;
+  transition:border-color .1s,background-color .1s}
+.ps-foot-btn:hover{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--bg))}
 
 /* ============================== INTERACTIVE REBASE PLANNER (M6) ==============================
    RebasePlan.svelte's drag-to-reorder todo-list editor for `git rebase -i`.

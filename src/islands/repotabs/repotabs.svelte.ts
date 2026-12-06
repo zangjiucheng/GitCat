@@ -314,6 +314,20 @@ class RepoTabsState {
     this.selectByIndex(nextIdx);
   }
 
+  /** Cycle across open project tabs only (for H / L vim-style project switching). */
+  cycleProjectTab(delta: 1 | -1): void {
+    const n = this.tabs.length;
+    if (n === 0) return;
+    if (this.dashboardActive) {
+      this.selectByIndex(delta > 0 ? 1 : n);
+      return;
+    }
+    if (n === 1) return;
+    const cur = this.tabs.findIndex((t) => samePath(t.path, this.activePath));
+    const next = cur < 0 ? 0 : (cur + delta + n) % n;
+    void this.selectTab(this.tabs[next].path);
+  }
+
   /** Index 0 = pinned Dashboard tab; 1..N = open repo tabs. */
   selectByIndex(index: number): void {
     if (index === 0) {

@@ -68,7 +68,7 @@ test("the registry is loaded, populated and entirely in shadow mode", async ({ p
   "workdir.hunkPrev",
   "workdir.hunkNext", "canvas.menu", "canvas.down", "canvas.up", "canvas.first", "canvas.last", "canvas.deselect", "sidebar.filter", "sidebar.menu", "sidebar.checkout", "detail.tab", "workdir.tab", "terminal.focusOut", "jobs.toggle", "jobs.close"];
   const notShadow = dump!.bindings.filter((b) => b.mode !== "shadow").map((b) => b.id).sort();
-  const TAB_ACTIONS = ["close", "dashboard", "new", "next", "previous", "nextBracket", "previousBracket",
+  const TAB_ACTIONS = ["close", "dashboard", "new", "next", "previous", "nextVim", "previousVim", "switchProject", "nextBracket", "previousBracket",
     ...Array.from({ length: 9 }, (_, i) => `select${i + 1}`)];
   const TABS = ["tabs.escape", ...TAB_ACTIONS.flatMap((name) => [`tabs.${name}`, `tabs.${name}.overview`])];
   expect(notShadow).toEqual([...ACCELERATOR_ONLY, ...LIVE, ...TABS].sort());

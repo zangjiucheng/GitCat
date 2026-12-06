@@ -35,6 +35,7 @@ import { defineScopes } from "../../keymap/scopedefs.ts";
 import { cmdkCtrl } from "./cmdk.svelte.ts";
 import { plumbing } from "../plumbing/plumbing.svelte.ts";
 import { repoTabsCtrl } from "../repotabs/repotabs.svelte.ts";
+import { projectSwitcherCtrl } from "../projectswitcher/projectswitcher.svelte.ts";
 
 function setBackendGraph(rows: any[]) {
   (bridge as any).G = { N: rows.length };
@@ -59,6 +60,8 @@ function resetCmdk() {
   cmdkCtrl.sel = 0;
   (bridge as any).G = null;
   (bridge as any).BACKEND = null;
+  repoTabsCtrl.tabs = [];
+  projectSwitcherCtrl.trackedRepos = [];
   vi.clearAllMocks();
 }
 
@@ -100,7 +103,7 @@ describe("filter", () => {
     setBackendGraph([{ sha: "aaa1111", subject: "Add feature", an: { n: "Dev" }, refs: [] }]);
     cmdkCtrl.show();
     const kinds = cmdkCtrl.results.map((r: any) => r.type);
-    expect(kinds.filter((t) => t === "action").length).toBe(43);
+    expect(kinds.filter((t) => t === "action").length).toBe(44);
     expect(kinds.filter((t) => t === "commit").length).toBe(1);
   });
 
@@ -124,6 +127,50 @@ describe("filter", () => {
     cmdkCtrl.filter("beta");
     expect((cmdkCtrl.results[0] as any).id).toBe("switcher:/Users/me/beta");
     repoTabsCtrl.tabs = [];
+  });
+
+  it("includes closed tracked repositories when searching and deduplicates against open tabs", () => {
+    setBackendGraph([]);
+    repoTabsCtrl.tabs = [{ path: "/Users/me/alpha", status: null, loading: false, error: null }];
+    projectSwitcherCtrl.trackedRepos = [
+      { path: "/Users/me/alpha/", lastOpenedAt: 200 },
+      { path: "/Users/me/gamma-service", lastOpenedAt: 100 },
+    ];
+    cmdkCtrl.show();
+    cmdkCtrl.filter("gamma");
+    expect((cmdkCtrl.results[0] as any).id).toBe("switcher:repo:/Users/me/gamma-service");
+    expect((cmdkCtrl.results[0] as any).label).toBe("Open gamma-service");
+
+    // Duplicate tracked repo matching an already-open tab is not listed twice.
+    cmdkCtrl.filter("alpha");
+    const alphaIds = cmdkCtrl.results.filter((r: any) => String(r.id).includes("alpha")).map((r: any) => r.id);
+    expect(alphaIds).toEqual(["switcher:/Users/me/alpha"]);
+  });
+
+  it("attaches formatted shortcut labels to actions that have registered keybindings", () => {
+    setBackendGraph([]);
+    cmdkCtrl.show();
+    const byId = new Map(
+      cmdkCtrl.results.filter((r: any) => r.type === "action").map((r: any) => [r.id, r]),
+    );
+    for (const id of [
+      "switch-project",
+      "uncommitted-changes",
+      "goto-head",
+      "focus-mode",
+      "shortcuts",
+      "pickaxe-search",
+      "code-search",
+      "settings",
+      "pull-ff",
+      "fetch",
+      "push",
+      "new-branch",
+      "open-terminal",
+    ]) {
+      expect(byId.get(id)?.shortcut, `expected ${id} to carry a shortcut badge`).toBeTruthy();
+    }
+    expect(byId.get("bisect")?.shortcut).toBeUndefined();
   });
 
   it("does not let a parent folder name hijack commit search", () => {

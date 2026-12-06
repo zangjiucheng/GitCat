@@ -4,6 +4,7 @@ export default {
   tabbar_aria: "Open repositories",
   dashboard: "Dashboard",
   dashboard_tip: "Repositories overview ({repoDashboardKey})",
+  switch_project_tip: "Switch project by search ({repoSwitchKey})",
   add_tab: "Open repository in a new tab",
   add_tab_tip: "Open repository in a new tab ({repoNewKey})",
   close_tab: "Close repository tab",
