@@ -67,7 +67,16 @@ type RefItem = { type: "ref"; name: string; kind: string; row: number; sha: stri
 // Exported so the plugin-commands controller can build entries of this exact
 // shape (plugincommands.svelte.ts imports it type-only, to avoid a runtime
 // import cycle with this module).
-export type ActionItem = { type: "action"; id: string; label: string; hint: string; shortcut?: string; run: () => void };
+export type ActionItem = {
+  type: "action";
+  id: string;
+  label: string;
+  hint: string;
+  shortcut?: string;
+  badge?: "branch" | "remote";
+  keepOpen?: boolean;
+  run: () => void;
+};
 export type CmdkResult = CmdItem | RefItem | ActionItem;
 
 // Backs the macOS-only "Install 'gitcat' command in PATH" action below. Writes
@@ -142,6 +151,14 @@ function buildActions(withSwitcher: boolean): ActionItem[] {
     hint: t("cmdk.switch_project_h"),
     shortcut: shortcutLabel("repoSwitch"),
     run: () => projectSwitcherCtrl.show(),
+  },
+  {
+    type: "action",
+    id: "checkout-branch",
+    label: t("cmdk.checkout_branch"),
+    hint: t("cmdk.checkout_branch_h"),
+    keepOpen: true,
+    run: () => cmdkCtrl.filter("checkout "),
   },
   { type: "action", id: "bisect", label: t("cmdk.bisect"), hint: t("cmdk.bisect_h"), run: () => openBisectEntry() },
   {
@@ -549,12 +566,95 @@ function actionScore(label: string, toks: string[], q: string): number {
   return s;
 }
 
+const CHECKOUT_PREFIXES = ["checkout", "检出", "체크아웃"];
+
+function parseCheckoutQuery(raw: string): { active: boolean; rest: string; toks: string[] } {
+  const lead = (raw || "").trimStart().toLowerCase();
+  if (!lead) return { active: false, rest: "", toks: [] };
+  if (/^co\s+/.test(lead)) {
+    const rest = lead.replace(/^co\s+/, "").trim();
+    return { active: true, rest, toks: rest ? rest.split(/\s+/) : [] };
+  }
+  for (const prefix of CHECKOUT_PREFIXES) {
+    if (lead === prefix || lead.startsWith(prefix + " ")) {
+      const rest = lead.slice(prefix.length).trim();
+      return { active: true, rest, toks: rest ? rest.split(/\s+/) : [] };
+    }
+  }
+  return { active: false, rest: "", toks: [] };
+}
+
+function branchScore(name: string, isLocal: boolean, toks: string[], q: string): number {
+  const low = name.toLowerCase();
+  let s = isLocal ? -20 : 0;
+  if (low === q) s -= 500;
+  else if (low.startsWith(q)) s -= 300;
+  else if (low.includes(q)) s -= 120;
+  for (const tok of toks) {
+    const at = low.indexOf(tok);
+    if (at === 0) s -= 40;
+    else if (at > 0 && !/[a-z0-9]/.test(low[at - 1] ?? "")) s -= 30;
+    else if (at > 0) s -= 10;
+  }
+  return s;
+}
+
+function buildCheckoutActions(): { item: ActionItem; branch: string; isLocal: boolean }[] {
+  const out: { item: ActionItem; branch: string; isLocal: boolean }[] = [];
+  const localNames = new Set<string>();
+  try {
+    const head = sidebarCtrl.head;
+    for (const b of sidebarCtrl.locals) {
+      if (!b?.name) continue;
+      localNames.add(b.name);
+      if (b.name === head) continue;
+      const ab = [b.ahead ? `↑${b.ahead}` : "", b.behind ? `↓${b.behind}` : ""].filter(Boolean).join(" ");
+      const meta = [shortSha(b.sha), ab].filter(Boolean).join(" · ");
+      const hint = meta ? `${t("cmdk.checkout_local_h")} · ${meta}` : t("cmdk.checkout_local_h");
+      out.push({
+        branch: b.name,
+        isLocal: true,
+        item: {
+          type: "action",
+          id: `checkout:local:${b.name}`,
+          label: t("cmdk.checkout_target", { name: b.name }),
+          hint,
+          badge: "branch",
+          run: () => void sidebarCtrl.checkout(b.name),
+        },
+      });
+    }
+    for (const r of sidebarCtrl.remotes) {
+      if (!r?.name || r.name.endsWith("/HEAD")) continue;
+      const slash = r.name.indexOf("/");
+      const shortName = slash >= 0 ? r.name.slice(slash + 1) : r.name;
+      if (localNames.has(shortName)) continue;
+      out.push({
+        branch: r.name,
+        isLocal: false,
+        item: {
+          type: "action",
+          id: `checkout:remote:${r.name}`,
+          label: t("cmdk.checkout_target", { name: r.name }),
+          hint: t("cmdk.checkout_remote_h", { name: shortName }),
+          badge: "remote",
+          run: () => void sidebarCtrl.checkoutRemote(r.name),
+        },
+      });
+    }
+  } catch {
+    /* sidebar not ready yet */
+  }
+  return out;
+}
+
 class CmdkState {
   open = $state(false);
   query = $state("");
   results = $state<CmdkResult[]>([]);
   toks = $state<string[]>([]);
   sel = $state(0);
+  checkoutMode = $state(false);
 
   private items: CmdItem[] = [];
   private refs: RefItem[] = [];
@@ -671,6 +771,25 @@ class CmdkState {
 
   filter(q: string) {
     this.query = q;
+    const checkout = parseCheckoutQuery(q);
+    this.checkoutMode = checkout.active;
+    if (checkout.active) {
+      this.toks = checkout.toks;
+      const candidates = buildCheckoutActions().filter(
+        (c) => !checkout.toks.length || matchToks(c.branch.toLowerCase(), checkout.toks),
+      );
+      if (checkout.toks.length) {
+        candidates.sort(
+          (a, b) =>
+            branchScore(a.branch, a.isLocal, checkout.toks, checkout.rest) -
+            branchScore(b.branch, b.isLocal, checkout.toks, checkout.rest),
+        );
+      }
+      this.results = candidates.slice(0, CMD_CAP).map((c) => c.item);
+      this.sel = 0;
+      return;
+    }
+
     const trimmed = (q || "").trim().toLowerCase();
     const toks = trimmed ? trimmed.split(/\s+/) : [];
     this.toks = toks;
@@ -748,7 +867,7 @@ class CmdkState {
   jump(it: CmdkResult | undefined) {
     if (!it) return;
     if (it.type === "action") {
-      this.close();
+      if (!it.keepOpen) this.close();
       it.run();
       return;
     }
@@ -823,8 +942,17 @@ class CmdkState {
     }
   }
 
+  checkoutRef(it: CmdkResult | undefined) {
+    if (!it || it.type !== "ref") return;
+    if (it.kind !== "branch" && it.kind !== "remote") return;
+    this.close();
+    if (it.kind === "remote") void sidebarCtrl.checkoutRemote(it.name);
+    else void sidebarCtrl.checkout(it.name);
+  }
+
   close() {
     this.open = false;
+    this.checkoutMode = false;
     this.scope?.release();
     this.scope = null;
   }
