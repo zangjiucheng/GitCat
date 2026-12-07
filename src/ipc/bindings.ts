@@ -5369,7 +5369,11 @@ export type ToolKind =
 /**
  * A print-only commit-message command (like [`ToolSettings::commit_msg_command`]).
  */
-"commit"
+"commit" | 
+/**
+ * An editor opened on a folder (`{path}` placeholder), e.g. `code {path}`.
+ */
+"editor"
 /**
  * App-level (NOT per-repo) tool preferences — a personal cross-repo setting
  * exactly like a real git client's tool prefs, persisted as one small JSON
@@ -5400,7 +5404,7 @@ tools?: NamedTool[];
  * See [`configured_diff_tool`]/[`configured_merge_tool`]/
  * [`resolve_commit_command`] for the precedence.
  */
-activeDiffToolId?: string | null; activeMergeToolId?: string | null; activeCommitToolId?: string | null }
+activeDiffToolId?: string | null; activeMergeToolId?: string | null; activeCommitToolId?: string | null; activeEditorToolId?: string | null }
 export type TrackedRepo = { path: string; 
 /**
  * Unix seconds this repo was last OPENED through this app (via

@@ -54,6 +54,7 @@ function settings(partial: Partial<ToolSettings> = {}): ToolSettings {
     activeDiffToolId: null,
     activeMergeToolId: null,
     activeCommitToolId: null,
+    activeEditorToolId: null,
     ...partial,
   };
 }
@@ -74,6 +75,7 @@ function resetCtrl() {
   externalToolsCtrl.activeDiffToolId = null;
   externalToolsCtrl.activeMergeToolId = null;
   externalToolsCtrl.activeCommitToolId = null;
+  externalToolsCtrl.activeEditorToolId = null;
   externalToolsCtrl.toolsBusy = false;
   externalToolsCtrl.resetToolForm();
   mockInTauri = true;
@@ -405,6 +407,18 @@ describe("named tools (PER-44)", () => {
     expect(externalToolsCtrl.error).toContain("must start with a lowercase letter");
     // On error the form is NOT reset (the user can fix and retry).
     expect(externalToolsCtrl.formId).toBe("vscode");
+  });
+
+  it("activeIdFor('editor') reflects activeEditorToolId from loaded settings", async () => {
+    vi.mocked(commands.getToolSettings).mockResolvedValueOnce(
+      ok(settings({ tools: [{ id: "code", name: "VS Code", kind: "editor", cmd: "code {path}" }], activeEditorToolId: "code" })),
+    );
+    externalToolsCtrl.show();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(externalToolsCtrl.activeIdFor("editor")).toBe("code");
+    expect(externalToolsCtrl.isActive({ id: "code", name: "VS Code", kind: "editor", cmd: "code {path}" })).toBe(true);
+    expect(externalToolsCtrl.activeIdFor("commit")).toBeNull();
   });
 
   it("startEditTool() loads a tool into the form and pins its id; Update keeps id fixed", async () => {

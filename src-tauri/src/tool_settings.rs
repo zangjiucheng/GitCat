@@ -145,6 +145,8 @@ pub enum ToolKind {
     Merge,
     /// A print-only commit-message command (like [`ToolSettings::commit_msg_command`]).
     Commit,
+    /// An editor opened on a folder (`{path}` placeholder), e.g. `code {path}`.
+    Editor,
 }
 
 /// One of possibly-many NAMED external tools the user has configured (PER-44).
@@ -210,6 +212,8 @@ pub struct ToolSettings {
     pub active_merge_tool_id: Option<String>,
     #[serde(default)]
     pub active_commit_tool_id: Option<String>,
+    #[serde(default)]
+    pub active_editor_tool_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -237,6 +241,8 @@ struct SettingsFile {
     active_merge_tool_id: Option<String>,
     #[serde(default)]
     active_commit_tool_id: Option<String>,
+    #[serde(default)]
+    active_editor_tool_id: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -294,6 +300,7 @@ pub fn load_from(path: &Path) -> Result<ToolSettings, String> {
             active_diff_tool_id: file.active_diff_tool_id,
             active_merge_tool_id: file.active_merge_tool_id,
             active_commit_tool_id: file.active_commit_tool_id,
+            active_editor_tool_id: file.active_editor_tool_id,
         }),
         Err(_) => {
             let now = std::time::SystemTime::now()
@@ -335,6 +342,7 @@ pub fn save_to(path: &Path, settings: &ToolSettings) -> Result<(), String> {
         active_diff_tool_id: settings.active_diff_tool_id.clone(),
         active_merge_tool_id: settings.active_merge_tool_id.clone(),
         active_commit_tool_id: settings.active_commit_tool_id.clone(),
+        active_editor_tool_id: settings.active_editor_tool_id.clone(),
     };
     let json = serde_json::to_string_pretty(&file).map_err(|e| ierrp("err_tools.could_not_serialize", &[("detail", &e.to_string())]))?;
     let mut tmp_name = path.as_os_str().to_os_string();
@@ -432,6 +440,9 @@ pub fn remove_named_tool_from(settings: &mut ToolSettings, id: &str) {
     if settings.active_commit_tool_id.as_deref() == Some(id) {
         settings.active_commit_tool_id = None;
     }
+    if settings.active_editor_tool_id.as_deref() == Some(id) {
+        settings.active_editor_tool_id = None;
+    }
 }
 
 /// Set (or, with `id: None`, clear) the active tool for `kind`. A non-`None`
@@ -447,6 +458,7 @@ pub fn set_active_tool_in(settings: &mut ToolSettings, kind: ToolKind, id: Optio
         ToolKind::Diff => settings.active_diff_tool_id = id,
         ToolKind::Merge => settings.active_merge_tool_id = id,
         ToolKind::Commit => settings.active_commit_tool_id = id,
+        ToolKind::Editor => settings.active_editor_tool_id = id,
     }
     Ok(())
 }
@@ -457,6 +469,7 @@ fn kind_label(kind: ToolKind) -> &'static str {
         ToolKind::Diff => "diff",
         ToolKind::Merge => "merge",
         ToolKind::Commit => "commit",
+        ToolKind::Editor => "editor",
     }
 }
 
@@ -469,6 +482,7 @@ fn active_named_tool(settings: &ToolSettings, kind: ToolKind) -> Option<&NamedTo
         ToolKind::Diff => settings.active_diff_tool_id.as_deref(),
         ToolKind::Merge => settings.active_merge_tool_id.as_deref(),
         ToolKind::Commit => settings.active_commit_tool_id.as_deref(),
+        ToolKind::Editor => settings.active_editor_tool_id.as_deref(),
     }?;
     settings.tools.iter().find(|t| t.kind == kind && t.id == active_id)
 }
@@ -545,6 +559,33 @@ pub fn resolve_commit_command(settings: &ToolSettings) -> Option<String> {
         .map(|t| t.cmd.clone())
         .or_else(|| settings.commit_msg_command.clone())
         .filter(|c| !c.trim().is_empty())
+}
+
+/// The active Editor tool's command, if one is selected and non-blank.
+pub fn resolve_editor_command(settings: &ToolSettings) -> Option<String> {
+    active_named_tool(settings, ToolKind::Editor).map(|t| t.cmd.clone()).filter(|c| !c.trim().is_empty())
+}
+
+/// Quote `dir` for the shell the command runs under (`sh -c` on unix, `cmd /C`
+/// on Windows — the same shells `run_commit_msg_command` uses).
+fn shell_quote_path(dir: &Path) -> String {
+    let d = dir.to_string_lossy();
+    if cfg!(windows) {
+        format!("\"{d}\"")
+    } else {
+        format!("'{}'", d.replace('\'', r"'\''"))
+    }
+}
+
+/// Substitute every `{path}` in `cmd` with the shell-quoted `dir`; a command
+/// with no placeholder gets the quoted dir appended.
+pub fn build_editor_command(cmd: &str, dir: &Path) -> String {
+    let q = shell_quote_path(dir);
+    if cmd.contains("{path}") {
+        cmd.replace("{path}", &q)
+    } else {
+        format!("{} {q}", cmd.trim_end())
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1366,6 +1407,74 @@ mod tests {
         let spaced =
             build_ollama_command(&OllamaExe::At(PathBuf::from(r"C:\Program Files\Ollama\ollama.exe")), "qwen2.5:7b");
         assert!(spaced.contains(r#"| "C:\Program Files\Ollama\ollama.exe" run qwen2.5:7b "#));
+    }
+
+    #[test]
+    fn resolve_editor_command_uses_active_editor_tool() {
+        let mut s = ToolSettings::default();
+        assert_eq!(resolve_editor_command(&s), None);
+        upsert_named_tool(&mut s, NamedTool { id: "code".into(), name: "VS Code".into(), kind: ToolKind::Editor, cmd: "code {path}".into() }).unwrap();
+        assert_eq!(resolve_editor_command(&s), None, "no active selection");
+        set_active_tool_in(&mut s, ToolKind::Editor, Some("code".into())).unwrap();
+        assert_eq!(resolve_editor_command(&s).as_deref(), Some("code {path}"));
+        // A blank command resolves to None.
+        s.tools[0].cmd = "  ".into();
+        assert_eq!(resolve_editor_command(&s), None);
+        // Removing the tool clears the active id.
+        s.tools[0].cmd = "code {path}".into();
+        remove_named_tool_from(&mut s, "code");
+        assert!(s.active_editor_tool_id.is_none());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn build_editor_command_quotes_path_with_spaces() {
+        assert_eq!(build_editor_command("code {path}", Path::new("/tmp/a b")), "code '/tmp/a b'");
+        assert_eq!(build_editor_command("ed {path} {path}", Path::new("/tmp/it's")), r"ed '/tmp/it'\''s' '/tmp/it'\''s'");
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn build_editor_command_quotes_path_with_spaces() {
+        assert_eq!(build_editor_command("code {path}", Path::new(r"C:\a b")), r#"code "C:\a b""#);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn build_editor_command_appends_when_no_placeholder() {
+        assert_eq!(build_editor_command("zed", Path::new("/tmp/x")), "zed '/tmp/x'");
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn build_editor_command_appends_when_no_placeholder() {
+        assert_eq!(build_editor_command("zed", Path::new(r"C:\x")), r#"zed "C:\x""#);
+    }
+
+    #[test]
+    fn settings_roundtrip_keeps_active_editor() {
+        let dir = temp_dir("editor-roundtrip");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE_NAME);
+        let mut s = ToolSettings::default();
+        upsert_named_tool(&mut s, NamedTool { id: "code".into(), name: "VS Code".into(), kind: ToolKind::Editor, cmd: "code {path}".into() }).unwrap();
+        set_active_tool_in(&mut s, ToolKind::Editor, Some("code".into())).unwrap();
+        save_to(&path, &s).unwrap();
+        let loaded = load_from(&path).unwrap();
+        assert_eq!(loaded.active_editor_tool_id.as_deref(), Some("code"));
+        assert_eq!(loaded.tools[0].kind, ToolKind::Editor);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn v1_file_without_editor_field_loads_none() {
+        let dir = temp_dir("editor-v1");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE_NAME);
+        std::fs::write(&path, r#"{"version":1,"diff_tool":null,"merge_tool":null,"commit_msg_command":null}"#).unwrap();
+        let loaded = load_from(&path).unwrap();
+        assert!(loaded.active_editor_tool_id.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn temp_dir(tag: &str) -> PathBuf {
