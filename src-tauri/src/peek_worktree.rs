@@ -231,6 +231,12 @@ fn code_on_path() -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
 }
 
+/// The raw `cmd` argument line: `/S` makes cmd strip exactly the outer quotes.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn windows_cmdline(line: &str) -> String {
+    format!("/S /C \"{line}\"")
+}
+
 fn spawn_failed(e: &std::io::Error) -> String {
     ierrp("err_repo.peek_editor_launch_failed", &[("detail", &e.to_string())])
 }
@@ -257,11 +263,16 @@ pub async fn open_branch_as_project(app: AppHandle<Wry>, path: String, branch: S
         Launcher::Shell(cmd) => {
             let line = build_editor_command(&cmd, &dir);
             // Known limitation: on Windows `cmd /C` still expands %VAR% inside the quoted path.
-            let mut c = if cfg!(windows) {
+            #[cfg(windows)]
+            let mut c = {
+                // Raw cmd line, not `.arg` (std would backslash-escape the quoted path): see plugin_exec.rs.
+                use std::os::windows::process::CommandExt;
                 let mut c = std::process::Command::new("cmd");
-                c.arg("/C").arg(line);
+                c.raw_arg(windows_cmdline(&line));
                 c
-            } else {
+            };
+            #[cfg(not(windows))]
+            let mut c = {
                 let mut c = std::process::Command::new("sh");
                 c.arg("-c").arg(line);
                 c
@@ -309,6 +320,11 @@ mod tests {
         assert_eq!(pick_launcher(Some("zed".into()), true), Launcher::Shell("zed".into()));
         assert_eq!(pick_launcher(None, true), Launcher::Code);
         assert_eq!(pick_launcher(None, false), Launcher::System);
+    }
+
+    #[test]
+    fn windows_cmdline_wraps_the_line_for_cmd_s_c() {
+        assert_eq!(windows_cmdline(r#"code "C:\a b""#), r#"/S /C "code "C:\a b"""#);
     }
 
     #[test]
