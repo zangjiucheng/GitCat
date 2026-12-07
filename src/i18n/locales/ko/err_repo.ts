@@ -46,6 +46,7 @@ export default {
   branch_file_open_failed: "{path}을(를) 외부 앱으로 열지 못했어요: {detail}",
   peek_worktree_failed: "브랜치를 프로젝트로 열지 못했어요: {detail}",
   peek_worktree_wsl_unsupported: "WSL 저장소의 브랜치를 프로젝트로 여는 기능은 아직 지원하지 않아요.",
+  peek_editor_launch_failed: "편집기에서 프로젝트를 열지 못했어요: {detail}",
 
   // cli_shim.rs — `gitcat` 명령을 PATH에 설치
   cli_unsupported_platform: "앱에서 gitcat 명령을 설치하는 기능은 이 플랫폼에서 아직 지원하지 않아요.",

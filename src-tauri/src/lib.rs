@@ -127,6 +127,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
         branch_peek::list_branch_tree,
         branch_peek::read_branch_file,
         branch_peek::open_branch_file_externally,
+        peek_worktree::open_branch_as_project,
+        peek_worktree::list_peek_worktrees,
+        peek_worktree::remove_peek_worktrees,
         // Tags: create/delete/push
         git_tag::create_tag,
         git_tag::delete_tag,

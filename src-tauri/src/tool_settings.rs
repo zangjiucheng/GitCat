@@ -249,7 +249,7 @@ struct SettingsFile {
 // Persistence (mirrors repo_registry.rs's shape line-for-line)
 // ---------------------------------------------------------------------------
 
-fn settings_path(app: &AppHandle<Wry>) -> Result<PathBuf, String> {
+pub(crate) fn settings_path(app: &AppHandle<Wry>) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_config_dir()

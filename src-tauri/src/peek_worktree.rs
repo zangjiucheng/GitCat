@@ -10,9 +10,12 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
+use tauri::{AppHandle, Wry};
+use tauri_plugin_opener::OpenerExt;
 
 use crate::branch_peek::peek_dir;
 use crate::i18n_err::ierrp;
+use crate::tool_settings::{build_editor_command, load_from, resolve_editor_command, settings_path};
 use crate::procutil::{git_timeout, run_with, RunOptions};
 use crate::safety::GitOut;
 
@@ -189,9 +192,124 @@ pub fn remove_peek_worktrees_inner(repo: &str) -> Result<usize, String> {
     Ok(removed)
 }
 
+/// How a project dir gets opened, picked by [`pick_launcher`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum Launcher {
+    Shell(String),
+    Code,
+    System,
+}
+
+/// Which launcher actually ran (reported to the UI).
+#[derive(Serialize, specta::Type, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum OpenedWith {
+    Editor,
+    Code,
+    System,
+}
+
+#[derive(Serialize, specta::Type, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedProject {
+    pub path: String,
+    pub stale: bool,
+    pub opened_with: OpenedWith,
+}
+
+/// Configured editor first, then `code` on PATH, then the OS default handler.
+pub fn pick_launcher(configured: Option<String>, code_on_path: bool) -> Launcher {
+    match configured {
+        Some(cmd) => Launcher::Shell(cmd),
+        None if code_on_path => Launcher::Code,
+        None => Launcher::System,
+    }
+}
+
+fn code_on_path() -> bool {
+    let name = if cfg!(windows) { "code.cmd" } else { "code" };
+    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
+}
+
+fn spawn_failed(e: &std::io::Error) -> String {
+    ierrp("err_repo.peek_editor_launch_failed", &[("detail", &e.to_string())])
+}
+
+/// Spawn detached (never waited on) with no console window on Windows.
+fn spawn_detached(mut c: std::process::Command) -> Result<(), String> {
+    use crate::procutil::NoConsoleWindowExt as _;
+    c.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .no_console_window();
+    c.spawn().map(drop).map_err(|e| spawn_failed(&e))
+}
+
+/// Check `branch` out into its temp worktree, then open that dir.
+/// JS: `commands.openBranchAsProject(path, branch)`.
+#[tauri::command]
+#[specta::specta]
+pub async fn open_branch_as_project(app: AppHandle<Wry>, path: String, branch: String) -> Result<OpenedProject, String> {
+    let wt = crate::blocking::run_blocking(move || open_branch_worktree_inner(&path, &branch)).await?;
+    let configured = resolve_editor_command(&load_from(&settings_path(&app)?)?);
+    let dir = PathBuf::from(&wt.path);
+    let opened_with = match pick_launcher(configured, code_on_path()) {
+        Launcher::Shell(cmd) => {
+            let line = build_editor_command(&cmd, &dir);
+            // Known limitation: on Windows `cmd /C` still expands %VAR% inside the quoted path.
+            let mut c = if cfg!(windows) {
+                let mut c = std::process::Command::new("cmd");
+                c.arg("/C").arg(line);
+                c
+            } else {
+                let mut c = std::process::Command::new("sh");
+                c.arg("-c").arg(line);
+                c
+            };
+            c.current_dir(&dir);
+            spawn_detached(c)?;
+            OpenedWith::Editor
+        }
+        Launcher::Code => {
+            let mut c = std::process::Command::new(if cfg!(windows) { "code.cmd" } else { "code" });
+            c.arg(&dir);
+            spawn_detached(c)?;
+            OpenedWith::Code
+        }
+        Launcher::System => {
+            app.opener()
+                .open_path(wt.path.clone(), None::<&str>)
+                .map_err(|e| ierrp("err_repo.peek_editor_launch_failed", &[("detail", &e.to_string())]))?;
+            OpenedWith::System
+        }
+    };
+    Ok(OpenedProject { path: wt.path, stale: wt.stale, opened_with })
+}
+
+/// JS: `commands.listPeekWorktrees(path)`.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_peek_worktrees(path: String) -> Result<Vec<PeekWorktreeInfo>, String> {
+    crate::blocking::run_blocking(move || list_peek_worktrees_inner(&path)).await
+}
+
+/// JS: `commands.removePeekWorktrees(path)`.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_peek_worktrees(path: String) -> Result<usize, String> {
+    crate::blocking::run_blocking(move || remove_peek_worktrees_inner(&path)).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pick_launcher_prefers_configured_then_code_then_system() {
+        assert_eq!(pick_launcher(Some("zed".into()), true), Launcher::Shell("zed".into()));
+        assert_eq!(pick_launcher(None, true), Launcher::Code);
+        assert_eq!(pick_launcher(None, false), Launcher::System);
+    }
 
     #[test]
     fn wsl_repos_are_refused_before_any_git_runs() {
