@@ -217,3 +217,23 @@ fn remove_reports_failures_but_still_removes_the_rest() {
     assert!(err.contains(&stuck.path), "{err}");
     assert!(!Path::new(&fine.path).exists(), "the removable worktree still went");
 }
+
+#[test]
+fn a_commit_made_inside_the_worktree_is_kept_on_reopen_and_listed_dirty() {
+    let repo = peek_repo("peekwt_commit");
+    let _c = Cleanup(repo.path());
+    let first = open_branch_worktree_inner(&repo.path(), "feature").unwrap();
+    let wt = Path::new(&first.path);
+    write(wt, "mine.txt", b"mine\n");
+    git_in(wt, &["add", "-A"]);
+    git_in(wt, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--no-verify", "-m", "mine"]);
+    let mine = git_in(wt, &["rev-parse", "HEAD"]);
+
+    let listed = list_peek_worktrees_inner(&repo.path()).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].dirty, "a worktree with an unreferenced commit must count as dirty");
+
+    let second = open_branch_worktree_inner(&repo.path(), "feature").unwrap();
+    assert!(second.stale);
+    assert_eq!(git_in(wt, &["rev-parse", "HEAD"]), mine);
+}

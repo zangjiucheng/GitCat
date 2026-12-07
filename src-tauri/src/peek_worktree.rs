@@ -98,8 +98,16 @@ fn canon(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
-fn is_dirty(dir: &str) -> Result<bool, String> {
-    Ok(!git_ok(dir, &["status", "--porcelain"])?.stdout.is_empty())
+/// Local work that removing or moving the worktree would lose: uncommitted
+/// edits, or commits made inside it that no branch/remote/tag reaches (a
+/// detached HEAD's commits survive only in its own reflog, which `worktree
+/// remove` drops). After a force-push the old copy also reads as local work;
+/// that costs one extra confirm and is accepted.
+fn has_local_work(dir: &str) -> Result<bool, String> {
+    if !git_ok(dir, &["status", "--porcelain"])?.stdout.is_empty() {
+        return Ok(true);
+    }
+    Ok(!git_ok(dir, &["rev-list", "-1", "HEAD", "--not", "--branches", "--remotes", "--tags"])?.stdout.is_empty())
 }
 
 pub fn open_branch_worktree_inner(repo: &str, branch: &str) -> Result<PeekWorktree, String> {
@@ -112,7 +120,7 @@ pub fn open_branch_worktree_inner(repo: &str, branch: &str) -> Result<PeekWorktr
     let registered = registered_worktrees(repo)?.iter().any(|p| canon(p) == canon(&dir));
 
     if registered {
-        if is_dirty(&dir_str)? {
+        if has_local_work(&dir_str)? {
             return Ok(PeekWorktree { path: dir_str, stale: true });
         }
         git_ok(&dir_str, &["checkout", "-q", "--detach", branch, "--"])?;
@@ -142,7 +150,7 @@ pub fn list_peek_worktrees_inner(repo: &str) -> Result<Vec<PeekWorktreeInfo>, St
             let path = p.to_string_lossy().into_owned();
             // A worktree git can't even status (e.g. its .git file is gone) counts
             // as dirty: that forces the confirm path instead of hiding it.
-            let dirty = is_dirty(&path).unwrap_or(true);
+            let dirty = has_local_work(&path).unwrap_or(true);
             out.push(PeekWorktreeInfo { path, dirty });
         }
     }
@@ -241,14 +249,46 @@ fn spawn_failed(e: &std::io::Error) -> String {
     ierrp("err_repo.peek_editor_launch_failed", &[("detail", &e.to_string())])
 }
 
-/// Spawn detached (never waited on) with no console window on Windows.
+/// Poll the child for up to `window`. `Err(code)` = it already exited non-zero
+/// (`-1` when killed by a signal); `Ok` = exited 0, or still running (the
+/// normal case for a GUI editor that stays attached).
+fn wait_for_early_failure(child: &mut std::process::Child, window: std::time::Duration) -> Result<(), i32> {
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return if status.success() { Ok(()) } else { Err(status.code().unwrap_or(-1)) },
+            Ok(None) => {}
+            Err(_) => return Ok(()),
+        }
+        if start.elapsed() >= window {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+const LAUNCH_WINDOW: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Spawn with no console window on Windows and watch it briefly: an early
+/// non-zero exit (e.g. 127, editor not found) is an error. A child still
+/// running afterwards is reaped by a detached thread. Blocks up to the window,
+/// so call from a blocking context.
 fn spawn_detached(mut c: std::process::Command) -> Result<(), String> {
     use crate::procutil::NoConsoleWindowExt as _;
     c.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .no_console_window();
-    c.spawn().map(drop).map_err(|e| spawn_failed(&e))
+    let mut child = c.spawn().map_err(|e| spawn_failed(&e))?;
+    match wait_for_early_failure(&mut child, LAUNCH_WINDOW) {
+        Err(code) => Err(ierrp("err_repo.peek_editor_launch_failed", &[("detail", &format!("exit code {code}"))])),
+        Ok(()) => {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            Ok(())
+        }
+    }
 }
 
 /// Check `branch` out into its temp worktree, then open that dir.
@@ -262,29 +302,36 @@ pub async fn open_branch_as_project(app: AppHandle<Wry>, path: String, branch: S
     let opened_with = match pick_launcher(configured, code_on_path()) {
         Launcher::Shell(cmd) => {
             let line = build_editor_command(&cmd, &dir);
-            // Known limitation: on Windows `cmd /C` still expands %VAR% inside the quoted path.
-            #[cfg(windows)]
-            let mut c = {
-                // Raw cmd line, not `.arg` (std would backslash-escape the quoted path): see plugin_exec.rs.
-                use std::os::windows::process::CommandExt;
-                let mut c = std::process::Command::new("cmd");
-                c.raw_arg(windows_cmdline(&line));
-                c
-            };
-            #[cfg(not(windows))]
-            let mut c = {
-                let mut c = std::process::Command::new("sh");
-                c.arg("-c").arg(line);
-                c
-            };
-            c.current_dir(&dir);
-            spawn_detached(c)?;
+            // The spawn plus its short early-exit watch must not block the async runtime.
+            crate::blocking::run_blocking(move || {
+                // Known limitation: on Windows `cmd /C` still expands %VAR% inside the quoted path.
+                #[cfg(windows)]
+                let mut c = {
+                    // Raw cmd line, not `.arg` (std would backslash-escape the quoted path): see plugin_exec.rs.
+                    use std::os::windows::process::CommandExt;
+                    let mut c = std::process::Command::new("cmd");
+                    c.raw_arg(windows_cmdline(&line));
+                    c
+                };
+                #[cfg(not(windows))]
+                let mut c = {
+                    let mut c = std::process::Command::new("sh");
+                    c.arg("-c").arg(line);
+                    c
+                };
+                c.current_dir(&dir);
+                spawn_detached(c)
+            })
+            .await?;
             OpenedWith::Editor
         }
         Launcher::Code => {
-            let mut c = std::process::Command::new(if cfg!(windows) { "code.cmd" } else { "code" });
-            c.arg(&dir);
-            spawn_detached(c)?;
+            crate::blocking::run_blocking(move || {
+                let mut c = std::process::Command::new(if cfg!(windows) { "code.cmd" } else { "code" });
+                c.arg(&dir);
+                spawn_detached(c)
+            })
+            .await?;
             OpenedWith::Code
         }
         Launcher::System => {
@@ -320,6 +367,36 @@ mod tests {
         assert_eq!(pick_launcher(Some("zed".into()), true), Launcher::Shell("zed".into()));
         assert_eq!(pick_launcher(None, true), Launcher::Code);
         assert_eq!(pick_launcher(None, false), Launcher::System);
+    }
+
+    #[cfg(unix)]
+    fn sh(script: &str) -> std::process::Child {
+        std::process::Command::new("sh").arg("-c").arg(script).spawn().unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn early_nonzero_exit_is_a_failure_with_its_code() {
+        let mut c = sh("exit 127");
+        assert_eq!(wait_for_early_failure(&mut c, std::time::Duration::from_secs(5)), Err(127));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn early_zero_exit_is_success() {
+        let mut c = sh("exit 0");
+        assert_eq!(wait_for_early_failure(&mut c, std::time::Duration::from_secs(5)), Ok(()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn still_running_after_the_window_is_success() {
+        let mut c = sh("sleep 5");
+        let t = std::time::Instant::now();
+        assert_eq!(wait_for_early_failure(&mut c, std::time::Duration::from_millis(200)), Ok(()));
+        assert!(t.elapsed() < std::time::Duration::from_secs(2));
+        let _ = c.kill();
+        let _ = c.wait();
     }
 
     #[test]
