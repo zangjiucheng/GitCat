@@ -275,6 +275,24 @@ describe("filter", () => {
     expect((cmdkCtrl.results[0] as any).subject).toBe("Add rate limiting");
   });
 
+  it("indexes no fold row: no commit entry with an empty sha, and a member oid doesn't match the fold", () => {
+    const members = ["c".repeat(40), "d".repeat(40), "e".repeat(40)];
+    setBackendGraph([
+      { sha: "aaa1111", subject: "zqx tip", an: { n: "Dev" }, refs: [] },
+      { sha: "", subject: "", an: { n: "Dev" }, refs: [], fold: { count: 3, members, oldest: 1, newest: 2 } },
+      { sha: "bbb2222", subject: "zqx base", an: { n: "Dev" }, refs: [] },
+    ]);
+    (bridge as any).BACKEND.oids = ["a".repeat(40), members[0], "b".repeat(40)];
+    cmdkCtrl.show();
+    // "dev" is in every row's haystack (the author), the fold row's included.
+    cmdkCtrl.filter("dev");
+    const commits = cmdkCtrl.results.filter((r: any) => r.type === "commit");
+    expect(commits.map((r: any) => r.row)).toEqual([0, 2]);
+    expect(commits.some((r: any) => r.sha === "")).toBe(false);
+    cmdkCtrl.filter(members[0]);
+    expect(cmdkCtrl.results.filter((r: any) => r.type === "commit")).toEqual([]);
+  });
+
   it("matches a ref by name", () => {
     setBackendGraph([{ sha: "aaa1111", subject: "Add feature", an: { n: "Dev" }, refs: [{ n: "main", t: "head" }] }]);
     cmdkCtrl.show();

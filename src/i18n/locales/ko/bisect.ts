@@ -43,4 +43,5 @@ export default {
   warn_reset_failed: "Bisect 리셋에 실패했어요 — {reason}",
   reset_detached: "HEAD가 아직 분리되어 있어요. 작업 트리를 정리한 뒤 다시 시도해주세요.",
   say_ended_restored: "Bisect가 끝났어요 — HEAD가 브랜치로 복원됐어요.",
+  fold_row: "이 행은 접힌 커밋 묶음이에요 — 펼친 뒤 커밋 하나를 골라 표시해주세요.",
 };

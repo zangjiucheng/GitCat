@@ -43,4 +43,5 @@ export default {
   warn_reset_failed: "bisect 重置失败 — {reason}",
   reset_detached: "HEAD 仍处于分离状态;请清理工作区后重试。",
   say_ended_restored: "bisect 已结束 — HEAD 已恢复到你的分支。",
+  fold_row: "这一行是折叠起来的一串提交 —— 请先展开,再标记其中某一个提交。",
 };

@@ -90,4 +90,9 @@ export default {
   parent_blame_failed: "삭제된 파일을 Blame하려고 했지만 부모 커밋을 확인하지 못했어요.",
   parent_history_failed: "삭제된 파일의 히스토리를 표시하려고 했지만 부모 커밋을 확인하지 못했어요.",
   parent_resolve_failed: "부모 커밋을 확인하지 못했어요 — {e}",
+  // 집중 모드의 접힌 행: 커밋 묶음을 그래프의 한 행으로 보여줘요.
+  fold_title: "커밋 {n}개 접힘",
+  fold_range: "{from} – {to}",
+  fold_hint: "브랜치나 태그가 가리키지 않는 연속된 커밋이에요. 펼치면 하나씩 볼 수 있어요.",
+  fold_expand: "펼치기",
 };

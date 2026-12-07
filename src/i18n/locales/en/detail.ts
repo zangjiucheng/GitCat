@@ -91,4 +91,9 @@ export default {
   parent_blame_failed: "Couldn't resolve the parent commit to blame a deleted file.",
   parent_history_failed: "Couldn't resolve the parent commit to show history for a deleted file.",
   parent_resolve_failed: "Couldn't resolve the parent commit — {e}",
+  // Focus mode's fold row: a run of commits shown as one graph row.
+  fold_title: "{n} commits folded",
+  fold_range: "{from} – {to}",
+  fold_hint: "A straight run of commits no branch or tag points at. Expand it to see each one.",
+  fold_expand: "Expand",
 };

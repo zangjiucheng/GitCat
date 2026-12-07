@@ -31,6 +31,7 @@ import * as bridge from "../../legacy/bridge";
 import { bisectCtrl } from "../bisect/bisect.svelte.ts";
 import { IN_TAURI } from "../../ipc/env";
 import type { BisectStatus } from "../../ipc/bindings";
+import { t } from "@/i18n/i18n.svelte.ts";
 
 function esc(s: unknown): string {
   return String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c] as string);
@@ -134,6 +135,12 @@ class BisectDrawerState {
       bridge.tama.say("Pick a commit in the graph first, then mark it " + term + ".");
       return;
     }
+    // A focus-mode fold row is a run of commits with no sha of its own — it
+    // can't be good or bad, and as an endpoint it would hand git an empty sha.
+    if (bridge.isFoldRow(r)) {
+      bridge.tama.warn(t("bisect.fold_row"));
+      return;
+    }
     if (term === "good") {
       this.good = r;
       if (this.bad === r) this.bad = null;
@@ -173,6 +180,12 @@ class BisectDrawerState {
       bridge.tama.say("Select a known-good commit and press Mark good, then Start bisect.");
       return;
     }
+    // Marks are row indices, and a reload (expand / collapse all) can move a
+    // fold row under one. Its sha is "", which git would reject anyway.
+    if (bridge.isFoldRow(goodR) || bridge.isFoldRow(badR)) {
+      bridge.tama.warn(t("bisect.fold_row"));
+      return;
+    }
     const BACKEND: any = bridge.BACKEND;
     const goodSha = BACKEND && BACKEND.rows[goodR] ? BACKEND.rows[goodR].sha : bridge.hhex(goodR);
     const badSha = BACKEND && BACKEND.rows[badR] ? BACKEND.rows[badR].sha : bridge.hhex(badR);
@@ -199,7 +212,8 @@ class BisectDrawerState {
     const BACKEND: any = bridge.BACKEND;
     if (!sha || !BACKEND || !BACKEND.rows) return -1;
     const s = String(sha);
-    return BACKEND.rows.findIndex((r: any) => r.sha === s || s.startsWith(r.sha) || r.sha.startsWith(s));
+    // `r.sha &&` skips fold rows: their sha is "", and every sha starts with "".
+    return BACKEND.rows.findIndex((r: any) => r.sha && (r.sha === s || s.startsWith(r.sha) || r.sha.startsWith(s)));
   }
 
   syncBisectMarks(st: BisectStatus | null) {

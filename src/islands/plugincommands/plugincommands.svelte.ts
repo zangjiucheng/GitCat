@@ -359,15 +359,17 @@ class PluginCommandsState {
   // The currently-selected commit's sha, read from the same canvas state the
   // graph itself draws from (bridge.state.selectedRow -> bridge.BACKEND.rows).
   // Null when nothing (or the pinned "Uncommitted changes" row, -2) is
-  // selected, or the row has no backing commit yet.
+  // selected, the row has no backing commit yet, or it is a focus-mode fold
+  // row (a run of commits, not one — its sha is "").
   private selectedSha(): string | null {
     try {
       const st = bridge.state as unknown as { selectedRow: number } | null;
       const row = st ? st.selectedRow : -1;
       if (row == null || row < 0) return null;
-      const backend = bridge.BACKEND as unknown as { rows: Array<{ sha?: string }> } | null;
+      const backend = bridge.BACKEND as unknown as { rows: Array<{ sha?: string; fold?: unknown }> } | null;
       const m = backend && backend.rows ? backend.rows[row] : null;
-      return (m && m.sha) || null;
+      if (!m || m.fold) return null;
+      return m.sha || null;
     } catch {
       return null;
     }

@@ -16,7 +16,7 @@ import { BranchTrace } from "./branchtrace.ts";
 import { displayChips } from "./reforder.ts";
 import { shouldOfferStashUndo } from "./undoflow.ts";
 import { LruCache } from "./graphcache.ts";
-import { FoldIndex, expandedFor, addExpanded, clearExpanded, mustFullReload, jumpPlan } from "./folds.ts";
+import { FoldIndex, expandedFor, addExpanded, clearExpanded, mustFullReload, jumpPlan, foldRange } from "./folds.ts";
 import { clampResize, dragCeiling } from "./resize.ts";
 import { dashboardCtrl } from "../islands/dashboard/dashboard.svelte.ts";
 import { repoTabsCtrl } from "../islands/repotabs/repotabs.svelte.ts";
@@ -477,6 +477,29 @@ function setRenderDpr(d){ if(Math.abs(d-view.renderDpr)<0.01) return;
 /* ============================================================
    4) DRAW — virtualised pass. Offscreen rows are never touched.
    ============================================================ */
+// Is there a lane-`lane` segment in gap `g` (between rows g and g+1) ending at
+// its `end` ("top" = leaves row g, "bot" = enters row g+1)? Lets a fold row
+// dash only the halves of its lane that really carry a line (a run ending at
+// a root has nothing below it).
+function laneEdgeAt(g,lane,end){
+  if(g<0||g>=G.N-1) return false;
+  const a=end==="top"?G.gapTop:G.gapBot;
+  for(let k=G.gapStart[g];k<G.gapStart[g+1];k++) if(a[k]===lane) return true;
+  return false;
+}
+// A fold row's mark, in place of the commit dot: a small rounded pill on the
+// lane with "⋯" in it, outlined in the lane colour. `ring` = the selection /
+// hover outline colour, or null.
+function drawFoldPill(x,y,dotR,col,ring){
+  const h=dotR*2+2, w=h+dotR*1.6, r=h/2;
+  const pill=(pad)=>{ ctx.beginPath(); if(ctx.roundRect) ctx.roundRect(x-w/2-pad,y-h/2-pad,w+2*pad,h+2*pad,r+pad); else ctx.rect(x-w/2-pad,y-h/2-pad,w+2*pad,h+2*pad); };
+  pill(0); ctx.fillStyle=theme.bg; ctx.fill(); ctx.lineWidth=1.5; ctx.strokeStyle=col; ctx.stroke();
+  if(ring){ pill(2.6); ctx.strokeStyle=ring; ctx.lineWidth=ring===theme.text?1.6:1; ctx.stroke(); }
+  ctx.fillStyle=col; ctx.textAlign="center"; ctx.font=Math.round(h*0.9)+"px "+FONT_UI;
+  ctx.fillText("⋯",x,y); ctx.textAlign="left";
+}
+// The {n, from, to} a fold row's label and hover tip interpolate.
+function foldParams(f){ return {n:f.count.toLocaleString(), ...foldRange(f, locale())}; }
 // Render the SCROLLABLE graph content into the offscreen buffer `oc`. NOT the
 // pinned header or the scrollbars — those are per-frame overlays (present()).
 // `ctx` is swapped to octx for the duration (restored in finally) so all the
@@ -580,6 +603,23 @@ function renderContent(st, rowLo, rowHi, strip){
   }
   ctx.lineWidth=Math.max(1.7,1.9*layout.zoom); ctx.lineJoin="round"; ctx.lineCap="round";
   for(let c=0;c<NCOL;c++){const p=edgePaths[c];if(p){ctx.strokeStyle=LANE_COLORS[c];ctx.stroke(p);}}
+  // Fold rows (focus mode) stand for a RUN of commits, so their lane runs
+  // dashed through the row. The solid edges above were stroked into and out of
+  // the row's centre; paint the channel back over the lane inside the row
+  // (bg + the channel's own wash, + the bisect band's, i.e. exactly what was
+  // under it), then dash it — only the halves that really have a line.
+  for(let r=first;r<=last;r++){ const f=foldAt(r); if(!f) continue;
+    const lane=G.commitLane[r], x=laneX(lane), top=r*rowH-st+bh, ew=ctx.lineWidth+2;
+    ctx.fillStyle=theme.bg; ctx.fillRect(x-ew/2,top,ew,rowH);
+    ctx.fillStyle="#000"; ctx.globalAlpha=GRAPH_CHANNEL_ALPHA; ctx.fillRect(x-ew/2,top,ew,rowH);
+    if(B&&r>B.lo&&r<B.hi&&!bisectDrawerCtrl.skips.has(r)){ ctx.fillStyle=theme.warning; ctx.globalAlpha=0.12; ctx.fillRect(x-ew/2,top,ew,rowH); }
+    ctx.globalAlpha=1;
+    const up=laneEdgeAt(r-1,lane,"bot"), dn=laneEdgeAt(r,lane,"top");
+    if(!up&&!dn) continue;
+    ctx.setLineDash([3,3]); ctx.strokeStyle=LANE_COLORS[G.commitColor[r]];
+    ctx.beginPath(); ctx.moveTo(x,up?top:top+rowH*0.5); ctx.lineTo(x,dn?top+rowH:top+rowH*0.5); ctx.stroke();
+    ctx.setLineDash([]);
+  }
 
   // Branch-colour tags — a colour band that starts at THIS row's node (its commit
   // dot) and runs RIGHTWARD to the message edge (tx), NOT the full graph width;
@@ -652,11 +692,15 @@ function renderContent(st, rowLo, rowHi, strip){
     // row-level half of the "you are here" cue (the dot ring below is the other).
     if(r===headRow){ ctx.fillStyle=theme.accent; ctx.fillRect(0,r*rowH-st+bh,4,rowH); }
     ctx.globalAlpha=dim?0.4:1;
+    const fold=foldAt(r);
+    if(fold){ drawFoldPill(x,y,dotR,col,r===state.selectedRow?theme.text:r===state.hoverRow?theme.muted:null); }
+    else{
     ctx.beginPath(); ctx.arc(x,y,dotR,0,TAU);
     if(G.isMerge[r]){ctx.fillStyle=theme.bg;ctx.fill();ctx.lineWidth=2;ctx.strokeStyle=col;ctx.stroke();}
     else{ctx.fillStyle=col;ctx.fill();}
     if(r===state.selectedRow){ctx.beginPath();ctx.arc(x,y,dotR+3.2,0,TAU);ctx.strokeStyle=theme.text;ctx.lineWidth=1.6;ctx.stroke();}
     else if(r===state.hoverRow){ctx.beginPath();ctx.arc(x,y,dotR+2.6,0,TAU);ctx.strokeStyle=theme.muted;ctx.lineWidth=1;ctx.stroke();}
+    }
     if(bisectDrawerCtrl.cur!=null&&r===bisectDrawerCtrl.cur&&r!==state.selectedRow){ctx.beginPath();ctx.arc(x,y,dotR+3.4,0,TAU);ctx.strokeStyle=theme.accent;ctx.lineWidth=2;ctx.stroke();}
     // HEAD (current position) — a bold accent ring + soft glow around its dot, so
     // "where am I" pops even in a busy graph. Drawn last so it sits over the other
@@ -702,7 +746,14 @@ function renderContent(st, rowLo, rowHi, strip){
       cx=drawGutterChips(r,cx,chipBounds.xLimit,y,col,chipBounds.gap);
       if(cx>cx0) cx+=MSG_TEXT_PAD;
     }
-    if(rowH>=15){
+    if(fold&&rowH>=15){
+      // No subject, sha or author of its own — one muted line: how many, when.
+      ctx.font=FONT_MSG; ctx.fillStyle=theme.muted; ctx.textAlign="left";
+      let s=t("graph.fold_label",foldParams(fold)); const maxw=W-cx-AUTHOR_GUTTER;
+      if(ctx.measureText(s).width>maxw) s=fitEllipsis(s,maxw,4,measureCtx)+"…";
+      ctx.fillText(s,cx,y);
+    }
+    else if(rowH>=15){
       // Reserve room for BOTH the author preview and the sha (AUTHOR_GUTTER
       // below) — previously only the sha itself (96px) was reserved, so
       // adding the author name here without widening this would have let a
@@ -1165,7 +1216,9 @@ function hitTest(mx,my){
   if(row<0||row>=G.N) return null;
   const lane=G.commitLane[row], x=laneX(lane), y=row*rowH+rowH*0.5-state.scrollTop+bh;
   const dx=mx-x, dy=my-y, hitR=layout.dotR+6;
-  return {row,lane,onDot:(dx*dx+dy*dy)<=hitR*hitR,x,y};
+  // A fold row's pill is never "on a dot": onDot is what arms a cherry-pick /
+  // merge drag (and its ancestor prefetch), and a fold has no sha to pick.
+  return {row,lane,onDot:!isFoldRow(row)&&(dx*dx+dy*dy)<=hitR*hitR,x,y};
 }
 function rel(e){const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};}
 
@@ -1185,7 +1238,7 @@ function rel(e){const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e
 // anything. The binding declines on false rather than swallowing the key.
 function openCommitMenuForSelectedRow(){
   const row=state.selectedRow;
-  if(!(row>=0)||!G||row>=G.N) return false;
+  if(!(row>=0)||!G||row>=G.N||isFoldRow(row)) return false; // a fold row is a run, not a commit
   const r=cv.getBoundingClientRect(), rowH=layout.rowH, bh=bandH();
   const y=r.top+bh+(row*rowH)-state.scrollTop+rowH*0.5;
   const x=r.left+laneX(G.commitLane?G.commitLane[row]:0);
@@ -1328,6 +1381,14 @@ function showLabelTip(refs,cx,cy){ const t=$("#graphLabelTip"); if(!t) return;
     t.style.left=(cx+13)+"px"; t.style.top=(cy+15)+"px"; t.style.display="block";
   } else { t.style.display="none"; t.dataset.sig=""; }
 }
+// showLabelTip's one-line sibling (a fold row's hover), same tip element and
+// the same rebuild-only-on-change rule.
+function showTextTip(text,cx,cy){ const tip=$("#graphLabelTip"); if(!tip) return;
+  const sig="text:"+text;
+  if(tip.dataset.sig!==sig){ tip.dataset.sig=sig; tip.textContent="";
+    const line=document.createElement("div"); line.className="rt-row"; line.textContent=text; tip.appendChild(line); }
+  tip.style.left=(cx+13)+"px"; tip.style.top=(cy+15)+"px"; tip.style.display="block";
+}
 // The hovered label's branch history (see BranchTrace): the row whose labels
 // are hovered, traced lazily as draw() asks about visible rows. Every label on a
 // row points at that row's commit, so the row is the whole key. Turning it on
@@ -1405,9 +1466,13 @@ cv.addEventListener("pointermove",(e)=>{
   // the gutter cell in column mode, a chip or its "+N" pill inline — and a
   // pointer cursor there to hint it's clickable (right-click = checkout).
   const lbl = h ? labelAt(p.x, h.row) : null;
-  showLabelTip(lbl, e.clientX, e.clientY);
+  // A fold row (focus mode) has no labels; anywhere on it shows how many
+  // commits it holds and that a click expands them.
+  const fold = h && !lbl ? foldAt(h.row) : null;
+  if(fold) showTextTip(t("graph.fold_tip",foldParams(fold)), e.clientX, e.clientY);
+  else showLabelTip(lbl, e.clientX, e.clientY);
   setBranchHi(lbl ? h.row : -1);
-  cv.style.cursor=dividerAt(p.x)?"col-resize":(lbl?"pointer":(h&&h.onDot?"grab":"default"));
+  cv.style.cursor=dividerAt(p.x)?"col-resize":((lbl||fold)?"pointer":(h&&h.onDot?"grab":"default"));
 });
 function endPointer(e){
   const p=rel(e);
@@ -1419,7 +1484,10 @@ function endPointer(e){
     // pill is a distinct affordance, so it leaves the current selection alone.
     if(!down.moved&&down.hit&&down.hit.row>=0&&overflowPillAt(p.x,down.hit.row)){
       cycleRefs(down.hit.row); down=null; state.pointerActive=false; return; }
-    if(!down.moved&&down.hit){ if(down.hit.row===-2) selectWorkdir(); else select(down.hit.row); }
+    // A click on a fold row expands it in place (select first, so the panel
+    // shows the run while the reload streams; expandFold then hands the
+    // selection to the run's newest commit).
+    if(!down.moved&&down.hit){ if(down.hit.row===-2) selectWorkdir(); else { select(down.hit.row); if(isFoldRow(down.hit.row)) expandFold(down.hit.row); } }
     else if(!down.moved&&!down.hit) deselect();
     else if(state.drag){
       const isMerge=state.drag.op==="merge", t=hitTest(p.x,p.y), tRow=t?t.row:null;
@@ -1465,7 +1533,7 @@ cv.addEventListener("dblclick",(e)=>{
   // be handled before the row<0 guard below, which exists to ignore the other
   // negative sentinels.
   if(hit.row===-2){ selectWorkdir(); workdirCtrl.expandDiff(); return; }
-  if(hit.row<0) return;
+  if(hit.row<0||isFoldRow(hit.row)) return; // a fold row has no diff — its first click already expanded it
   select(hit.row);
   detailCtrl.expandDiff();
 });
@@ -1485,6 +1553,7 @@ cv.addEventListener("contextmenu",(e)=>{
   const p=rel(e), hit=hitTest(p.x,p.y);
   if(!hit||hit.row<0) return;
   const row=hit.row;
+  if(isFoldRow(row)) return; // a run of commits: no commit menu, no refs to manage
   // BEFORE select(row) below retargets it. Right-clicking a row SELECTS it, so
   // by the time the commit menu is opened `state.selectedRow` is already this
   // row — reading the compare anchor (#49) down there compared a commit with
@@ -1547,7 +1616,8 @@ cv.addEventListener("contextmenu",(e)=>{
   // was selected, when the pinned Uncommitted band (-2) was, or when it was
   // this same row — openAt drops an anchor equal to the target on its own as a
   // second guard.
-  const anchor=(prevSelectedRow>=0&&prevSelectedRow!==row)?shaOfRow(prevSelectedRow):null;
+  // A fold row isn't one either: its oid is only its first member's.
+  const anchor=(prevSelectedRow>=0&&prevSelectedRow!==row&&!isFoldRow(prevSelectedRow))?shaOfRow(prevSelectedRow):null;
   commitMenuCtrl.openAt(CUR_REPO, sha, msgOf(row), !!(G&&G.isMerge&&G.isMerge[row]), e.clientX, e.clientY, anchor);
 });
 cv.addEventListener("keydown",(e)=>{
@@ -1620,6 +1690,7 @@ function legalPick(src,tgt){
   if(resolver.busy) return {ok:false,why:"a pick/merge is already in progress"};
   if(tgt===-2) return {ok:false,why:"drop on a commit, not the working tree"};
   if(tgt==null) return {ok:false,why:"drop on a commit"};
+  if(isFoldRow(src)||isFoldRow(tgt)) return {ok:false,why:t("graph.drop_on_fold")}; // no sha to pick or to test ancestry with
   if(tgt===src) return {ok:false,why:"onto itself"};
   // A merge commit IS cherry-pickable now — resolver.startPick asks which
   // parent is the mainline (git's `-m`) before running. (Was rejected here.)
@@ -1633,6 +1704,7 @@ function legalMerge(src,tgt){
   if(resolver.busy) return {ok:false,why:"a pick/merge is already in progress"};
   if(tgt===-2) return {ok:false,why:"drop on a commit, not the working tree"};
   if(tgt==null) return {ok:false,why:"drop on a commit"};
+  if(isFoldRow(src)||isFoldRow(tgt)) return {ok:false,why:t("graph.drop_on_fold")};
   if(tgt===src) return {ok:false,why:"onto itself"};
   if(isAncestorTarget(src,tgt)) return {ok:false,why:"target is an ancestor"};
   return {ok:true,why:"⇄ "+hhex(tgt)};
@@ -2139,7 +2211,10 @@ function expandFold(r){
   pendingAnchor={oid:info.members[0], offset:r*layout.rowH-state.scrollTop, after};
   if(!pendingReselect){
     const sel=state.selectedRow;
-    if(sel>=0 && !isFoldRow(sel) && BACKEND.oids[sel]) pendingReselect={oid:BACKEND.oids[sel], after, center:false};
+    // Expanding the selected fold (click / Enter / the panel's Expand) hands
+    // the selection to the run's newest commit, which lands where the fold was.
+    if(sel===r) pendingReselect={oid:info.members[0], after, center:false};
+    else if(sel>=0 && !isFoldRow(sel) && BACKEND.oids[sel]) pendingReselect={oid:BACKEND.oids[sel], after, center:false};
   }
   void reloadGraph(true, true);
 }

@@ -160,7 +160,7 @@ class RepoSummaryState {
       // own one-shot contract) — this only skips the FORCED pop-open when
       // the user has since engaged with something else; the data stays
       // loaded and ready for whenever they do open the summary themselves.
-      if (this.summary && this.summary.totalCommits > 0 && !detailCtrl.commit) {
+      if (this.summary && this.summary.totalCommits > 0 && !detailCtrl.commit && !detailCtrl.fold) {
         this.open = true;
         this.tamaImg = bridge.TAMA_IMG.curious;
       }

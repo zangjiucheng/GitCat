@@ -22,6 +22,7 @@ vi.mock("../../legacy/bridge", () => ({
   pickRepo: vi.fn(),
   tama: { warn: vi.fn() },
   goToOid: vi.fn(() => true),
+  expandFold: vi.fn(),
 }));
 
 vi.mock("../blame/blame.svelte.ts", () => ({
@@ -108,6 +109,7 @@ function resetDetail() {
   detailCtrl.diffHeader = "";
   detailCtrl.diffRows = [];
   detailCtrl.resolvingDeletedFileFor = null;
+  detailCtrl.fold = null;
   (bridge as any).G = null;
   (bridge as any).BACKEND = null;
   vi.clearAllMocks();
@@ -1067,5 +1069,85 @@ describe("containment", () => {
     vi.mocked(bridge.goToOid).mockReturnValueOnce(false);
     detailCtrl.goToEquivalent();
     expect(bridge.tama.warn).toHaveBeenCalledWith(expect.stringContaining("ccccccc"));
+  });
+});
+
+// Focus mode folds a linear run of commits into ONE graph row (sha === "",
+// row oid === members[0]). It is not a commit: the panel shows a summary of
+// the run and never asks git about it.
+describe("fold rows", () => {
+  const FOLD = {
+    count: 3,
+    members: ["c".repeat(40), "d".repeat(40), "e".repeat(40)],
+    oldest: 1_700_000_000,
+    newest: 1_700_500_000,
+  };
+  const who = { n: "Dev", e: "dev@x.com", t: 0 };
+  function setFoldGraph() {
+    setBackendGraph([
+      { sha: "aaa1111", subject: "tip", an: who, cm: who, refs: [], fold: null },
+      { sha: "", subject: "", an: who, cm: who, refs: [], fold: FOLD },
+    ]);
+    (bridge as any).BACKEND.foldIndex = { rowOfMember: (oid: string) => (FOLD.members.includes(oid) ? 1 : undefined) };
+  }
+
+  it("showFold sets fold and clears commit", () => {
+    setDemoGraph();
+    detailCtrl.select(1);
+    expect(detailCtrl.commit).not.toBeNull();
+
+    detailCtrl.showFold(FOLD);
+
+    expect(detailCtrl.fold).toEqual(FOLD);
+    expect(detailCtrl.commit).toBeNull();
+    expect(detailCtrl.hero).toBeNull();
+  });
+
+  it("selecting a fold row (keyboard move onto it) shows the fold without loading commit detail", () => {
+    mockInTauri = true;
+    setFoldGraph();
+
+    detailCtrl.select(1);
+
+    expect(detailCtrl.fold).toEqual(FOLD);
+    expect(detailCtrl.commit).toBeNull();
+    expect(commands.commitDetail).not.toHaveBeenCalled();
+    expect(commands.commitSignature).not.toHaveBeenCalled();
+    expect(commands.commitContainment).not.toHaveBeenCalled();
+    mockInTauri = false;
+  });
+
+  it("selecting a commit after a fold clears the fold", () => {
+    setFoldGraph();
+    vi.mocked(commands.commitDetail).mockResolvedValue(ok({ fileTree: [], body: "", additions: 0, deletions: 0, filesChanged: 0, truncated: false } as any));
+    detailCtrl.select(1);
+
+    detailCtrl.select(0);
+
+    expect(detailCtrl.fold).toBeNull();
+    expect(detailCtrl.commit?.sha).toBe("aaa1111");
+  });
+
+  it("a streamed batch's showHero does not replace a fold summary", () => {
+    detailCtrl.showFold(FOLD);
+    detailCtrl.showHero(10, 5);
+    expect(detailCtrl.fold).toEqual(FOLD);
+    expect(detailCtrl.hero).toBeNull();
+  });
+
+  it("deselect and showEmpty clear the fold", () => {
+    detailCtrl.showFold(FOLD);
+    detailCtrl.deselect();
+    expect(detailCtrl.fold).toBeNull();
+    detailCtrl.showFold(FOLD);
+    detailCtrl.showEmpty();
+    expect(detailCtrl.fold).toBeNull();
+  });
+
+  it("Expand expands the fold's own row", () => {
+    setFoldGraph();
+    detailCtrl.showFold(FOLD);
+    detailCtrl.expandShownFold();
+    expect(bridge.expandFold).toHaveBeenCalledWith(1);
   });
 });

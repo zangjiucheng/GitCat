@@ -18,6 +18,7 @@ vi.mock("../../legacy/bridge", () => ({
   tama: { set: vi.fn(), say: vi.fn(), warn: vi.fn(), event: vi.fn() },
   hhex: (r: number) => "hex" + r,
   msgOf: (r: number) => "msg" + r,
+  isFoldRow: vi.fn(() => false),
 }));
 
 let mockInTauri = false;
@@ -60,6 +61,7 @@ function resetAll() {
   (bridge as any).BACKEND = null;
   mockInTauri = false;
   vi.clearAllMocks();
+  vi.mocked(bridge.isFoldRow).mockImplementation(() => false);
 }
 
 beforeEach(() => {
@@ -324,5 +326,52 @@ describe("bridge functions (syncBisectMarks / focusBisectCurrent / clearBisectMa
     const st = demoBisectMark("bad") as any;
     expect(bisectDrawerCtrl.bad).toBe(5);
     expect(st).toBeDefined();
+  });
+});
+
+// A focus-mode fold row stands for a run of commits (sha === ""), so it can't
+// be a bisect endpoint and must never be matched as one.
+describe("fold rows", () => {
+  const FOLD = { count: 3, members: ["c".repeat(40), "d".repeat(40), "e".repeat(40)], oldest: 1, newest: 2 };
+
+  it("mark refuses a fold row: no state change, warns", () => {
+    (bridge as any).state.selectedRow = 3;
+    vi.mocked(bridge.isFoldRow).mockImplementation((r: number) => r === 3);
+    bisectDrawerCtrl.good = 1;
+
+    for (const term of ["good", "bad", "skip"] as const) bisectDrawerCtrl.mark(term);
+
+    expect(bisectDrawerCtrl.good).toBe(1);
+    expect(bisectDrawerCtrl.bad).toBeNull();
+    expect(bisectDrawerCtrl.skips.size).toBe(0);
+    expect(bridge.tama.warn).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(bridge.tama.warn).mock.calls[0][0]).toMatch(/fold/i);
+    expect(bridge.tama.say).not.toHaveBeenCalled();
+  });
+
+  it("start refuses when an armed row is now a fold row (rows moved under a reload)", async () => {
+    mockInTauri = true;
+    vi.mocked(bridge.isFoldRow).mockImplementation((r: number) => r === 4);
+    bisectDrawerCtrl.good = 4;
+    bisectDrawerCtrl.bad = 0;
+
+    await bisectDrawerCtrl.start();
+
+    expect(bisectCtrl.start).not.toHaveBeenCalled();
+    expect(bridge.tama.warn).toHaveBeenCalled();
+  });
+
+  it("syncBisectMarks never lands on a fold row (its empty sha prefixes every sha)", () => {
+    (bridge as any).BACKEND = {
+      rows: [
+        { sha: "aaa1111", fold: null },
+        { sha: "", fold: FOLD },
+        { sha: "bbb2222", fold: null },
+      ],
+    };
+    syncBisectMarks({ firstBad: null, badRef: "aaa1111ffff", goodRefs: ["bbb2222ffff"], current: { sha: "bbb2222ffff" } } as any);
+    expect(bisectDrawerCtrl.bad).toBe(0);
+    expect(bisectDrawerCtrl.good).toBe(2);
+    expect(bisectDrawerCtrl.cur).toBe(2);
   });
 });

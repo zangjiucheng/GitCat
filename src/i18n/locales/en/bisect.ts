@@ -43,4 +43,5 @@ export default {
   warn_reset_failed: "Bisect reset failed — {reason}",
   reset_detached: "HEAD still detached; clean the tree and retry.",
   say_ended_restored: "Bisect ended — HEAD restored to your branch.",
+  fold_row: "That row is a run of folded commits — expand it, then mark a single commit.",
 };

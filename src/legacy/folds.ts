@@ -74,3 +74,15 @@ export function jumpPlan(oid: string, rowOf: (oid: string) => number, index: Fol
   const row = rowOf(oid);
   return row >= 0 ? { kind: "row", row } : { kind: "missing" };
 }
+
+// A fold's date range for display — the canvas label, its hover tip and the
+// detail panel all show it. `oldest`/`newest` are committer unix times. The
+// formatter is cached per locale: the canvas asks for every visible fold row
+// on every frame, and building an Intl.DateTimeFormat is the slow part.
+const dateFmts = new Map<string, Intl.DateTimeFormat>();
+
+export function foldRange(info: FoldInfo, loc: string): { from: string; to: string } {
+  let f = dateFmts.get(loc);
+  if (!f) dateFmts.set(loc, (f = new Intl.DateTimeFormat(loc, { year: "numeric", month: "short", day: "numeric" })));
+  return { from: f.format(info.oldest * 1000), to: f.format(info.newest * 1000) };
+}

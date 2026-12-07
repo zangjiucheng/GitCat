@@ -4,6 +4,7 @@ import {
   addExpanded,
   clearExpanded,
   expandedFor,
+  foldRange,
   jumpPlan,
   mustFullReload,
   type FoldInfo,
@@ -94,5 +95,13 @@ describe("jumpPlan", () => {
 
   it("reports a commit that is neither a row nor folded as missing", () => {
     expect(jumpPlan("nope", rowOf, idx)).toEqual({ kind: "missing" });
+  });
+});
+
+describe("foldRange", () => {
+  it("formats oldest → from and newest → to, in the given locale", () => {
+    const info: FoldInfo = { count: 3, members: ["a", "b", "c"], oldest: Date.UTC(2026, 2, 3, 12) / 1000, newest: Date.UTC(2026, 2, 20, 12) / 1000 };
+    expect(foldRange(info, "en")).toEqual({ from: "Mar 3, 2026", to: "Mar 20, 2026" });
+    expect(foldRange(info, "zh").from).toContain("2026");
   });
 });

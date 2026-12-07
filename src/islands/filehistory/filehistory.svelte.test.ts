@@ -22,6 +22,7 @@ vi.mock("../../legacy/bridge", () => ({
   hhex: (r: number) => "hex" + r,
   relTime: (t: number) => "t" + t,
   tama: { set: vi.fn(), say: vi.fn(), warn: vi.fn(), event: vi.fn() },
+  goToOid: vi.fn(() => false),
 }));
 
 vi.mock("../../ipc/bindings", () => ({
@@ -214,6 +215,17 @@ describe("jumpToCommit — mirrors blameCtrl.jumpToCommit()", () => {
     expect(bridge.tama.warn).toHaveBeenCalledWith(expect.stringContaining("not loaded"));
     expect(bridge.select).not.toHaveBeenCalled();
     expect(fileHistoryCtrl.open).toBe(false); // still closes — this isn't a "cancel the click" situation
+  });
+
+  it("a commit folded away in focus mode goes through goToOid with the full sha, no warning", () => {
+    setBackendGraph([{ sha: "e4f5061" }, { sha: "", fold: { count: 3, members: [], oldest: 0, newest: 0 } }]);
+    vi.mocked(bridge.goToOid).mockReturnValueOnce(true);
+
+    fileHistoryCtrl.jumpToCommit("bb01ccdbb01ccdbb01ccdbb01ccdbb01ccdbb01");
+
+    expect(bridge.goToOid).toHaveBeenCalledWith("bb01ccdbb01ccdbb01ccdbb01ccdbb01ccdbb01");
+    expect(bridge.tama.warn).not.toHaveBeenCalled();
+    expect(bridge.select).not.toHaveBeenCalled();
   });
 });
 

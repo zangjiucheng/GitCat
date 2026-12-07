@@ -289,6 +289,14 @@ export function handleGlobalKeydown(e: KeyboardEvent) {
     const target = e.target as Element | null;
     if (target?.closest("[data-vimnav-list], a[href], button, [role='button']")) return;
     if (anyOtherScrimOpen()) return;
+    // Focus mode: a selected fold row has no diff — Enter expands it instead,
+    // the keyboard twin of clicking it.
+    const row = bridge.state.selectedRow;
+    if (row >= 0 && bridge.isFoldRow(row)) {
+      e.preventDefault();
+      bridge.expandFold(row);
+      return;
+    }
     if (openSelectedCommitDiff()) e.preventDefault();
     return;
   }

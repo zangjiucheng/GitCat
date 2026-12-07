@@ -683,7 +683,10 @@ class CmdkState {
       let subject: string, sha: string, author: string;
       if (BACKEND) {
         const m = BACKEND.rows[r];
-        if (!m) continue;
+        // A fold row (focus mode) is a run of commits, not one: no sha, no
+        // subject, and its oid is its first member's — indexing it would make
+        // that member's hash "find" the fold row instead of the commit.
+        if (!m || m.fold) continue;
         subject = m.subject;
         sha = m.sha;
         author = (m.an && m.an.n) || "";
