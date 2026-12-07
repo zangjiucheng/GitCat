@@ -267,4 +267,5 @@ export default {
   pushing_tag: "태그 {name} 푸시하는 중…",
   pushed_tag: "태그 {name}을(를) 푸시했어요.",
   couldnt_push_tag: "태그 {name}을(를) 푸시하지 못했어요.",
+  open_as_project: "프로젝트로 열기",
 };

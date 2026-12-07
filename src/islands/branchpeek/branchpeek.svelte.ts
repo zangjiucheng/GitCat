@@ -57,6 +57,7 @@ class BranchPeekState {
   treeError = $state("");
   truncated = $state(false);
   externalBusy = $state(false);
+  projectBusy = $state(false);
   tempPath = $state("");
 
   private treeSeq = 0;
@@ -65,6 +66,10 @@ class BranchPeekState {
   // the OS call can outlive the selection, and its late result must not
   // overwrite the temp path shown for a different file.
   private externalSeq = 0;
+  // Same idea for "Open as project": a result superseded by a newer call is
+  // dropped. Unlike the others it is deliberately NOT bumped by show/close,
+  // since the context menu calls it with the modal closed.
+  private projectSeq = 0;
 
   get filtered(): BranchTreeEntry[] {
     const q = this.query.trim().toLowerCase();
@@ -271,6 +276,42 @@ class BranchPeekState {
     }
   }
 
+  /**
+   * Check `branch` out into a temp worktree and open it as a project in the
+   * user's editor. Defaults to the peeked branch; callable without the modal.
+   */
+  async openAsProject(branch?: string): Promise<void> {
+    const target = branch ?? this.source;
+    if (!target || this.projectBusy) return;
+    if (!IN_TAURI) {
+      bridge.tama.set("celebrate");
+      bridge.tama.say(t("branchpeek.demo_project"));
+      return;
+    }
+    const repo = this.repo || (bridge.CUR_REPO as unknown as string);
+    const my = ++this.projectSeq;
+    this.projectBusy = true;
+    bridge.tama.set("thinking");
+    bridge.tama.say(t("branchpeek.project_opening"));
+    try {
+      const r = await commands.openBranchAsProject(repo, target);
+      if (my !== this.projectSeq) return;
+      if (r.status === "ok") {
+        bridge.tama.set("celebrate");
+        if (r.data.stale) bridge.tama.say(t("branchpeek.project_stale"));
+        else if (r.data.openedWith === "system") bridge.tama.say(t("branchpeek.project_set_editor"));
+        else bridge.tama.say(t("branchpeek.project_opened", { branch: target }));
+      } else {
+        bridge.tama.warn(be(r.error) || t("branchpeek.project_failed"));
+      }
+    } catch (e) {
+      if (my !== this.projectSeq) return;
+      bridge.tama.warn(t("branchpeek.project_failed_detail", { err: be(String(e)) }));
+    } finally {
+      if (my === this.projectSeq) this.projectBusy = false;
+    }
+  }
+
   async copyTempPath(): Promise<void> {
     if (!this.tempPath) return;
     try {
@@ -284,3 +325,63 @@ class BranchPeekState {
 }
 
 export const branchPeekCtrl = new BranchPeekState();
+
+/**
+ * ⌘K "Remove temp worktrees": list this repo's peek worktrees, confirm via the
+ * typed-phrase danger scrim only if one has uncommitted edits, then remove.
+ * Never called automatically — listing is the user's explicit action.
+ */
+export async function cleanupPeekWorktrees(repo: string): Promise<void> {
+  if (!IN_TAURI) {
+    bridge.tama.set("celebrate");
+    bridge.tama.say(t("branchpeek.demo_cleanup"));
+    return;
+  }
+  const remove = async () => {
+    try {
+      const r = await commands.removePeekWorktrees(repo);
+      if (r.status === "ok") {
+        bridge.tama.set("celebrate");
+        bridge.tama.say(t("branchpeek.cleanup_done", { n: r.data }));
+      } else {
+        bridge.tama.warn(be(r.error) || t("branchpeek.cleanup_failed"));
+      }
+    } catch (e) {
+      bridge.tama.warn(t("branchpeek.cleanup_failed_detail", { err: be(String(e)) }));
+    }
+  };
+  try {
+    const r = await commands.listPeekWorktrees(repo);
+    if (r.status !== "ok") {
+      bridge.tama.warn(be(r.error) || t("branchpeek.cleanup_failed"));
+      return;
+    }
+    if (r.data.length === 0) {
+      bridge.tama.say(t("branchpeek.cleanup_none"));
+      return;
+    }
+    const dirty = r.data.filter((w) => w.dirty).length;
+    if (dirty === 0) {
+      await remove();
+      return;
+    }
+    const name = repo.replace(/[/\\]+$/, "").split(/[/\\]/).pop() || repo;
+    bridge.tama.set("danger");
+    bridge.tama.say(t("branchpeek.cleanup_arm", { n: dirty }), 6000);
+    bridge.armDanger({
+      title: t("branchpeek.cleanup_title"),
+      steps: false,
+      desc: t("branchpeek.cleanup_desc", { n: dirty }),
+      lose: t("branchpeek.cleanup_lose", { n: dirty }),
+      note: t("branchpeek.cleanup_note"),
+      name,
+      phrase: name,
+      typeNoun: t("branchpeek.cleanup_type_noun"),
+      typeVerb: t("branchpeek.cleanup_type_verb"),
+      confirmLabel: t("branchpeek.cleanup_confirm"),
+      onConfirm: remove,
+    });
+  } catch (e) {
+    bridge.tama.warn(t("branchpeek.cleanup_failed_detail", { err: be(String(e)) }));
+  }
+}

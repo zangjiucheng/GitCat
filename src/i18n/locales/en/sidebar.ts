@@ -328,4 +328,5 @@ export default {
   pushing_tag: "Pushing tag {name}…",
   pushed_tag: "Pushed tag {name}.",
   couldnt_push_tag: "Couldn't push tag {name}.",
+  open_as_project: "Open as project",
 };

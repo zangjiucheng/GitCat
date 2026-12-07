@@ -7,6 +7,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../legacy/bridge", () => ({
+  armDanger: vi.fn(),
   tama: { set: vi.fn(), say: vi.fn(), warn: vi.fn(), event: vi.fn() },
 }));
 
@@ -16,12 +17,15 @@ vi.mock("../../ipc/bindings", () => ({
   commands: {
     openBranchFileExternally: vi.fn(),
     readBranchFile: vi.fn(),
+    openBranchAsProject: vi.fn(),
+    listPeekWorktrees: vi.fn(),
+    removePeekWorktrees: vi.fn(),
   },
 }));
 
 import { commands } from "../../ipc/bindings";
 import * as bridge from "../../legacy/bridge";
-import { branchPeekCtrl } from "./branchpeek.svelte.ts";
+import { branchPeekCtrl, cleanupPeekWorktrees } from "./branchpeek.svelte.ts";
 
 function resetCtrl() {
   branchPeekCtrl.open = true;
@@ -75,5 +79,93 @@ describe("openExternal generation guard", () => {
     expect(branchPeekCtrl.tempPath).toBe("/tmp/peek/a.txt");
     expect(branchPeekCtrl.externalBusy).toBe(false);
     expect(bridge.tama.say).toHaveBeenCalled();
+  });
+});
+
+describe("openAsProject", () => {
+  it("calls the backend once and ignores a second click while busy", async () => {
+    let finish!: (value: unknown) => void;
+    vi.mocked(commands.openBranchAsProject).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }) as never,
+    );
+    const first = branchPeekCtrl.openAsProject();
+    expect(branchPeekCtrl.projectBusy).toBe(true);
+    void branchPeekCtrl.openAsProject();
+    finish({ status: "ok", data: { path: "/tmp/wt", stale: false, openedWith: "editor" } });
+    await first;
+    expect(commands.openBranchAsProject).toHaveBeenCalledTimes(1);
+    expect(commands.openBranchAsProject).toHaveBeenCalledWith("/repo", "feature");
+    expect(branchPeekCtrl.projectBusy).toBe(false);
+  });
+
+  it("defaults to the source but accepts an explicit branch", async () => {
+    vi.mocked(commands.openBranchAsProject).mockResolvedValue({
+      status: "ok",
+      data: { path: "/tmp/wt", stale: false, openedWith: "code" },
+    });
+    await branchPeekCtrl.openAsProject("other");
+    expect(commands.openBranchAsProject).toHaveBeenCalledWith("/repo", "other");
+  });
+
+  it("explains a stale copy", async () => {
+    vi.mocked(commands.openBranchAsProject).mockResolvedValue({
+      status: "ok",
+      data: { path: "/tmp/wt", stale: true, openedWith: "editor" },
+    });
+    await branchPeekCtrl.openAsProject();
+    expect(bridge.tama.say).toHaveBeenLastCalledWith(expect.stringContaining("local edits"));
+  });
+
+  it("tells the user to set an Editor when the folder was opened by the system", async () => {
+    vi.mocked(commands.openBranchAsProject).mockResolvedValue({
+      status: "ok",
+      data: { path: "/tmp/wt", stale: false, openedWith: "system" },
+    });
+    await branchPeekCtrl.openAsProject();
+    expect(bridge.tama.say).toHaveBeenLastCalledWith(expect.stringContaining("External Tools"));
+  });
+
+  it("warns with the backend error", async () => {
+    vi.mocked(commands.openBranchAsProject).mockResolvedValue({ status: "error", error: "boom" });
+    await branchPeekCtrl.openAsProject();
+    expect(bridge.tama.warn).toHaveBeenCalled();
+    expect(branchPeekCtrl.projectBusy).toBe(false);
+  });
+});
+
+describe("cleanupPeekWorktrees", () => {
+  it("reports when there is nothing to remove", async () => {
+    vi.mocked(commands.listPeekWorktrees).mockResolvedValue({ status: "ok", data: [] });
+    await cleanupPeekWorktrees("/repo");
+    expect(commands.removePeekWorktrees).not.toHaveBeenCalled();
+    expect(bridge.tama.say).toHaveBeenCalled();
+  });
+
+  it("asks for confirmation before removing dirty worktrees", async () => {
+    vi.mocked(commands.listPeekWorktrees).mockResolvedValue({
+      status: "ok",
+      data: [{ path: "/tmp/a", dirty: true }, { path: "/tmp/b", dirty: false }],
+    });
+    vi.mocked(commands.removePeekWorktrees).mockResolvedValue({ status: "ok", data: 2 });
+    await cleanupPeekWorktrees("/repo");
+    expect(bridge.armDanger).toHaveBeenCalledTimes(1);
+    expect(commands.removePeekWorktrees).not.toHaveBeenCalled();
+    const opts = vi.mocked(bridge.armDanger).mock.calls[0][0] as { phrase: string; onConfirm: () => Promise<void> };
+    expect(opts.phrase).toBe("repo");
+    await opts.onConfirm();
+    expect(commands.removePeekWorktrees).toHaveBeenCalledWith("/repo");
+  });
+
+  it("removes clean worktrees directly", async () => {
+    vi.mocked(commands.listPeekWorktrees).mockResolvedValue({
+      status: "ok",
+      data: [{ path: "/tmp/a", dirty: false }],
+    });
+    vi.mocked(commands.removePeekWorktrees).mockResolvedValue({ status: "ok", data: 1 });
+    await cleanupPeekWorktrees("/repo");
+    expect(bridge.armDanger).not.toHaveBeenCalled();
+    expect(commands.removePeekWorktrees).toHaveBeenCalledWith("/repo");
   });
 });
