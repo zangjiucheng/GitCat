@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../legacy/bridge", () => ({
   armDanger: vi.fn(),
+  CUR_REPO: "/current",
   tama: { set: vi.fn(), say: vi.fn(), warn: vi.fn(), event: vi.fn() },
 }));
 
@@ -106,7 +107,29 @@ describe("openAsProject", () => {
       data: { path: "/tmp/wt", stale: false, openedWith: "code" },
     });
     await branchPeekCtrl.openAsProject("other");
-    expect(commands.openBranchAsProject).toHaveBeenCalledWith("/repo", "other");
+    expect(commands.openBranchAsProject).toHaveBeenCalledWith("/current", "other");
+  });
+
+  it("uses the current repo, not a stale one, when called from a menu with the modal closed", async () => {
+    vi.mocked(commands.openBranchAsProject).mockResolvedValue({
+      status: "ok",
+      data: { path: "/tmp/wt", stale: false, openedWith: "editor" },
+    });
+    branchPeekCtrl.open = false;
+    branchPeekCtrl.repo = "/stale";
+    await branchPeekCtrl.openAsProject("feature");
+    expect(commands.openBranchAsProject).toHaveBeenCalledWith("/current", "feature");
+  });
+
+  it("uses the modal's repo when open and no branch is passed", async () => {
+    vi.mocked(commands.openBranchAsProject).mockResolvedValue({
+      status: "ok",
+      data: { path: "/tmp/wt", stale: false, openedWith: "editor" },
+    });
+    branchPeekCtrl.open = true;
+    branchPeekCtrl.repo = "/x";
+    await branchPeekCtrl.openAsProject();
+    expect(commands.openBranchAsProject).toHaveBeenCalledWith("/x", "feature");
   });
 
   it("explains a stale copy", async () => {

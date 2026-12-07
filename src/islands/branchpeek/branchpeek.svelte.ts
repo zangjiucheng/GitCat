@@ -288,7 +288,10 @@ class BranchPeekState {
       bridge.tama.say(t("branchpeek.demo_project"));
       return;
     }
-    const repo = this.repo || (bridge.CUR_REPO as unknown as string);
+    // An explicit branch is the context-menu path: this.repo may be left over
+    // from a past peek in another repo, so only trust it for the open modal.
+    const repo =
+      branch === undefined && this.open && this.repo ? this.repo : (bridge.CUR_REPO as unknown as string);
     const my = ++this.projectSeq;
     this.projectBusy = true;
     bridge.tama.set("thinking");
