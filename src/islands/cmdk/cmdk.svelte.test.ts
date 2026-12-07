@@ -37,6 +37,7 @@ import { plumbing } from "../plumbing/plumbing.svelte.ts";
 import { repoTabsCtrl } from "../repotabs/repotabs.svelte.ts";
 import { projectSwitcherCtrl } from "../projectswitcher/projectswitcher.svelte.ts";
 import { sidebarCtrl } from "../sidebar/sidebar.svelte.ts";
+import { settingsCtrl } from "../settings/settings.svelte.ts";
 
 function setBackendGraph(rows: any[]) {
   (bridge as any).G = { N: rows.length };
@@ -107,7 +108,7 @@ describe("filter", () => {
     setBackendGraph([{ sha: "aaa1111", subject: "Add feature", an: { n: "Dev" }, refs: [] }]);
     cmdkCtrl.show();
     const kinds = cmdkCtrl.results.map((r: any) => r.type);
-    expect(kinds.filter((t) => t === "action").length).toBe(45);
+    expect(kinds.filter((t) => t === "action").length).toBe(46);
     expect(kinds.filter((t) => t === "commit").length).toBe(1);
   });
 
@@ -524,5 +525,34 @@ describe("checkout branch via ⌘K", () => {
 
     localSpy.mockRestore();
     remoteSpy.mockRestore();
+  });
+});
+
+// The LLM Resolver's setup lives on Settings → AI, but the only ⌘K route there
+// was the generic "Settings" entry, whose hint never says AI — so searching
+// "ai"/"llm" found nothing and the feature looked like it had no setup at all.
+describe("ai settings entry", () => {
+  beforeEach(() => resetCmdk());
+
+  it.each(["llm", "ai", "claude", "ollama"])("lists the AI settings entry for %s", (q) => {
+    cmdkCtrl.filter(q);
+    expect(cmdkCtrl.results.some((r: any) => r.id === "ai-settings")).toBe(true);
+  });
+
+  it("opens Settings on the AI tab, even when Settings was left on another tab", () => {
+    settingsCtrl.activeTab = "tama";
+    cmdkCtrl.filter("ai conflict");
+    const entry = cmdkCtrl.results.find((r: any) => r.id === "ai-settings") as any;
+    expect(entry).toBeTruthy();
+    entry.run();
+    expect(settingsCtrl.open).toBe(true);
+    expect(settingsCtrl.activeTab).toBe("ai");
+  });
+
+  it("carries no shortcut badge", () => {
+    cmdkCtrl.filter("llm");
+    const entry = cmdkCtrl.results.find((r: any) => r.id === "ai-settings") as any;
+    expect(entry).toBeTruthy();
+    expect(entry.shortcut).toBeUndefined();
   });
 });

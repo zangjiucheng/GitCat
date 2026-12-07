@@ -67,6 +67,8 @@ export default {
   plugins_h: "启用、停用、删除或安装 GitCat 插件",
   settings: "设置",
   settings_h: "主题、cherry-pick 默认项、更新检查,以及这个仓库的 git 身份",
+  ai_settings: "AI 冲突建议…",
+  ai_settings_h: "冲突解决器「建议」按钮用的 LLM 提供方、模型和 API key — Claude、Ollama、LM Studio",
   dangling: "游离 commit",
   dangling_h: "恢复不再被任何引用指向的 commit(git fsck)",
   repo_files: "仓库文件",
