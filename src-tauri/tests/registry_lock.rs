@@ -141,6 +141,8 @@ fn locked_append_child() {
                     visible_local_branches: None,
                     visible_remote_branches: None,
                     auto_branch_visibility: false,
+                    pinned_branches: vec![],
+                    focus_pinned: false,
                 });
                 repo_registry::save_to(&registry, &repos)
             })

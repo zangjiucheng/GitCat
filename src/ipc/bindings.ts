@@ -3070,6 +3070,39 @@ async setVisibleBranches(path: string, auto: boolean, local: string[] | null, re
 }
 },
 /**
+ * JS: `commands.getPinned(path)`.
+ */
+async getPinned(path: string) : Promise<Result<PinnedState, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_pinned", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * JS: `commands.setPinned(path, refs)`.
+ */
+async setPinned(path: string, refs: string[]) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_pinned", { path, refs }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * JS: `commands.setFocusPinned(path, on)`.
+ */
+async setFocusPinned(path: string, on: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_focus_pinned", { path, on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * JS: `commands.getToolSettings()`.
  */
 async getToolSettings() : Promise<Result<ToolSettings, string>> {
@@ -4541,6 +4574,10 @@ blockedByLocalChanges: boolean }
 export type PickaxeMatch = { sha: string; shortSha: string; subject: string; an: Person }
 export type PickaxeResults = { entries: PickaxeMatch[]; truncated: boolean }
 /**
+ * Pinned refs plus the focus flag, as read by the sidebar.
+ */
+export type PinnedState = { refs: string[]; focus: boolean }
+/**
  * Values substituted into a plugin command's `run` template. Every field is
  * optional / possibly-empty: the frontend fills in only the placeholders a
  * given command's declared `context` needs, and any placeholder whose value
@@ -5438,7 +5475,16 @@ visibleLocalBranches?: string[] | null; visibleRemoteBranches?: string[] | null;
  * curated. `#[serde(default)]` for the same backward-compatibility
  * reason as `visible_local_branches` above.
  */
-autoBranchVisibility?: boolean }
+autoBranchVisibility?: boolean; 
+/**
+ * Pinned branches, as FULL ref names (`refs/heads/…` / `refs/remotes/…`),
+ * in the user's order. `#[serde(default)]`: older files lack the key.
+ */
+pinnedBranches?: string[]; 
+/**
+ * Whether the graph is focused on the pinned branches (and folds the rest).
+ */
+focusPinned?: boolean }
 /**
  * One entry inside a tree listing.
  */

@@ -256,7 +256,7 @@ pub async fn load_graph(app: AppHandle<Wry>, state: State<'_, GraphLoadState>, p
 
 /// The walk+layout+emit loop itself, run off-thread (see [`load_graph`]'s own
 /// doc comment) — looks up [`GraphLoadState`]/branch-visibility itself via
-/// `app.state()`/`repo_registry::visible_branches_for` rather than receiving
+/// `app.state()`/`repo_registry::graph_scope_for` rather than receiving
 /// them as parameters, since this runs detached from the command that
 /// spawned it.
 ///
@@ -286,7 +286,7 @@ fn stream_graph(app: &AppHandle<Wry>, gen: u64, path: &str) {
     // everything) rather than aborting the whole load — the filter is a
     // convenience, not a correctness requirement, and `path` has ALREADY been
     // confirmed to open fine by `load_graph`'s own synchronous probe.
-    let vb = crate::repo_registry::visible_branches_for(app, path).unwrap_or_default();
+    let vb = crate::repo_registry::graph_scope_for(app, path).unwrap_or_default();
 
     // See MIN_BATCH_INTERVAL's own doc comment — throttles the walk's own
     // emission rate so it can never flood the frontend's main thread faster
@@ -648,7 +648,7 @@ pub fn graph_fast_refresh_core(
 #[specta::specta]
 pub async fn graph_fast_refresh(app: AppHandle<Wry>, path: String) -> Result<FastRefresh, String> {
     crate::blocking::run_blocking(move || {
-        let vb = crate::repo_registry::visible_branches_for(&app, &path).unwrap_or_default();
+        let vb = crate::repo_registry::graph_scope_for(&app, &path).unwrap_or_default();
         graph_fast_refresh_core(&path, vb.local.as_deref(), vb.remote.as_deref())
     })
     .await
@@ -662,7 +662,7 @@ pub async fn graph_fast_refresh(app: AppHandle<Wry>, path: String) -> Result<Fas
 #[specta::specta]
 pub async fn head_ancestor_flags(app: AppHandle<Wry>, path: String) -> Result<AncestorFlags, String> {
     crate::blocking::run_blocking(move || {
-        let vb = crate::repo_registry::visible_branches_for(&app, &path).unwrap_or_default();
+        let vb = crate::repo_registry::graph_scope_for(&app, &path).unwrap_or_default();
         Ok(head_ancestor_flags_core(&path, vb.local.as_deref(), vb.remote.as_deref()))
     })
     .await

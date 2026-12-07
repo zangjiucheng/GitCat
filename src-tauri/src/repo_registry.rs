@@ -65,6 +65,13 @@ pub struct TrackedRepo {
     /// reason as `visible_local_branches` above.
     #[serde(default)]
     pub auto_branch_visibility: bool,
+    /// Pinned branches, as FULL ref names (`refs/heads/…` / `refs/remotes/…`),
+    /// in the user's order. `#[serde(default)]`: older files lack the key.
+    #[serde(default)]
+    pub pinned_branches: Vec<String>,
+    /// Whether the graph is focused on the pinned branches (and folds the rest).
+    #[serde(default)]
+    pub focus_pinned: bool,
 }
 
 /// A repo's branch-visibility filter, as read by `commands::load_graph`
@@ -107,6 +114,64 @@ pub fn visible_branches_for(app: &AppHandle<Wry>, path: &str) -> Result<VisibleB
 struct RegistryFile {
     version: u32,
     repos: Vec<TrackedRepo>,
+}
+
+/// Pinned refs plus the focus flag, as read by the sidebar.
+#[derive(Serialize, Clone, Default, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PinnedState {
+    pub refs: Vec<String>,
+    pub focus: bool,
+}
+
+/// What a graph walk should include: the `local`/`remote` branch filters
+/// (same `None` = no filter semantics as `VisibleBranches`) and whether
+/// non-scoped commits should be folded.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GraphScope {
+    pub local: Option<Vec<String>>,
+    pub remote: Option<Vec<String>>,
+    pub fold: bool,
+}
+
+/// Pure: focus off keeps today's eye-toggle filter; focus on scopes the walk
+/// to the pins (an empty side is `Some(vec![])`, never `None`) and folds.
+pub fn graph_scope_from(row: Option<&TrackedRepo>) -> GraphScope {
+    match row {
+        Some(r) if r.focus_pinned => GraphScope {
+            local: Some(r.pinned_branches.iter().filter_map(|p| p.strip_prefix("refs/heads/")).map(String::from).collect()),
+            remote: Some(r.pinned_branches.iter().filter_map(|p| p.strip_prefix("refs/remotes/")).map(String::from).collect()),
+            fold: true,
+        },
+        Some(r) => GraphScope {
+            local: r.visible_local_branches.clone(),
+            remote: r.visible_remote_branches.clone(),
+            fold: false,
+        },
+        None => GraphScope::default(),
+    }
+}
+
+/// Plain helper shared by the graph commands; an untracked repo has no scope.
+pub fn graph_scope_for(app: &AppHandle<Wry>, path: &str) -> Result<GraphScope, String> {
+    let registry = registry_path(app)?;
+    let norm = normalize(path);
+    let repos = load_from(&registry)?;
+    Ok(graph_scope_from(repos.iter().find(|r| r.path == norm)))
+}
+
+/// Dedups (keeping first-seen order) and rejects anything that isn't a branch ref.
+pub fn clean_pins(refs: Vec<String>) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::with_capacity(refs.len());
+    for r in refs {
+        if !(r.starts_with("refs/heads/") || r.starts_with("refs/remotes/")) {
+            return Err(ierrp("err_repo.pin_not_a_branch", &[("ref", &r)]));
+        }
+        if !out.contains(&r) {
+            out.push(r);
+        }
+    }
+    Ok(out)
 }
 
 fn registry_path(app: &AppHandle<Wry>) -> Result<PathBuf, String> {
@@ -226,6 +291,10 @@ fn coalesce_duplicate(a: TrackedRepo, b: TrackedRepo) -> TrackedRepo {
         // that never had one must not erase the older row's.
         visible_local_branches: newer.visible_local_branches.or(older.visible_local_branches),
         visible_remote_branches: newer.visible_remote_branches.or(older.visible_remote_branches),
+        // Pins and the focus flag describe one state, so they travel together
+        // from whichever row actually has pins.
+        focus_pinned: if newer.pinned_branches.is_empty() { older.focus_pinned } else { newer.focus_pinned },
+        pinned_branches: if newer.pinned_branches.is_empty() { older.pinned_branches } else { newer.pinned_branches },
     }
 }
 
@@ -343,6 +412,8 @@ pub async fn add_tracked_repo(app: AppHandle<Wry>, path: String) -> Result<Vec<T
                     visible_local_branches: None,
                     visible_remote_branches: None,
                     auto_branch_visibility: false,
+                    pinned_branches: vec![],
+                    focus_pinned: false,
                 });
                 save_to(&registry, &repos)?;
             }
@@ -397,6 +468,8 @@ pub async fn track_repo_opened(app: AppHandle<Wry>, path: String) -> Result<Vec<
                     visible_local_branches: None,
                     visible_remote_branches: None,
                     auto_branch_visibility: false,
+                    pinned_branches: vec![],
+                    focus_pinned: false,
                 }),
             }
             save_to(&registry, &repos)?;
@@ -451,6 +524,8 @@ pub async fn claim_repo_summary_first_open(app: AppHandle<Wry>, path: String) ->
                     visible_local_branches: None,
                     visible_remote_branches: None,
                     auto_branch_visibility: false,
+                    pinned_branches: vec![],
+                    focus_pinned: false,
                 }),
             }
             save_to(&registry, &repos)?;
@@ -497,6 +572,8 @@ pub async fn set_visible_branches(
                     visible_local_branches: local,
                     visible_remote_branches: remote,
                     auto_branch_visibility: auto,
+                    pinned_branches: vec![],
+                    focus_pinned: false,
                 }),
             }
             save_to(&registry, &repos)
@@ -505,9 +582,133 @@ pub async fn set_visible_branches(
     .await
 }
 
+/// JS: `commands.getPinned(path)`.
+#[tauri::command]
+#[specta::specta]
+pub fn get_pinned(app: AppHandle<Wry>, path: String) -> Result<PinnedState, String> {
+    let registry = registry_path(&app)?;
+    let norm = normalize(&path);
+    let repos = load_from(&registry)?;
+    Ok(repos
+        .iter()
+        .find(|r| r.path == norm)
+        .map(|r| PinnedState { refs: r.pinned_branches.clone(), focus: r.focus_pinned })
+        .unwrap_or_default())
+}
+
+fn upsert_row(app: &AppHandle<Wry>, path: &str, f: impl FnOnce(&mut TrackedRepo)) -> Result<(), String> {
+    let registry = registry_path(app)?;
+    with_registry_lock(&registry, || {
+        let norm = normalize(path);
+        let mut repos = load_from(&registry)?;
+        let idx = match repos.iter().position(|r| r.path == norm) {
+            Some(i) => i,
+            None => {
+                repos.push(TrackedRepo {
+                    path: norm,
+                    last_opened_at: None,
+                    repo_summary_shown: false,
+                    visible_local_branches: None,
+                    visible_remote_branches: None,
+                    auto_branch_visibility: false,
+                    pinned_branches: vec![],
+                    focus_pinned: false,
+                });
+                repos.len() - 1
+            }
+        };
+        f(&mut repos[idx]);
+        save_to(&registry, &repos)
+    })
+}
+
+/// JS: `commands.setPinned(path, refs)`.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_pinned(app: AppHandle<Wry>, path: String, refs: Vec<String>) -> Result<(), String> {
+    crate::blocking::run_blocking(move || {
+        let refs = clean_pins(refs)?;
+        upsert_row(&app, &path, |r| r.pinned_branches = refs)
+    })
+    .await
+}
+
+/// JS: `commands.setFocusPinned(path, on)`.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_focus_pinned(app: AppHandle<Wry>, path: String, on: bool) -> Result<(), String> {
+    crate::blocking::run_blocking(move || upsert_row(&app, &path, |r| r.focus_pinned = on)).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pinrow(pins: &[&str], focus: bool) -> TrackedRepo {
+        TrackedRepo {
+            path: "/r".into(),
+            last_opened_at: None,
+            repo_summary_shown: false,
+            visible_local_branches: Some(vec!["vis".into()]),
+            visible_remote_branches: None,
+            auto_branch_visibility: false,
+            pinned_branches: pins.iter().map(|s| s.to_string()).collect(),
+            focus_pinned: focus,
+        }
+    }
+
+    #[test]
+    fn scope_without_focus_is_visible_branches() {
+        let s = graph_scope_from(Some(&pinrow(&["refs/heads/main"], false)));
+        assert_eq!(s, GraphScope { local: Some(vec!["vis".into()]), remote: None, fold: false });
+        assert_eq!(graph_scope_from(None), GraphScope { local: None, remote: None, fold: false });
+    }
+
+    #[test]
+    fn scope_with_focus_uses_pins_and_folds() {
+        let s = graph_scope_from(Some(&pinrow(&["refs/heads/main", "refs/remotes/origin/dev"], true)));
+        assert_eq!(s, GraphScope { local: Some(vec!["main".into()]), remote: Some(vec!["origin/dev".into()]), fold: true });
+    }
+
+    #[test]
+    fn focus_with_no_remote_pins_is_some_empty() {
+        let s = graph_scope_from(Some(&pinrow(&["refs/heads/main"], true)));
+        assert_eq!(s.remote, Some(vec![]));
+        let s = graph_scope_from(Some(&pinrow(&[], true)));
+        assert_eq!((s.local, s.remote, s.fold), (Some(vec![]), Some(vec![]), true));
+    }
+
+    #[test]
+    fn focus_does_not_touch_visible_branches() {
+        let mut r = pinrow(&["refs/heads/main"], false);
+        r.visible_local_branches = Some(vec!["a".into(), "b".into()]);
+        let before = (r.visible_local_branches.clone(), r.visible_remote_branches.clone());
+        r.focus_pinned = true;
+        let _ = graph_scope_from(Some(&r));
+        r.focus_pinned = false;
+        assert_eq!(before, (r.visible_local_branches.clone(), r.visible_remote_branches.clone()));
+        assert_eq!(graph_scope_from(Some(&r)).local, Some(vec!["a".into(), "b".into()]));
+    }
+
+    #[test]
+    fn set_pinned_dedups_and_rejects_non_branch_refs() {
+        let ok = clean_pins(vec!["refs/heads/b".into(), "refs/remotes/o/a".into(), "refs/heads/b".into()]).unwrap();
+        assert_eq!(ok, vec!["refs/heads/b".to_string(), "refs/remotes/o/a".to_string()]);
+        assert!(clean_pins(vec!["refs/heads/a".into(), "refs/tags/v1".into()]).is_err());
+    }
+
+    #[test]
+    fn old_registry_file_loads_with_no_pins() {
+        let json = r#"{"version":1,"repos":[{"path":"/x","lastOpenedAt":null,"repoSummaryShown":false}]}"#;
+        let dir = std::env::temp_dir().join(format!("gitcat-pins-old-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("tracked_repos.json");
+        std::fs::write(&f, json).unwrap();
+        let repos = load_from(&f).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(repos.len(), 1);
+        assert!(repos[0].pinned_branches.is_empty() && !repos[0].focus_pinned);
+    }
 
     #[test]
     fn missing_file_loads_as_empty_not_an_error() {
@@ -563,7 +764,7 @@ mod tests {
                 scope.spawn(move || {
                     with_registry_lock(path, || {
                         let mut repos = load_from(path)?;
-                        repos.push(TrackedRepo { path: format!("/repo/{i}"), last_opened_at: None, repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None , auto_branch_visibility: false });
+                        repos.push(TrackedRepo { path: format!("/repo/{i}"), last_opened_at: None, repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None , auto_branch_visibility: false, pinned_branches: vec![], focus_pinned: false });
                         save_to(path, &repos)
                     })
                     .expect("the locked read-modify-write should succeed");
@@ -590,8 +791,8 @@ mod tests {
         let path = dir.join("tracked_repos.json");
 
         let repos = vec![
-            TrackedRepo { path: "/tmp/repo-a".into(), last_opened_at: Some(1_720_000_000), repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None , auto_branch_visibility: false },
-            TrackedRepo { path: "/tmp/repo-b".into(), last_opened_at: None, repo_summary_shown: true, visible_local_branches: None, visible_remote_branches: None , auto_branch_visibility: false },
+            TrackedRepo { path: "/tmp/repo-a".into(), last_opened_at: Some(1_720_000_000), repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None , auto_branch_visibility: false, pinned_branches: vec![], focus_pinned: false },
+            TrackedRepo { path: "/tmp/repo-b".into(), last_opened_at: None, repo_summary_shown: true, visible_local_branches: None, visible_remote_branches: None , auto_branch_visibility: false, pinned_branches: vec![], focus_pinned: false },
         ];
         save_to(&path, &repos).expect("save_to failed");
 
@@ -664,7 +865,7 @@ mod tests {
                     last_opened_at: None,
                     repo_summary_shown: true,
                     visible_local_branches: None,
-                    visible_remote_branches: None, auto_branch_visibility: false,
+                    visible_remote_branches: None, auto_branch_visibility: false, pinned_branches: vec![], focus_pinned: false,
                 }),
             }
             save_to(path, &repos).expect("save should succeed");
@@ -689,6 +890,8 @@ mod tests {
             visible_local_branches: None,
             visible_remote_branches: None,
             auto_branch_visibility: false,
+            pinned_branches: vec![],
+            focus_pinned: false,
         }
     }
 
