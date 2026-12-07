@@ -159,3 +159,61 @@ fn list_and_remove_only_touch_gitcat_peek_worktrees() {
 
     repo.must(&["worktree", "remove", "--force", &user_wt.to_string_lossy()]);
 }
+
+#[test]
+fn a_broken_worktree_lists_as_dirty_and_still_removes() {
+    let repo = peek_repo("peekwt_broken");
+    let _c = Cleanup(repo.path());
+    let wt = open_branch_worktree_inner(&repo.path(), "feature").unwrap();
+    std::fs::remove_file(Path::new(&wt.path).join(".git")).unwrap();
+
+    let listed = list_peek_worktrees_inner(&repo.path()).expect("list survives a broken worktree");
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].dirty);
+
+    assert_eq!(remove_peek_worktrees_inner(&repo.path()).unwrap(), 1);
+    assert!(!Path::new(&wt.path).exists());
+}
+
+#[cfg(unix)]
+struct Restore {
+    locked: PathBuf,
+    wt: PathBuf,
+}
+#[cfg(unix)]
+impl Drop for Restore {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.locked, std::fs::Permissions::from_mode(0o755));
+        // The failed removal ends with `git worktree prune`, which drops the
+        // record of a worktree whose .git file is already gone, so Cleanup can
+        // no longer see this dir: delete it (and the per-repo dir) here.
+        let _ = std::fs::remove_dir_all(&self.wt);
+        if let Some(root) = self.wt.parent() {
+            let _ = std::fs::remove_dir(root);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn remove_reports_failures_but_still_removes_the_rest() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = peek_repo("peekwt_rmfail");
+    let _c = Cleanup(repo.path()); // declared first => dropped after `_r`
+    let stuck = open_branch_worktree_inner(&repo.path(), "feature").unwrap();
+    let fine = open_branch_worktree_inner(&repo.path(), "main").unwrap();
+
+    // A read-only subdir with a file in it: neither git nor remove_dir_all can delete it.
+    let locked = Path::new(&stuck.path).join("docs");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let _r = Restore { locked: locked.clone(), wt: PathBuf::from(&stuck.path) };
+    if std::fs::remove_file(locked.join("new.md")).is_ok() {
+        return; // running as root: permissions don't bite, can't force a failure
+    }
+
+    let err = remove_peek_worktrees_inner(&repo.path()).expect_err("one removal failed");
+    assert!(err.starts_with("i18n:err_repo.peek_worktree_failed"), "{err}");
+    assert!(err.contains(&stuck.path), "{err}");
+    assert!(!Path::new(&fine.path).exists(), "the removable worktree still went");
+}

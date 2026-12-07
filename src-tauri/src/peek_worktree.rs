@@ -33,6 +33,16 @@ pub struct PeekWorktreeInfo {
     pub dirty: bool,
 }
 
+/// The worktree dir is a host (Windows) temp path, but a WSL repo's git runs in
+/// the distro and would take it as a path relative to the repo. Refused until
+/// the path is translated.
+fn refuse_wsl(repo: &str) -> Result<(), String> {
+    if crate::wsl::wsl_target(repo).is_some() {
+        return Err(crate::i18n_err::ierr("err_repo.peek_worktree_wsl_unsupported"));
+    }
+    Ok(())
+}
+
 fn failed(detail: &str) -> String {
     ierrp("err_repo.peek_worktree_failed", &[("detail", detail)])
 }
@@ -90,6 +100,7 @@ fn is_dirty(dir: &str) -> Result<bool, String> {
 }
 
 pub fn open_branch_worktree_inner(repo: &str, branch: &str) -> Result<PeekWorktree, String> {
+    refuse_wsl(repo)?;
     crate::git_write::validate_revision(branch)?;
     let dir = worktree_dir(repo, branch);
     let dir_str = dir.to_string_lossy().into_owned();
@@ -116,6 +127,7 @@ pub fn open_branch_worktree_inner(repo: &str, branch: &str) -> Result<PeekWorktr
 }
 
 pub fn list_peek_worktrees_inner(repo: &str) -> Result<Vec<PeekWorktreeInfo>, String> {
+    refuse_wsl(repo)?;
     let root = repo_peek_root(repo);
     if !root.exists() {
         return Ok(Vec::new());
@@ -125,7 +137,9 @@ pub fn list_peek_worktrees_inner(repo: &str) -> Result<Vec<PeekWorktreeInfo>, St
     for p in registered_worktrees(repo)? {
         if canon(&p).starts_with(&root) && p.exists() {
             let path = p.to_string_lossy().into_owned();
-            let dirty = is_dirty(&path)?;
+            // A worktree git can't even status (e.g. its .git file is gone) counts
+            // as dirty: that forces the confirm path instead of hiding it.
+            let dirty = is_dirty(&path).unwrap_or(true);
             out.push(PeekWorktreeInfo { path, dirty });
         }
     }
@@ -136,26 +150,55 @@ pub fn list_peek_worktrees_inner(repo: &str) -> Result<Vec<PeekWorktreeInfo>, St
 /// caller confirms first). Returns how many were removed. Never touches
 /// worktrees outside `gitcat-peek/`.
 pub fn remove_peek_worktrees_inner(repo: &str) -> Result<usize, String> {
+    refuse_wsl(repo)?;
     let root = repo_peek_root(repo);
     if !root.exists() {
         return Ok(0);
     }
     let canon_root = canon(&root);
     let mut removed = 0;
+    let mut stuck: Vec<String> = Vec::new();
+    let mut first_err = String::new();
     for p in registered_worktrees(repo)? {
         if !canon(&p).starts_with(&canon_root) {
             continue;
         }
         let path = p.to_string_lossy().into_owned();
-        if git(repo, &["worktree", "remove", "--force", &path])?.ok {
+        let out = git(repo, &["worktree", "remove", "--force", &path])?;
+        if out.ok {
             removed += 1;
-        } else if std::fs::remove_dir_all(&p).is_ok() {
-            // Registered but git couldn't remove it: delete and let prune drop the record.
-            removed += 1;
+            continue;
+        }
+        // Registered but git couldn't remove it: delete the dir and let prune drop the record.
+        match std::fs::remove_dir_all(&p) {
+            Ok(()) => removed += 1,
+            Err(e) => {
+                if first_err.is_empty() {
+                    first_err = if out.stderr.is_empty() { e.to_string() } else { out.stderr };
+                }
+                stuck.push(path);
+            }
         }
     }
     git_ok(repo, &["worktree", "prune"])?;
     // Drop the now-empty per-repo dir; fails harmlessly if file previews remain.
     let _ = std::fs::remove_dir(&root);
+    if !stuck.is_empty() {
+        return Err(failed(&format!("could not remove {}: {first_err}", stuck.join(", "))));
+    }
     Ok(removed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wsl_repos_are_refused_before_any_git_runs() {
+        let repo = r"\\wsl.localhost\Ubuntu\home\me\proj";
+        let want = "i18n:err_repo.peek_worktree_wsl_unsupported";
+        assert_eq!(open_branch_worktree_inner(repo, "main").unwrap_err(), want);
+        assert_eq!(list_peek_worktrees_inner(repo).unwrap_err(), want);
+        assert_eq!(remove_peek_worktrees_inner(repo).unwrap_err(), want);
+    }
 }
