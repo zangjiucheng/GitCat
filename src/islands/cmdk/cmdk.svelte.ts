@@ -332,6 +332,20 @@ function buildActions(withSwitcher: boolean): ActionItem[] {
     shortcut: formatSpec(ACCELERATORS["settings"]),
     run: () => settingsCtrl.show(bridge.CUR_REPO as unknown as string),
   },
+  // The LLM Resolver's provider/model/key live on Settings → AI. The generic
+  // Settings entry above never mentions AI, so searching "ai"/"llm" found
+  // nothing — this entry is the findable route. setActiveTab must come AFTER
+  // show(), which resets the tab to "general" on every open.
+  {
+    type: "action",
+    id: "ai-settings",
+    label: t("cmdk.ai_settings"),
+    hint: t("cmdk.ai_settings_h"),
+    run: () => {
+      settingsCtrl.show(bridge.CUR_REPO as unknown as string);
+      settingsCtrl.setActiveTab("ai");
+    },
+  },
   // fsck-based dangling-object recovery (backlog #13): repo-scoped like
   // Reflog/Rerere above (forwards bridge.CUR_REPO), NOT repo-independent like
   // Repositories/External Tools.

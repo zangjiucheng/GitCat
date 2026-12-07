@@ -1,23 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>GitCat — branch cat</title>
+  <desc>A dark cat silhouette with a cream Git commit graph on a warm amber rounded square.</desc>
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#E7B36A"/>
-      <stop offset="100%" stop-color="#C88A3E"/>
+    <linearGradient id="amber" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop offset="0" stop-color="#F6D19A"/>
+      <stop offset="1" stop-color="#D9974C"/>
+    </linearGradient>
+    <linearGradient id="cocoa" x1="0" y1="0" x2="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop offset="0" stop-color="#443128"/>
+      <stop offset="1" stop-color="#30231F"/>
     </linearGradient>
   </defs>
-
-  <!-- Full-bleed rounded-square background — OS icon masks (macOS squircle,
-       Windows/Linux their own) re-clip this anyway, so the corner radius here
-       is just a sane fallback for contexts that render the raw PNG unmasked. -->
-  <rect x="0" y="0" width="1024" height="1024" rx="220" ry="220" fill="url(#bg)"/>
-
-  <!-- Paw print — Tama's own necklace charm motif, simplified to a bold mark
-       that stays legible at 16x16 (unlike the full illustrated portraits). -->
-  <g fill="#F5E9D3" stroke="#6A4E2D" stroke-width="14" stroke-linejoin="round">
-    <ellipse cx="512" cy="640" rx="205" ry="172"/>
-    <ellipse cx="291" cy="447" rx="98" ry="119" transform="rotate(-18 291 447)"/>
-    <ellipse cx="435" cy="330" rx="103" ry="128"/>
-    <ellipse cx="589" cy="330" rx="103" ry="128"/>
-    <ellipse cx="733" cy="447" rx="98" ry="119" transform="rotate(18 733 447)"/>
+  <rect x="64" y="64" width="896" height="896" rx="204" fill="url(#amber)"/>
+  <rect x="68" y="68" width="888" height="888" rx="200" fill="none" stroke="#FFFFFF" stroke-opacity=".23" stroke-width="8"/>
+  <!-- Tama's ears and head form one simple, recognizable silhouette. -->
+  <path fill="url(#cocoa)" d="M249 467 L247 289 Q247 250 274 250 Q286 250 301 263 L412 364 Q460 349 512 349 Q564 349 612 364 L723 263 Q738 250 750 250 Q777 250 777 289 L775 467 Q814 524 814 595 C814 736 687 806 512 806 C337 806 210 736 210 595 Q210 524 249 467 Z"/>
+  <!-- Three commits, joined by a smooth branch/merge; no detail relies on color. -->
+  <g fill="none" stroke="#F9E8CD" stroke-width="42" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M438 481 V679"/>
+    <path d="M586 481 V513 C586 587 438 554 438 641"/>
+  </g>
+  <g fill="#F9E8CD">
+    <circle cx="438" cy="481" r="43"/>
+    <circle cx="586" cy="481" r="43"/>
+    <circle cx="438" cy="679" r="43"/>
   </g>
 </svg>

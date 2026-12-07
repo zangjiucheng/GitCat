@@ -67,6 +67,8 @@ export default {
   plugins_h: "Enable, disable, remove, or install GitCat plugins",
   settings: "Settings",
   settings_h: "Theme, cherry-pick defaults, update checks, and this repo's git identity",
+  ai_settings: "AI conflict suggestions…",
+  ai_settings_h: "LLM provider, model and API key for the conflict resolver's Suggest button — Claude, Ollama, LM Studio",
   dangling: "Dangling Commits",
   dangling_h: "Recover a commit no ref points to anymore (git fsck)",
   repo_files: "Repo Files",
