@@ -1,0 +1,76 @@
+// Fold rows: the frontend half of "focus pinned" mode. In focus mode the
+// backend folds each linear run of unreferenced commits into ONE graph row
+// (CommitMeta.fold set, sha === "", row oid === members[0]). Expanding a fold
+// is a reload with that run's members in `expanded`, so the backend lays the
+// run out as plain rows where the fold row was.
+//
+// Pure, no DOM, no legacy/main.ts import, so it's unit-testable; main.ts owns
+// the wiring (goToOid, expandFold, tryFastRefresh).
+import type { FoldInfo } from "@/ipc/bindings";
+
+export type { FoldInfo };
+
+// member oid -> the row of the fold that holds it. Built as batches stream in;
+// a fresh one per load (it lives on BACKEND, so the warm-graph cache and the
+// keep-old-rows swap carry the right index with the right rows).
+export class FoldIndex {
+  private rowOf = new Map<string, number>();
+
+  add(row: number, info: FoldInfo): void {
+    for (const oid of info.members) this.rowOf.set(oid, row);
+  }
+
+  rowOfMember(oid: string): number | undefined {
+    return this.rowOf.get(oid);
+  }
+
+  clear(): void {
+    this.rowOf.clear();
+  }
+}
+
+// Expanded folds, per repo, in memory only. Holds EVERY member oid of each
+// expanded run, not just the first: a commit on a pinned branch moves its chip
+// off the old tip, which then joins the run as its new first member — keyed on
+// the first oid, the run would silently re-fold. The backend treats a run as
+// expanded when ANY member is in the set.
+const expanded = new Map<string, Set<string>>();
+
+export function expandedFor(repo: string): string[] {
+  const s = expanded.get(repo);
+  return s ? [...s] : [];
+}
+
+export function addExpanded(repo: string, members: string[]): void {
+  let s = expanded.get(repo);
+  if (!s) expanded.set(repo, (s = new Set()));
+  for (const m of members) s.add(m);
+}
+
+export function clearExpanded(repo: string): void {
+  expanded.delete(repo);
+}
+
+type RefState = { head: string; refSig: string };
+
+// In focus mode, row ORDER depends on where HEAD and the refs sit (a commit is
+// its own row when it's HEAD or carries a chip, folded when it doesn't), so a
+// refs-only fast refresh can leave the positional ancestor flags and the fold
+// rows describing a layout that no longer exists, even with the row count
+// unchanged. Any HEAD or ref change there is a full reload. Outside focus mode
+// the fast path is unchanged.
+export function mustFullReload(focus: boolean, prev: RefState, cur: RefState): boolean {
+  return focus && (prev.head !== cur.head || prev.refSig !== cur.refSig);
+}
+
+export type JumpPlan = { kind: "row"; row: number } | { kind: "expand"; row: number } | { kind: "missing" };
+
+// goToOid's decision. The fold index is checked FIRST: a fold row's oid is its
+// first member's, so rowOf(members[0]) finds the fold row, which is not that
+// commit — the jump has to expand the fold too.
+export function jumpPlan(oid: string, rowOf: (oid: string) => number, index: FoldIndex): JumpPlan {
+  const fold = index.rowOfMember(oid);
+  if (fold !== undefined) return { kind: "expand", row: fold };
+  const row = rowOf(oid);
+  return row >= 0 ? { kind: "row", row } : { kind: "missing" };
+}

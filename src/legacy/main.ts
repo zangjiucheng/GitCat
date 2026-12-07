@@ -16,6 +16,7 @@ import { BranchTrace } from "./branchtrace.ts";
 import { displayChips } from "./reforder.ts";
 import { shouldOfferStashUndo } from "./undoflow.ts";
 import { LruCache } from "./graphcache.ts";
+import { FoldIndex, expandedFor, addExpanded, clearExpanded, mustFullReload, jumpPlan } from "./folds.ts";
 import { clampResize, dragCeiling } from "./resize.ts";
 import { dashboardCtrl } from "../islands/dashboard/dashboard.svelte.ts";
 import { repoTabsCtrl } from "../islands/repotabs/repotabs.svelte.ts";
@@ -182,7 +183,21 @@ let graphGeneration=0;
 // workdir row restored once the CURRENT stream finishes (see
 // onGraphBatch()'s own `done` handling) — a fresh openRepo() never sets this,
 // since there's nothing to restore on a brand new open.
+// Shapes: {sha} (reloadGraph's preserved selection), {workdir:true}, or
+// {oid, after, center?} — a full-oid target set by goToOid/expandFold, joined
+// on BACKEND.oids rather than the 7-char sha, and only honoured by a stream
+// whose generation is > `after` (one started after the expand, so the commit
+// is on its own row — an older in-flight stream still has it folded).
+// center:false re-selects without scrolling, so expandFold's viewport anchor
+// (pendingAnchor) is the last word.
 let pendingReselect=null;
+// expandFold's viewport anchor: keep the expanded run's first member at the
+// same screen offset the fold row had. {oid, offset, after} where offset is
+// the row's top minus scrollTop at click time. Applied by onGraphBatch in the
+// batch that delivers `oid` (the run is emitted exactly where the fold was) of
+// a stream newer than `after`, dropped at that stream's `done` if it never
+// came. Same lifetime rules as pendingReselect.
+let pendingAnchor=null;
 // Keep-old-rows-until-first-batch (see startGraphStream's keepRows / reloadGraph).
 // A same-repo full reload (Undo, reset HEAD, pull, …) used to empty BACKEND/G
 // the instant it started, so a big repo (CPython: ~2s to its first batch) showed
@@ -2084,12 +2099,55 @@ function focusRow(row){
 // would never match it, and truncating to compare would collide on a large
 // repo and land on the wrong commit. Returns whether a row was found: the
 // caller knows which ref it was chasing and owns the "not here" message.
+//
+// A commit folded into a fold row (focus mode) counts as found: the fold is
+// expanded and the commit is selected once the reload delivers it, so callers
+// don't report "not loaded". See jumpPlan for why the fold check comes first.
 function goToOid(oid){
   if(!oid||!BACKEND||!BACKEND.oids) return false;
-  const row=BACKEND.oids.indexOf(oid);
-  if(row<0) return false;
-  focusRow(row);
+  const plan=jumpPlan(oid, o=>BACKEND.oids.indexOf(o), BACKEND.foldIndex);
+  if(plan.kind==="missing") return false;
+  if(plan.kind==="expand"){ pendingReselect={oid, after:graphRequestSeq}; expandFold(plan.row); return true; }
+  focusRow(plan.row);
   return true;
+}
+// ── Fold rows (focus-pinned mode) — see folds.ts ────────────────────────────
+// Mirrors the sidebar's PinnedState.focus for the open repo. Read once per
+// openRepo (before its first refresh can run) and kept in sync by the sidebar's
+// Focus toggle via setFocusPinned. Only tryFastRefresh reads it.
+let focusPinned=false;
+function setFocusPinned(on){ focusPinned=!!on; }
+async function readFocusPinned(path){
+  if(!IN_TAURI) return false;
+  try{ const r=await commands.getPinned(path); return r.status==="ok" && !!r.data?.focus; }
+  catch(e){ console.error("get_pinned",e); return false; }
+}
+function foldAt(r){ return (BACKEND && BACKEND.rows[r] && BACKEND.rows[r].fold) || null; }
+function isFoldRow(r){ return !!foldAt(r); }
+// Expand fold row `r` in place: add its members to this repo's expanded set and
+// do a full reload (graph_fast_refresh never re-lays rows). The backend emits
+// the run where the fold was, so members[0] lands on row r again; pendingAnchor
+// puts it back at the same screen offset. The current selection is kept by oid
+// without re-centering (that would scroll away from the anchor), unless a
+// goToOid jump already owns pendingReselect.
+function expandFold(r){
+  const info=foldAt(r);
+  if(!info||!CUR_REPO) return;
+  addExpanded(CUR_REPO, info.members);
+  // Only a stream started from here on has the run expanded (see pendingReselect).
+  const after=graphRequestSeq;
+  pendingAnchor={oid:info.members[0], offset:r*layout.rowH-state.scrollTop, after};
+  if(!pendingReselect){
+    const sel=state.selectedRow;
+    if(sel>=0 && !isFoldRow(sel) && BACKEND.oids[sel]) pendingReselect={oid:BACKEND.oids[sel], after, center:false};
+  }
+  void reloadGraph(true, true);
+}
+// Collapse all: forget every expanded run in this repo and re-fold.
+function collapseAllFolds(){
+  if(!CUR_REPO) return;
+  clearExpanded(CUR_REPO);
+  void reloadGraph(true, true);
 }
 // Design-mode-only counterpart to goToOid: find a row by ref LABEL instead.
 // In plain-browser design mode BACKEND stays null (loadGraph's `else` branch
@@ -3152,6 +3210,11 @@ export let graphIncomplete=false;
 let loadedSeedTips=new Set();
 let loadedHeadOid=null;
 let lastRefSig=null;
+// The `expanded` list the current rows were streamed with. head_ancestor_flags
+// must lay rows out with the SAME list or its positional flags misalign, and the
+// repo's live expanded set can move ahead of the rows (expandFold before its
+// reload lands, Collapse all), so recomputeAncestorsAsync uses this snapshot.
+let loadedExpanded=[];
 // Warm-graph cache: keep the last few FULLY-loaded repo graphs in memory so
 // switching back to one (the common superproject↔submodule↔sibling dance) is
 // instant instead of a full re-stream. A deliberate memory-for-latency trade —
@@ -3176,8 +3239,9 @@ const graphCache=new LruCache(GRAPH_CACHE_CAP);
 function cacheCurrentGraph(){
   if(!CUR_REPO || !BACKEND || !graphStreamComplete || lastLoadTruncated) return;
   graphCache.set(CUR_REPO, {
+    // BACKEND carries its own foldIndex, so the fold rows restore with it.
     backend:BACKEND, g:G, loadedOids, seedTips:loadedSeedTips, headOid:loadedHeadOid,
-    refSig:lastRefSig, refRot:new Map(refRot), scrollTarget:state.scrollTarget,
+    refSig:lastRefSig, expanded:loadedExpanded, refRot:new Map(refRot), scrollTarget:state.scrollTarget,
     // Carried through the cache rather than recomputed on restore: the guard
     // above rejects a TRUNCATED load, but not one whose revwalk errored partway
     // (that leaves lastLoadTruncated false), so an entry here can legitimately
@@ -3197,7 +3261,7 @@ function restoreGraphFromCache(path){
   if(!c) return false;
   graphCache.delete(path);
   BACKEND=c.backend; G=c.g; loadedOids=c.loadedOids;
-  loadedSeedTips=c.seedTips; loadedHeadOid=c.headOid; lastRefSig=c.refSig;
+  loadedSeedTips=c.seedTips; loadedHeadOid=c.headOid; lastRefSig=c.refSig; loadedExpanded=c.expanded;
   graphStreamComplete=true; lastLoadTruncated=false; graphIncomplete=c.incomplete;
   refRot.clear(); for(const [k,v] of c.refRot) refRot.set(k,v);
   overflowHit.clear(); bufferValid=false;
@@ -3236,7 +3300,9 @@ async function startGraphStream(path, keepRows=false){
   const myGen = ++graphRequestSeq;
   dlog("graph", "stream START gen", myGen, "—", path);
   graphGeneration = myGen;
-  const fresh = { n:0, oids:[], lane:[], color:[], merge:[], gapStart:[0], gapTop:[], gapBot:[], gapColor:[], rows:[], refs:[], allRefs:[], ncol:7, laneCount:0 };
+  // foldIndex (member oid -> fold row) lives ON the BACKEND it describes, so the
+  // keep-old-rows swap and the warm-graph cache always pair it with its rows.
+  const fresh = { n:0, oids:[], lane:[], color:[], merge:[], gapStart:[0], gapTop:[], gapBot:[], gapColor:[], rows:[], refs:[], allRefs:[], ncol:7, laneCount:0, foldIndex:new FoldIndex() };
   // Nothing worth keeping (no graph yet, or an empty one) → reset up front as before.
   if(keepRows && BACKEND && G && G.N>0){ heldRows={gen:myGen, backend:fresh}; setGraphStale(true); }
   else { dropHeldRows(); BACKEND = fresh; }
@@ -3254,6 +3320,7 @@ async function startGraphStream(path, keepRows=false){
   // flags disagreeing.
   graphIncomplete=false;
   loadedOids=new Set();
+  loadedExpanded=expandedFor(path);
   setGraphLoadingPill(true,0);
   // Batches arrive via the global "graph-batch" event (listener registered just
   // below, before the boot-time openRepo). This used a per-load ipc Channel to
@@ -3262,7 +3329,7 @@ async function startGraphStream(path, keepRows=false){
   // new window's graph stayed blank). The backend now emits again, but via
   // emit_on_main (main-thread marshaled), so it's still deadlock-free. onGraphBatch
   // self-filters by generation, so a superseded stream's late batches are ignored.
-  try{ await tinvoke("load_graph", { path, requestId: myGen, expanded: [] }); }
+  try{ await tinvoke("load_graph", { path, requestId: myGen, expanded: loadedExpanded }); }
   catch(e){
     // load_graph rejected (e.g. the repo can't be opened) — no batch will ever
     // arrive to swap the held rows out, so fall back to the old reset-up-front
@@ -3318,12 +3385,22 @@ function onGraphBatch(payload){
   const graphLoading=$("#graphLoading");
   if(graphLoading) graphLoading.style.display="none";
 
+  const firstRow=BACKEND.rows.length;
   appendAll(BACKEND.rows, payload.rows);
   // Full oids, parallel to rows — used by the fast-refresh gates (see
   // reloadGraph). Accumulated into the loadedOids Set here too, incrementally,
   // so membership stays O(1) without ever rebuilding the Set from BACKEND.rows.
   appendAll(BACKEND.oids, payload.oids);
   for(let i=0;i<payload.oids.length;i++) loadedOids.add(payload.oids[i]);
+  // Fold rows: index their members (goToOid into a fold) and count them as
+  // loaded — they're in the walk, just not on their own rows, and Gate A must
+  // not read "a ref tip on a folded commit" as new commits.
+  for(let i=0;i<payload.rows.length;i++){
+    const f=payload.rows[i].fold;
+    if(!f) continue;
+    BACKEND.foldIndex.add(firstRow+i, f);
+    for(const m of f.members) loadedOids.add(m);
+  }
   appendAll(BACKEND.lane, payload.lane);
   appendAll(BACKEND.color, payload.color);
   appendAll(BACKEND.merge, payload.merge);
@@ -3350,6 +3427,10 @@ function onGraphBatch(payload){
 
   G=buildGFromBackend(BACKEND);
   recomputeLayout(); // grows contentH/maxScroll to match the now-larger G.N
+  if(pendingAnchor && payload.generation>pendingAnchor.after){
+    const i=payload.oids.indexOf(pendingAnchor.oid);
+    if(i>=0){ state.scrollTop=state.scrollTarget=clampScroll((firstRow+i)*layout.rowH-pendingAnchor.offset); pendingAnchor=null; }
+  }
   detailCtrl.showHero(BACKEND.n, payload.elapsedMs); // live-updating "N commits laid out in M ms"
   dirty=true;
   // ADVERSARIALLY-FOUND FIX: a real repo with a wide/dense stretch of history
@@ -3416,8 +3497,17 @@ function onGraphBatch(payload){
     // to-commit either).
     else if(payload.truncated){ Tama.set("curious"); Tama.warn(t("legacy.history_truncated",{count:BACKEND.n.toLocaleString()}),6500); }
     else { Tama.set("curious"); Tama.say(t("legacy.history_loaded",{count:BACKEND.n.toLocaleString(),ms:payload.elapsedMs.toFixed(0)}),4200); }
-    if(pendingReselect){
-      if(pendingReselect.sha){
+    // Never delivered (the commit is gone) — don't leak into the next load.
+    if(pendingAnchor && payload.generation>pendingAnchor.after) pendingAnchor=null;
+    if(pendingReselect && !(pendingReselect.oid && payload.generation<=pendingReselect.after)){
+      if(pendingReselect.oid){
+        const row=BACKEND.oids.indexOf(pendingReselect.oid);
+        if(row>=0 && !isFoldRow(row)){
+          select(row);
+          if(pendingReselect.center!==false) state.scrollTarget=clampScroll(row*layout.rowH-(view.cssH-bandH())/2);
+          dirty=true;
+        }
+      } else if(pendingReselect.sha){
         const row=BACKEND.rows.findIndex(r=>r.sha===pendingReselect.sha);
         // Center within the scrollable viewport BELOW the pinned header
         // (view.cssH-bandH()), not the full canvas height — see bandH()'s comment.
@@ -3487,7 +3577,7 @@ async function openRepo(path){
   graphGeneration = ++graphRequestSeq;
   // A held same-repo reload swap (and its reselect) is moot — this open replaces
   // the graph itself, and the old repo's selection means nothing in the new one.
-  dropHeldRows(); pendingReselect=null;
+  dropHeldRows(); pendingReselect=null; pendingAnchor=null;
   // An automated bisect run (bisect_run_start) is a real, long-lived blocking
   // Tauri call actually executing the user's command against THIS repo's
   // working tree. Switching repos out from under it would leave it running
@@ -3511,6 +3601,10 @@ async function openRepo(path){
   const graphLoading=$("#graphLoading");
   Tama.set("thinking");
   try{
+    // Before any load or refresh of this repo: tryFastRefresh's focus rule must
+    // be right from the very first refresh (the cache-hit reconcile below runs
+    // well before the sidebar ever reports PinnedState).
+    focusPinned=await readFocusPinned(path);
     // Warm-cache hit: put the previously-loaded graph straight back on screen —
     // no stream, no overlay, no wait. Miss: show the overlay and stream fresh
     // (load_graph itself returns almost instantly — a generation id, not the
@@ -3715,7 +3809,7 @@ function recomputeAncestorsAsync(){
   const genAtCall=graphGeneration;
   const nAtCall=BACKEND?BACKEND.n:-1;
   const repo=CUR_REPO;
-  commands.headAncestorFlags(repo, []).then(res=>{
+  commands.headAncestorFlags(repo, loadedExpanded).then(res=>{
     if(res.status!=="ok") return;
     if(graphGeneration!==genAtCall || !BACKEND || BACKEND.n!==nAtCall || CUR_REPO!==repo) return;
     const af=res.data;
@@ -3766,6 +3860,16 @@ async function tryFastRefresh(){
     if(r.status!=="ok"){ dlog("reload", "FULL — graphFastRefresh failed:", r.error); return false; }
     cur=r.data;
   }catch(e){ dlog("reload", "FULL — graphFastRefresh threw:", String(e)); return false; }
+
+  // Focus-pinned mode: row ORDER (and so the folds and the positional ancestor
+  // flags) depends on where HEAD and the refs sit, so ANY HEAD or ref change is
+  // a full reload — never the refs-only fast path or its recomputeAncestorsAsync
+  // against the old rows (the n-guard can't catch a re-split with equal n).
+  // refSig is the backend's whole-ref-set signature, the same one the no-op
+  // check below compares.
+  if(mustFullReload(focusPinned, {head:loadedHeadOid??"", refSig:lastRefSig??""}, {head:cur.headOid??"", refSig:cur.refSig??""})){
+    dlog("reload", "FULL — focus mode: HEAD or refs changed"); return false;
+  }
 
   // Pure working-tree change (staging, an external edit): the entire ref set
   // and HEAD are unchanged, so the graph needs no work at all — the caller's
@@ -3846,8 +3950,12 @@ async function reloadGraph(preserveRow, forceFull=false){
           // startGraphStream()'s await returns. A coalesced second pass (Undo +
           // the file watcher both reloading) that finds the selection already
           // reset by the first pass's swap keeps that pass's pending reselect.
-          if(keepSha||keepWorkdir) pendingReselect = keepSha ? {sha:keepSha} : {workdir:true};
-          else if(!nextPreserveRow) pendingReselect = null;
+          // An {oid} reselect (goToOid into a fold / expandFold) is a
+          // deliberate target, not a stale selection: it wins over both.
+          if(!(pendingReselect && pendingReselect.oid)){
+            if(keepSha||keepWorkdir) pendingReselect = keepSha ? {sha:keepSha} : {workdir:true};
+            else if(!nextPreserveRow) pendingReselect = null;
+          }
           await startGraphStream(CUR_REPO, true);
           await sidebarCtrl.refresh(CUR_REPO); await Safety.refresh();
         }
@@ -3930,7 +4038,7 @@ function bootEmpty(){
   // match a real backend-issued generation (GraphLoadState's counter starts
   // at 1 and only ever increases).
   graphGeneration=-1;
-  pendingReselect=null;
+  pendingReselect=null; pendingAnchor=null;
   dropHeldRows();
   Safety.snaps=[]; Safety.updateBadge();
   if(IN_TAURI) tinvoke("unwatch_repo").catch(e=>console.error("unwatch_repo",e));
@@ -4168,4 +4276,6 @@ export { reloadGraph, cheer, highlight, resolveLang, registerPluginLanguages, Ta
   // re-listed here, that would be a duplicate export.
   enterSubmodule, navigateToRepo,
   // Keyboard openers for surfaces that were pointer-only (see #144).
-  openCommitMenuForSelectedRow, expandSidebar };
+  openCommitMenuForSelectedRow, expandSidebar,
+  // Fold rows (focus-pinned mode) — see folds.ts and the "Fold rows" block.
+  isFoldRow, foldAt, expandFold, collapseAllFolds, setFocusPinned };

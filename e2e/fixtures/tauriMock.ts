@@ -555,6 +555,8 @@ function makeInvokeHandler(repo: TempRepo, calls: RecordedCall[], sync: PendingS
         return { inProgress: false, op: "", files: [] };
       case "get_visible_branches":
         return { local: null, remote: null, auto: false }; // no filter — show every branch
+      case "get_pinned":
+        return { refs: [], focus: false }; // nothing pinned, focus off (openRepo reads it)
       case "submodule_superproject_chain":
         return []; // not a submodule, so no ancestors
       case "bisect_status":
