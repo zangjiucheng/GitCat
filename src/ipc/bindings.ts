@@ -36,9 +36,9 @@ export const commands = {
  * but somehow fails mid-walk (rare) is instead surfaced via a final
  * `GraphBatch.error`, since by that point this command has already returned.
  */
-async loadGraph(path: string, requestId: number) : Promise<Result<null, string>> {
+async loadGraph(path: string, requestId: number, expanded: string[]) : Promise<Result<null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("load_graph", { path, requestId }) };
+    return { status: "ok", data: await TAURI_INVOKE("load_graph", { path, requestId, expanded }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -109,14 +109,14 @@ async graphFastRefresh(path: string) : Promise<Result<FastRefresh, string>> {
 }
 },
 /**
- * JS: `commands.headAncestorFlags(path)`. Positional recompute of the graph's
- * `ancestor` dimming bits after HEAD moved (checkout), without a full reload —
- * see `head_ancestor_flags_core`. Honors the current visible-branch filter so
- * its walk matches the loaded graph's.
+ * JS: `commands.headAncestorFlags(path, expanded)`. Positional recompute of the
+ * graph's `ancestor` dimming bits after HEAD moved (checkout), without a full
+ * reload — see `head_ancestor_flags_core`. Takes the same graph scope (and,
+ * in focus mode, the same `expanded` runs) as the load, so its rows match.
  */
-async headAncestorFlags(path: string) : Promise<Result<AncestorFlags, string>> {
+async headAncestorFlags(path: string, expanded: string[]) : Promise<Result<AncestorFlags, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("head_ancestor_flags", { path }) };
+    return { status: "ok", data: await TAURI_INVOKE("head_ancestor_flags", { path, expanded }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -3958,7 +3958,12 @@ export type CommitInfo = { sha: string; subject: string }
 /**
  * Per-commit metadata (one entry per row, row = index).
  */
-export type CommitMeta = { sha: string; subject: string; an: Person; cm: Person; refs: RefChip[]; merge: boolean; ancestor: boolean }
+export type CommitMeta = { sha: string; subject: string; an: Person; cm: Person; refs: RefChip[]; merge: boolean; ancestor: boolean; 
+/**
+ * Set on a fold row only (focus mode): the linear run of commits this one
+ * row stands for. A fold row's own `sha`/`subject` are empty.
+ */
+fold: FoldInfo | null }
 export type CommitObject = { sha: string; shortSha: string; author: PlumbingPerson; committer: PlumbingPerson; parents: string[]; tree: string; message: string }
 export type CommitSignature = { sha: string; status: SigStatus; code: string; signer: string; key: string; fingerprint: string; detail: string }
 /**
@@ -4207,6 +4212,11 @@ touchedCommits: number }
  * Rust `Err`) — see module docs on the failure model.
  */
 export type FilterRepoResult = { ok: boolean; message: string; backupBundle: string | null; commitsBefore: number | null; commitsAfter: number | null }
+/**
+ * A fold row's run (see `layout::FoldingLayout`): `members` are full oids,
+ * newest first; `oldest`/`newest` bound the members' committer times.
+ */
+export type FoldInfo = { count: number; members: string[]; oldest: number; newest: number }
 export type GitIdentity = { 
 /**
  * Effective value: this repo's own local override if set, otherwise

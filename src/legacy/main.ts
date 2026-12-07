@@ -3262,7 +3262,7 @@ async function startGraphStream(path, keepRows=false){
   // new window's graph stayed blank). The backend now emits again, but via
   // emit_on_main (main-thread marshaled), so it's still deadlock-free. onGraphBatch
   // self-filters by generation, so a superseded stream's late batches are ignored.
-  try{ await tinvoke("load_graph", { path, requestId: myGen }); }
+  try{ await tinvoke("load_graph", { path, requestId: myGen, expanded: [] }); }
   catch(e){
     // load_graph rejected (e.g. the repo can't be opened) — no batch will ever
     // arrive to swap the held rows out, so fall back to the old reset-up-front
@@ -3715,7 +3715,7 @@ function recomputeAncestorsAsync(){
   const genAtCall=graphGeneration;
   const nAtCall=BACKEND?BACKEND.n:-1;
   const repo=CUR_REPO;
-  commands.headAncestorFlags(repo).then(res=>{
+  commands.headAncestorFlags(repo, []).then(res=>{
     if(res.status!=="ok") return;
     if(graphGeneration!==genAtCall || !BACKEND || BACKEND.n!==nAtCall || CUR_REPO!==repo) return;
     const af=res.data;

@@ -1,5 +1,6 @@
 //! Tauri commands exposed to the frontend.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -9,10 +10,10 @@ use tauri::{AppHandle, Manager, State, Wry};
 
 use crate::git_read::{collect_refs, filter_hidden_chips, read_repo, seed_tip_oids, walk_repo};
 use crate::i18n_err::{ierr, ierrp};
-use crate::layout::{layout, LayoutBuilder, NCOL};
+use crate::layout::{layout, EmittedRow, FoldingLayout, NCOL};
 use crate::model::{
-    AncestorFlags, CommitDetail, CommitMeta, DiffHunkRow, DiffLineRow, FastRefresh, FileChange,
-    GraphBatch, GraphData, Person,
+    AncestorFlags, CommitDetail, CommitMeta, DiffHunkRow, DiffLineRow, FastRefresh, FileChange, FoldInfo,
+    GraphBatch, GraphData, Person, RefChip,
 };
 
 /// Static app metadata for the custom About panel — the same `PackageInfo`
@@ -225,7 +226,13 @@ fn unsupported_format_message(why: &crate::repo_format::Unsupported) -> String {
 /// `GraphBatch.error`, since by that point this command has already returned.
 #[tauri::command]
 #[specta::specta]
-pub async fn load_graph(app: AppHandle<Wry>, state: State<'_, GraphLoadState>, path: String, request_id: u64) -> Result<(), String> {
+pub async fn load_graph(
+    app: AppHandle<Wry>,
+    state: State<'_, GraphLoadState>,
+    path: String,
+    request_id: u64,
+    expanded: Vec<String>,
+) -> Result<(), String> {
     // Accepted SYNCHRONOUSLY, before the probe below even starts — any batch
     // the spawned walk emits from this point on will already match.
     state.accept(request_id);
@@ -250,7 +257,7 @@ pub async fn load_graph(app: AppHandle<Wry>, state: State<'_, GraphLoadState>, p
     // repo-touching command, just not awaited this one time. This is what
     // lets `load_graph` return here almost immediately while the real walk
     // continues in the background, purely via emitted `"graph-batch"` events.
-    tauri::async_runtime::spawn_blocking(move || stream_graph(&app2, request_id, &path));
+    tauri::async_runtime::spawn_blocking(move || stream_graph(&app2, request_id, &path, &expanded));
     Ok(())
 }
 
@@ -261,11 +268,11 @@ pub async fn load_graph(app: AppHandle<Wry>, state: State<'_, GraphLoadState>, p
 /// spawned it.
 ///
 /// Interleaves [`crate::git_read::walk_repo`]'s revwalk with a
-/// [`LayoutBuilder`], buffering up to [`BATCH_SIZE`] rows before emitting a
+/// [`FoldingLayout`], buffering up to [`BATCH_SIZE`] rows before emitting a
 /// `"graph-batch"` event — WITH A ONE-ROW LAG: a row's own trailing gap is
-/// only known once the NEXT commit is processed (`LayoutBuilder::push`'s own
+/// only known once the NEXT row is laid out (`LayoutBuilder::push`'s own
 /// doc comment), so each row is held in `pending` until the following
-/// `push()` call reveals its gap, then moved into the batch. The very last
+/// row reveals its gap, then moved into the batch. The very last
 /// row's trailing gap is empty (nothing below the last row — matches
 /// `layout()`'s own indexing) and is flushed once the walk itself ends.
 ///
@@ -277,7 +284,7 @@ pub async fn load_graph(app: AppHandle<Wry>, state: State<'_, GraphLoadState>, p
 /// unit-testable without a real `AppHandle` — mirrors `watch.rs`'s
 /// `start_watching`/`watch_repo` split and `git_bisect.rs`'s
 /// `run_bisect`/`bisect_run_start` split (see `tests/graph.rs`).
-fn stream_graph(app: &AppHandle<Wry>, gen: u64, path: &str) {
+fn stream_graph(app: &AppHandle<Wry>, gen: u64, path: &str, expanded: &[String]) {
     let state = app.state::<GraphLoadState>();
     if !state.is_current(gen) {
         return; // superseded before this task even got scheduled — skip the vb lookup/walk-setup entirely
@@ -287,6 +294,7 @@ fn stream_graph(app: &AppHandle<Wry>, gen: u64, path: &str) {
     // convenience, not a correctness requirement, and `path` has ALREADY been
     // confirmed to open fine by `load_graph`'s own synchronous probe.
     let vb = crate::repo_registry::graph_scope_for(app, path).unwrap_or_default();
+    let expanded = parse_expanded(expanded);
 
     // See MIN_BATCH_INTERVAL's own doc comment — throttles the walk's own
     // emission rate so it can never flood the frontend's main thread faster
@@ -297,6 +305,8 @@ fn stream_graph(app: &AppHandle<Wry>, gen: u64, path: &str) {
         path,
         vb.local.as_deref(),
         vb.remote.as_deref(),
+        vb.fold,
+        &expanded,
         gen,
         BATCH_SIZE,
         MAX_LIVE_COMMITS,
@@ -365,10 +375,20 @@ fn stream_graph(app: &AppHandle<Wry>, gen: u64, path: &str) {
 /// client-side by its `generation` not matching whatever the frontend is
 /// currently expecting, so a stale walk winding down never corrupts a newer
 /// one's in-progress graph.
+///
+/// `fold` (focus mode) runs the walk through a [`FoldingLayout`]: linear runs
+/// of unpinned commits come out as one fold row each (`CommitMeta.fold`),
+/// except runs holding any oid in `expanded`. A held run emits nothing until
+/// its terminator arrives, so `finish()` runs on every exit but a cancel — at
+/// the end of history, at the cap, and after a walk error — and its rows go
+/// through the same one-row lag before the final flush. `max_commits` counts
+/// walked commits (held fold members included), not rows.
 pub fn stream_graph_core(
     path: &str,
     visible_local: Option<&[String]>,
     visible_remote: Option<&[String]>,
+    fold: bool,
+    expanded: &HashSet<git2::Oid>,
     generation: u64,
     batch_size: usize,
     max_commits: usize,
@@ -376,7 +396,8 @@ pub fn stream_graph_core(
     mut on_batch: impl FnMut(GraphBatch),
 ) {
     let t0 = Instant::now();
-    let mut builder = LayoutBuilder::new();
+    let head_oid = head_commit_oid(path);
+    let mut folder = FoldingLayout::new(fold, expanded.clone());
     let mut total = 0usize;
     // The first batch flushes at FIRST_BATCH_SIZE rows instead of `batch_size`,
     // so the first frame paints fast; flipped false after that first flush.
@@ -396,9 +417,12 @@ pub fn stream_graph_core(
     let mut b_gap_top: Vec<i16> = Vec::new();
     let mut b_gap_bot: Vec<i16> = Vec::new();
     let mut b_gap_color: Vec<u8> = Vec::new();
-    // The most recently pushed row's own (meta, full oid, lane, color, merge) —
-    // held back exactly one step, see this function's own doc comment.
-    let mut pending: Option<(CommitMeta, String, i16, u8, u8)> = None;
+    // Commits the current batch stands for: a fold row weighs 1 + its members,
+    // so a folded stretch of history still flushes at a steady pace.
+    let mut b_weight = 0usize;
+    // The most recently emitted row's own (meta, full oid, lane, color, merge,
+    // weight) — held back exactly one step, see this function's own doc comment.
+    let mut pending: Option<(CommitMeta, String, i16, u8, u8, usize)> = None;
 
     macro_rules! flush {
         ($done:expr, $error:expr, $truncated:expr) => {
@@ -415,7 +439,7 @@ pub fn stream_graph_core(
                     gap_bot: std::mem::take(&mut b_gap_bot),
                     gap_color: std::mem::take(&mut b_gap_color),
                     ncol: NCOL,
-                    lane_count: builder.lane_count(),
+                    lane_count: folder.lane_count(),
                     total_so_far: total,
                     done: $done,
                     truncated: $truncated,
@@ -424,6 +448,39 @@ pub fn stream_graph_core(
                 });
             }
         };
+    }
+
+    // One row the folder emitted: `out.gap_segments` belongs to the PREVIOUS
+    // row (whatever is currently in `pending`) — see this function's own doc
+    // comment — so that one moves into the batch and this one is staged.
+    macro_rules! emit_row {
+        ($row:expr, $refs:expr, $out:expr) => {{
+            let out = $out;
+            if let Some((pm, poid, pl, pc, pmg, pw)) = pending.take() {
+                b_rows.push(pm);
+                b_oids.push(poid);
+                b_lane.push(pl);
+                b_color.push(pc);
+                b_merge.push(pmg);
+                b_gap_counts.push(out.gap_segments.len() as i32);
+                for &(t, bt, col) in &out.gap_segments {
+                    b_gap_top.push(t);
+                    b_gap_bot.push(bt);
+                    b_gap_color.push(col);
+                }
+                b_weight += pw;
+                total += 1;
+            }
+            let (meta, oid, weight) = emitted_row_meta($row, $refs, out.merge == 1);
+            pending = Some((meta, oid, out.lane, out.color, out.merge, weight));
+
+            let row_threshold = if first_batch { FIRST_BATCH_SIZE.min(batch_size) } else { batch_size };
+            if b_weight >= row_threshold || b_gap_top.len() >= MAX_GAP_SEGMENTS_PER_BATCH {
+                flush!(false, None, false);
+                b_weight = 0;
+                first_batch = false;
+            }
+        }};
     }
 
     // NOTE: the `ancestor` bit (dims a commit already merged into HEAD) is
@@ -440,53 +497,23 @@ pub fn stream_graph_core(
         if should_cancel() {
             return false;
         }
-        if total >= max_commits {
+        if folder.walked() >= max_commits {
             hit_ceiling = true;
             return false;
         }
 
-        let sha = raw.id.to_string();
-        let short_sha = sha[..7.min(sha.len())].to_string();
-        let row_refs = refs.get(&sha).cloned().unwrap_or_default();
-        let out = builder.push(&raw);
-
-        // `out.gap_segments` belongs to the PREVIOUS row (whatever is
-        // currently in `pending`) — see this function's own doc comment.
-        if let Some((pm, poid, pl, pc, pmg)) = pending.take() {
-            b_rows.push(pm);
-            b_oids.push(poid);
-            b_lane.push(pl);
-            b_color.push(pc);
-            b_merge.push(pmg);
-            b_gap_counts.push(out.gap_segments.len() as i32);
-            for &(t, bt, col) in &out.gap_segments {
-                b_gap_top.push(t);
-                b_gap_bot.push(bt);
-                b_gap_color.push(col);
-            }
-            total += 1;
-        }
-
-        pending = Some((
-            CommitMeta {
-                sha: short_sha,
-                subject: raw.subject.clone(),
-                an: Person { n: raw.author.0.clone(), e: raw.author.1.clone(), t: raw.author.2 },
-                cm: Person { n: raw.committer.0.clone(), e: raw.committer.1.clone(), t: raw.committer.2 },
-                refs: row_refs,
-                merge: out.merge == 1,
-                ancestor: false, // deferred — filled by the frontend's head_ancestor_flags recompute (see note above)
-            },
-            sha,
-            out.lane,
-            out.color,
-            out.merge,
-        ));
-
-        let row_threshold = if first_batch { FIRST_BATCH_SIZE.min(batch_size) } else { batch_size };
-        if b_rows.len() >= row_threshold || b_gap_top.len() >= MAX_GAP_SEGMENTS_PER_BATCH {
-            flush!(false, None, false);
-            first_batch = false;
+        let id = raw.id;
+        let row_refs = refs.get(&id.to_string()).cloned().unwrap_or_default();
+        let pinned = !row_refs.is_empty() || Some(id) == head_oid;
+        // Only this commit can carry chips: a held member released by it was
+        // foldable, i.e. unpinned, i.e. chip-less.
+        let mut row_refs = Some(row_refs);
+        for (row, out) in folder.push(raw, pinned) {
+            let chips = match &row {
+                EmittedRow::Commit(c) if c.id == id => row_refs.take().unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            emit_row!(row, chips, out);
         }
 
         true
@@ -498,9 +525,15 @@ pub fn stream_graph_core(
         return;
     }
 
+    // Release the runs still held (end of history, the cap, or a walk error) —
+    // members of a held run are never pinned, so they carry no chips.
+    for (row, out) in folder.finish() {
+        emit_row!(row, Vec::new(), out);
+    }
+
     // The last row's own trailing gap is empty (nothing below it) — matches
     // `layout()`'s own indexing exactly.
-    if let Some((pm, poid, pl, pc, pmg)) = pending.take() {
+    if let Some((pm, poid, pl, pc, pmg, _)) = pending.take() {
         b_rows.push(pm);
         b_oids.push(poid);
         b_lane.push(pl);
@@ -514,6 +547,72 @@ pub fn stream_graph_core(
     flush!(true, error, hit_ceiling);
 }
 
+/// HEAD's commit, resolved once before a graph walk: focus mode never folds
+/// it. Unborn HEAD, a HEAD that doesn't peel, or a repo that won't open → None.
+fn head_commit_oid(path: &str) -> Option<git2::Oid> {
+    let repo = crate::trust::open_repo(path).ok()?;
+    let head = repo.head().ok()?;
+    let id = head.peel_to_commit().ok()?.id();
+    Some(id)
+}
+
+/// The `expanded` oids a command received, parsed; invalid strings are ignored.
+fn parse_expanded(expanded: &[String]) -> HashSet<git2::Oid> {
+    expanded.iter().filter_map(|s| git2::Oid::from_str(s).ok()).collect()
+}
+
+/// The oid a row stands at: the commit's own, or a fold row's newest member's.
+fn emitted_row_oid(row: &EmittedRow) -> git2::Oid {
+    match row {
+        EmittedRow::Commit(c) => c.id,
+        EmittedRow::Fold(members) => members[0].id,
+    }
+}
+
+/// Wire meta, full oid and batch weight (commits it stands for) of one row
+/// a [`FoldingLayout`] emitted. A fold row has no sha/subject/chips of its
+/// own; it borrows its newest member's author/committer.
+fn emitted_row_meta(row: EmittedRow, refs: Vec<RefChip>, merge: bool) -> (CommitMeta, String, usize) {
+    let person = |p: &(String, String, i64)| Person { n: p.0.clone(), e: p.1.clone(), t: p.2 };
+    match row {
+        EmittedRow::Commit(c) => {
+            let sha = c.id.to_string();
+            let meta = CommitMeta {
+                sha: sha[..7.min(sha.len())].to_string(),
+                subject: c.subject,
+                an: person(&c.author),
+                cm: person(&c.committer),
+                refs,
+                merge,
+                ancestor: false, // deferred — filled by the frontend's head_ancestor_flags recompute
+                fold: None,
+            };
+            (meta, sha, 1)
+        }
+        EmittedRow::Fold(members) => {
+            let times = members.iter().map(|m| m.committer.2);
+            let info = FoldInfo {
+                count: members.len() as u32,
+                members: members.iter().map(|m| m.id.to_string()).collect(),
+                oldest: times.clone().min().unwrap_or(0),
+                newest: times.max().unwrap_or(0),
+            };
+            let meta = CommitMeta {
+                sha: String::new(),
+                subject: String::new(),
+                an: person(&members[0].author),
+                cm: person(&members[0].committer),
+                refs: Vec::new(),
+                merge: false,
+                ancestor: false,
+                fold: Some(info),
+            };
+            let weight = 1 + members.len();
+            (meta, members[0].id.to_string(), weight)
+        }
+    }
+}
+
 /// Ancestor-of-HEAD set — the commits already IN the current branch, so the UI
 /// can dim them and let un-merged work stand out. A revwalk pushing ONLY HEAD,
 /// collected as oids (best-effort: a detached/unborn HEAD => empty set =>
@@ -521,7 +620,7 @@ pub fn stream_graph_core(
 /// O(1). The `HashSet` owns the oids, so it outlives the repo opened for it.
 /// Shared by `stream_graph_core` (full load) and `head_ancestor_flags` (the
 /// incremental recompute after a checkout), so the two can never disagree.
-fn head_ancestor_set(path: &str) -> std::collections::HashSet<git2::Oid> {
+fn head_ancestor_set(path: &str) -> HashSet<git2::Oid> {
     crate::trust::open_repo(path)
         .ok()
         .and_then(|repo| {
@@ -536,8 +635,8 @@ fn head_ancestor_set(path: &str) -> std::collections::HashSet<git2::Oid> {
 /// graph, positionally, WITHOUT rebuilding it — the cheap half of a fast
 /// checkout refresh (see the frontend's `fastRefreshGraph`). Walks the same
 /// revwalk `stream_graph_core` does (same visibility, same `MAX_LIVE_COMMITS`
-/// cap, same one-row lag) but emits a bare `Vec<bool>` instead of `CommitMeta`
-/// + layout + gap segments — so `flags[i]` lines up with graph row `i` by
+/// cap, same folding) but emits a bare `Vec<bool>` instead of `CommitMeta`
+/// + gap segments — so `flags[i]` lines up with graph row `i` by
 /// construction. That alignment only holds while the reachable set is unchanged
 /// (which the frontend's Gate A/B have already established); `n` is returned so
 /// the frontend can defend against a set that changed under it (apply only if
@@ -546,27 +645,32 @@ pub fn head_ancestor_flags_core(
     path: &str,
     visible_local: Option<&[String]>,
     visible_remote: Option<&[String]>,
+    fold: bool,
+    expanded: &HashSet<git2::Oid>,
 ) -> AncestorFlags {
     let head_ancestors = head_ancestor_set(path);
+    let head_oid = head_commit_oid(path);
+    let mut folder = FoldingLayout::new(fold, expanded.clone());
     let mut flags: Vec<bool> = Vec::new();
-    // One-row lag mirrors `stream_graph_core` EXACTLY so the row count/order
-    // (and thus every index) matches: cap-check first (using rows-finalized-so-
-    // far, i.e. `flags.len()`, as its `total`), then flush the previous row,
-    // then stage this one; the trailing row is flushed after the walk.
-    let mut pending: Option<bool> = None;
-    let _ = walk_repo(path, visible_local, visible_remote, |raw, _refs| {
-        if flags.len() >= MAX_LIVE_COMMITS {
+    // Mirrors `stream_graph_core` EXACTLY so the row count/order (and thus
+    // every index) matches: the same folder, the same pinned test, the same
+    // walked-commits cap, `finish()` after the walk. A fold row's flag is its
+    // newest member's. (The stream's one-row lag only delays rows, never
+    // reorders or drops them, so a plain push per emitted row lines up.)
+    let mut push_flags = |rows: Vec<(EmittedRow, crate::layout::RowOut)>| {
+        flags.extend(rows.iter().map(|(row, _)| head_ancestors.contains(&emitted_row_oid(row))));
+    };
+    let _ = walk_repo(path, visible_local, visible_remote, |raw, refs| {
+        if folder.walked() >= MAX_LIVE_COMMITS {
             return false;
         }
-        if let Some(pb) = pending.take() {
-            flags.push(pb);
-        }
-        pending = Some(head_ancestors.contains(&raw.id));
+        // Only consulted when folding — spare the oid-to-string per commit otherwise.
+        let pinned = fold
+            && (refs.get(&raw.id.to_string()).is_some_and(|chips| !chips.is_empty()) || Some(raw.id) == head_oid);
+        push_flags(folder.push(raw, pinned));
         true
     });
-    if let Some(pb) = pending.take() {
-        flags.push(pb);
-    }
+    push_flags(folder.finish());
     AncestorFlags { n: flags.len(), flags }
 }
 
@@ -654,16 +758,17 @@ pub async fn graph_fast_refresh(app: AppHandle<Wry>, path: String) -> Result<Fas
     .await
 }
 
-/// JS: `commands.headAncestorFlags(path)`. Positional recompute of the graph's
-/// `ancestor` dimming bits after HEAD moved (checkout), without a full reload —
-/// see `head_ancestor_flags_core`. Honors the current visible-branch filter so
-/// its walk matches the loaded graph's.
+/// JS: `commands.headAncestorFlags(path, expanded)`. Positional recompute of the
+/// graph's `ancestor` dimming bits after HEAD moved (checkout), without a full
+/// reload — see `head_ancestor_flags_core`. Takes the same graph scope (and,
+/// in focus mode, the same `expanded` runs) as the load, so its rows match.
 #[tauri::command]
 #[specta::specta]
-pub async fn head_ancestor_flags(app: AppHandle<Wry>, path: String) -> Result<AncestorFlags, String> {
+pub async fn head_ancestor_flags(app: AppHandle<Wry>, path: String, expanded: Vec<String>) -> Result<AncestorFlags, String> {
     crate::blocking::run_blocking(move || {
         let vb = crate::repo_registry::graph_scope_for(&app, &path).unwrap_or_default();
-        Ok(head_ancestor_flags_core(&path, vb.local.as_deref(), vb.remote.as_deref()))
+        let expanded = parse_expanded(&expanded);
+        Ok(head_ancestor_flags_core(&path, vb.local.as_deref(), vb.remote.as_deref(), vb.fold, &expanded))
     })
     .await
 }
@@ -702,6 +807,7 @@ pub fn build_graph(
                 refs: read.refs.remove(&sha).unwrap_or_default(),
                 merge: lay.merge[i] == 1,
                 ancestor: false, // non-streaming path — dimming is a live-graph feature
+                fold: None,
             }
         })
         .collect();

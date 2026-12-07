@@ -38,6 +38,19 @@ pub struct CommitMeta {
     // The frontend dims these so un-merged work (not yet on the current branch)
     // stands out. Only the streaming graph load sets it; other paths leave false.
     pub ancestor: bool,
+    /// Set on a fold row only (focus mode): the linear run of commits this one
+    /// row stands for. A fold row's own `sha`/`subject` are empty.
+    pub fold: Option<FoldInfo>,
+}
+
+/// A fold row's run (see `layout::FoldingLayout`): `members` are full oids,
+/// newest first; `oldest`/`newest` bound the members' committer times.
+#[derive(Serialize, Clone, specta::Type)]
+pub struct FoldInfo {
+    pub count: u32,
+    pub members: Vec<String>,
+    pub oldest: i64,
+    pub newest: i64,
 }
 
 /// One line inside a diff hunk. `old_no`/`new_no` are the 1-based line numbers

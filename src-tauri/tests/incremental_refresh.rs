@@ -7,6 +7,8 @@
 
 mod common;
 
+use std::collections::HashSet;
+
 use gitcat_lib::commands::{graph_fast_refresh_core, head_ancestor_flags_core, stream_graph_core};
 use gitcat_lib::model::GraphBatch;
 
@@ -37,7 +39,7 @@ fn build_diverged() -> (common::TempRepo, [String; 4]) {
 /// below verify (it's what the frontend's recomputeAncestorsAsync relies on).
 fn stream_rows(path: &str) -> Vec<(String, bool)> {
     let mut batches: Vec<GraphBatch> = Vec::new();
-    stream_graph_core(path, None, None, 1, 100, usize::MAX, || false, |b| batches.push(b));
+    stream_graph_core(path, None, None, false, &HashSet::new(), 1, 100, usize::MAX, || false, |b| batches.push(b));
     let mut out = Vec::new();
     for b in &batches {
         for (i, oid) in b.oids.iter().enumerate() {
@@ -53,7 +55,7 @@ fn head_ancestor_flags_core_aligns_with_the_stream_and_supplies_the_deferred_dim
     let path = repo.path();
 
     let rows = stream_rows(&path); // (full oid, ancestor) per row, in walk order
-    let af = head_ancestor_flags_core(&path, None, None);
+    let af = head_ancestor_flags_core(&path, None, None, false, &HashSet::new());
 
     // The stream DEFERS the dimming bit — every row comes back undimmed.
     assert!(rows.iter().all(|(_, a)| !*a), "stream_graph_core emits ancestor:false for every row (deferred)");
@@ -81,7 +83,7 @@ fn head_ancestor_flags_core_tracks_head_after_a_checkout() {
     repo.must(&["checkout", "-q", "feature"]);
 
     let rows = stream_rows(&path);
-    let af = head_ancestor_flags_core(&path, None, None);
+    let af = head_ancestor_flags_core(&path, None, None, false, &HashSet::new());
     assert_eq!(af.n, rows.len());
     assert!(rows.iter().all(|(_, a)| !*a), "stream defers the ancestor bit");
 
@@ -167,7 +169,7 @@ fn fast_refresh_ref_chips_match_the_streamed_per_row_chips() {
 
     // What the full streaming load attaches per row, keyed by full oid.
     let mut batches: Vec<GraphBatch> = Vec::new();
-    stream_graph_core(&path, None, None, 1, 100, usize::MAX, || false, |b| batches.push(b));
+    stream_graph_core(&path, None, None, false, &HashSet::new(), 1, 100, usize::MAX, || false, |b| batches.push(b));
 
     let fr = graph_fast_refresh_core(&path, None, None).expect("fast refresh");
     let chip_map: std::collections::HashMap<String, Vec<gitcat_lib::model::RefChip>> =
