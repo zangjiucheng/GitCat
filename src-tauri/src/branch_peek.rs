@@ -226,7 +226,7 @@ fn hash(s: &str) -> u64 {
 /// Deterministic temp directory for a repo + branch. The README/UI shows the
 /// resulting file path, so it should be recognizable rather than a random
 /// UUID, while the hash prevents collisions between same-named repos/branches.
-fn peek_dir(repo_path: &str, branch: &str) -> PathBuf {
+pub(crate) fn peek_dir(repo_path: &str, branch: &str) -> PathBuf {
     let repo_name = Path::new(repo_path)
         .file_name()
         .and_then(|s| s.to_str())

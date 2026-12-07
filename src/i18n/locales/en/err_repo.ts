@@ -45,6 +45,7 @@ export default {
   branch_file_temp_failed: "Could not create the temporary preview folder: {detail}",
   branch_file_write_failed: "Could not write the temporary copy of {path}: {detail}",
   branch_file_open_failed: "Could not open {path} in an external app: {detail}",
+  peek_worktree_failed: "Could not open the branch as a project: {detail}",
 
   // cli_shim.rs — installing the `gitcat` command into PATH
   cli_unsupported_platform: "Installing the gitcat command from the app isn't supported on this platform yet.",
