@@ -67,7 +67,7 @@ export default {
   plugins_h: "GitCat 플러그인을 활성화, 비활성화, 제거, 설치해요",
   settings: "설정",
   settings_h: "테마, 체리픽 기본값, 업데이트 확인, 이 저장소의 git 사용자 정보",
-  ai_settings: "AI 충돌 해결 제안…",
+  ai_settings: "AI 충돌 제안…",
   ai_settings_h: "충돌 해결기 '제안' 버튼에 쓰는 LLM 제공자, 모델, API 키 — Claude, Ollama, LM Studio",
   dangling: "고립된 커밋",
   dangling_h: "이제 어떤 ref도 가리키지 않는 커밋을 복구해요 (git fsck)",

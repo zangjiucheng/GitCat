@@ -534,6 +534,11 @@ describe("checkout branch via ⌘K", () => {
 describe("ai settings entry", () => {
   beforeEach(() => resetCmdk());
 
+  it("ranks first for \"ai\"", () => {
+    cmdkCtrl.filter("ai");
+    expect((cmdkCtrl.results[0] as any).id).toBe("ai-settings");
+  });
+
   it.each(["llm", "ai", "claude", "ollama"])("lists the AI settings entry for %s", (q) => {
     cmdkCtrl.filter(q);
     expect(cmdkCtrl.results.some((r: any) => r.id === "ai-settings")).toBe(true);
@@ -554,5 +559,16 @@ describe("ai settings entry", () => {
     const entry = cmdkCtrl.results.find((r: any) => r.id === "ai-settings") as any;
     expect(entry).toBeTruthy();
     expect(entry.shortcut).toBeUndefined();
+  });
+});
+
+// The entry exists so people can FIND the AI setup; it should use the same
+// words as the screen it opens, in every locale.
+describe("ai settings entry copy", () => {
+  it.each(["en", "zh", "ko"])("%s: label and hint use the Settings → AI wording", async (loc) => {
+    const cmdk = (await import(`../../i18n/locales/${loc}/cmdk.ts`)).default;
+    const ai = (await import(`../../i18n/locales/${loc}/aisettings.ts`)).default;
+    expect(cmdk.ai_settings).toBe(ai.heading + "…");
+    expect(cmdk.ai_settings_h.toLowerCase()).toContain(ai.provider.toLowerCase());
   });
 });
