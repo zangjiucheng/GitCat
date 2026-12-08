@@ -3,6 +3,7 @@ import {
   FoldIndex,
   addExpanded,
   clearExpanded,
+  commitsIn,
   expandReselect,
   expandedFor,
   foldRange,
@@ -225,5 +226,14 @@ describe("resolveReselect", () => {
 
   it("{workdir} re-opens the working-tree row", () => {
     expect(resolveReselect({ workdir: true }, oids, rows, idx)).toEqual({ kind: "workdir" });
+  });
+});
+
+describe("commitsIn", () => {
+  it("counts a plain row as one commit and a fold row as its count", () => {
+    expect(commitsIn([])).toBe(0);
+    expect(commitsIn([{ fold: null }, {}, { fold: null }])).toBe(3);
+    // F7: focus mode used to report rows, so 3 rows here read as "3 commits".
+    expect(commitsIn([{ fold: null }, { fold: { count: 2000, members: [], oldest: 0, newest: 0 } }, {}])).toBe(2002);
   });
 });

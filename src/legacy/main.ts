@@ -16,7 +16,7 @@ import { BranchTrace } from "./branchtrace.ts";
 import { displayChips } from "./reforder.ts";
 import { shouldOfferStashUndo } from "./undoflow.ts";
 import { LruCache } from "./graphcache.ts";
-import { FoldIndex, expandedFor, addExpanded, clearExpanded, mustFullReload, jumpPlan, foldRange, expandReselect, resolveReselect } from "./folds.ts";
+import { FoldIndex, expandedFor, addExpanded, clearExpanded, mustFullReload, jumpPlan, foldRange, expandReselect, resolveReselect, commitsIn } from "./folds.ts";
 import { clampResize, dragCeiling } from "./resize.ts";
 import { dashboardCtrl } from "../islands/dashboard/dashboard.svelte.ts";
 import { repoTabsCtrl } from "../islands/repotabs/repotabs.svelte.ts";
@@ -3206,7 +3206,7 @@ function loadGraph(N){
   const t0=performance.now(); let NN, ms;
   if(BACKEND){
     G=buildGFromBackend(BACKEND);
-    NN=BACKEND.n; ms=performance.now()-t0;
+    NN=BACKEND.commits; ms=performance.now()-t0;
   } else { G=generateGraph(N); NN=N; ms=performance.now()-t0; }
   state.selectedRow=-1; state.hoverRow=-1; state.scrollTop=state.scrollTarget=0; state.panX=state.panTarget=0;
   bisectDrawerCtrl.clearLocalMarks();
@@ -3344,7 +3344,7 @@ function restoreGraphFromCache(path){
   // detail panel goes back to the repo's hero splash rather than showing a
   // just-left repo's commit.
   state.selectedRow=-1; state.hoverRow=-1;
-  detailCtrl.showHero(BACKEND.n, 0);
+  detailCtrl.showHero(BACKEND.commits, 0);
   dropStaleFoldSummary();
   dirty=true;
   return true;
@@ -3376,7 +3376,9 @@ async function startGraphStream(path, keepRows=false){
   graphGeneration = myGen;
   // foldIndex (member oid -> fold row) lives ON the BACKEND it describes, so the
   // keep-old-rows swap and the warm-graph cache always pair it with its rows.
-  const fresh = { n:0, oids:[], lane:[], color:[], merge:[], gapStart:[0], gapTop:[], gapBot:[], gapColor:[], rows:[], refs:[], allRefs:[], ncol:7, laneCount:0, foldIndex:new FoldIndex() };
+  // `commits`: how many commits the rows stand for (a fold row is fold.count of
+  // them) — what every "N commits" count shows; `n` is the row count.
+  const fresh = { n:0, commits:0, oids:[], lane:[], color:[], merge:[], gapStart:[0], gapTop:[], gapBot:[], gapColor:[], rows:[], refs:[], allRefs:[], ncol:7, laneCount:0, foldIndex:new FoldIndex() };
   // Nothing worth keeping (no graph yet, or an empty one) → reset up front as before.
   if(keepRows && BACKEND && G && G.N>0){ heldRows={gen:myGen, backend:fresh}; setGraphStale(true); }
   else { dropHeldRows(); BACKEND = fresh; }
@@ -3496,6 +3498,7 @@ function onGraphBatch(payload){
   appendAll(BACKEND.gapBot, payload.gapBot);
   appendAll(BACKEND.gapColor, payload.gapColor);
   BACKEND.n = BACKEND.rows.length;
+  BACKEND.commits += commitsIn(payload.rows);
   BACKEND.ncol = payload.ncol;
   BACKEND.laneCount = payload.laneCount;
   loadedFold=!!payload.fold; // the same on every batch of a walk
@@ -3506,7 +3509,7 @@ function onGraphBatch(payload){
     const i=payload.oids.indexOf(pendingAnchor.oid);
     if(i>=0){ state.scrollTop=state.scrollTarget=clampScroll((firstRow+i)*layout.rowH-pendingAnchor.offset); pendingAnchor=null; }
   }
-  detailCtrl.showHero(BACKEND.n, payload.elapsedMs); // live-updating "N commits laid out in M ms"
+  detailCtrl.showHero(BACKEND.commits, payload.elapsedMs); // live-updating "N commits laid out in M ms"
   dirty=true;
   // ADVERSARIALLY-FOUND FIX: a real repo with a wide/dense stretch of history
   // (many simultaneously open branch lanes) can have the backend emit dozens
@@ -3536,7 +3539,7 @@ function onGraphBatch(payload){
   dirty=true;
   // Live-update the top-right loading pill's count, and hide it on `done` (which
   // fires for success, truncation AND error — see below), so it never sticks.
-  setGraphLoadingPill(!payload.done, BACKEND.n);
+  setGraphLoadingPill(!payload.done, BACKEND.commits);
 
   if(payload.done){
     // The load is now complete — enable the incremental fast path and record
@@ -3556,7 +3559,7 @@ function onGraphBatch(payload){
     // of an already-degraded load. (On success/truncated, BACKEND.n is final and
     // head_ancestor_flags honours the same cap, so the counts line up.)
     if(!payload.error) recomputeAncestorsAsync();
-    dlog("graph", "stream DONE gen", payload.generation, "—", BACKEND.n, "commits in", payload.elapsedMs.toFixed(0)+"ms", payload.truncated?"(truncated)":"", payload.error?("error: "+payload.error):"");
+    dlog("graph", "stream DONE gen", payload.generation, "—", BACKEND.n, "rows /", BACKEND.commits, "commits in", payload.elapsedMs.toFixed(0)+"ms", payload.truncated?"(truncated)":"", payload.error?("error: "+payload.error):"");
     // Establish the fast-refresh baseline (seed tips / HEAD oid / ref signature)
     // for THIS load, generation-guarded so a newer load's baseline can't be
     // clobbered by an older snapshot resolving late. Best-effort: if it never
@@ -3570,8 +3573,8 @@ function onGraphBatch(payload){
     // whole history" finish, silently hiding the fact that older commits
     // past this point aren't loaded (and won't be found by search/⌘K/jump-
     // to-commit either).
-    else if(payload.truncated){ Tama.set("curious"); Tama.warn(t("legacy.history_truncated",{count:BACKEND.n.toLocaleString()}),6500); }
-    else { Tama.set("curious"); Tama.say(t("legacy.history_loaded",{count:BACKEND.n.toLocaleString(),ms:payload.elapsedMs.toFixed(0)}),4200); }
+    else if(payload.truncated){ Tama.set("curious"); Tama.warn(t("legacy.history_truncated",{count:BACKEND.commits.toLocaleString()}),6500); }
+    else { Tama.set("curious"); Tama.say(t("legacy.history_loaded",{count:BACKEND.commits.toLocaleString(),ms:payload.elapsedMs.toFixed(0)}),4200); }
     // Never delivered (the commit is gone) — don't leak into the next load.
     if(pendingAnchor && payload.generation>pendingAnchor.after) pendingAnchor=null;
     if(pendingReselect && !(pendingReselect.oid && payload.generation<=pendingReselect.after)){
@@ -3590,7 +3593,7 @@ function onGraphBatch(payload){
     // First batch of a fresh stream — a lighter-weight "still going" hint
     // than the final toast above, so a big repo doesn't look hung between
     // "Loading…" and "Loaded" while the rest streams in.
-    Tama.set("thinking"); Tama.say(t("legacy.history_loading",{count:BACKEND.n.toLocaleString()}),4200);
+    Tama.set("thinking"); Tama.say(t("legacy.history_loading",{count:BACKEND.commits.toLocaleString()}),4200);
   }
 }
 // Last path segment of an absolute repo path, for display only (e.g. the

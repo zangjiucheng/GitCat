@@ -91,6 +91,15 @@ export function jumpPlan(oid: string, rowOf: (oid: string) => number, index: Fol
   return row >= 0 ? { kind: "row", row } : { kind: "missing" };
 }
 
+// How many commits `rows` stand for: a fold row is `fold.count` of them. The
+// "N commits" counts (hero, loading pill, loaded / capped toasts) use this, not
+// the row count, which in focus mode can be a handful for a walk of 500k.
+export function commitsIn(rows: readonly { fold?: FoldInfo | null }[]): number {
+  let n = 0;
+  for (const r of rows) n += r.fold ? r.fold.count : 1;
+  return n;
+}
+
 // A fold's date range for display — the canvas label, its hover tip and the
 // detail panel all show it. `oldest`/`newest` are committer unix times. The
 // formatter is cached per locale: the canvas asks for every visible fold row
