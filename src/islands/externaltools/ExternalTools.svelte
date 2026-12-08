@@ -170,11 +170,12 @@
               <option value="diff">{t("externaltools.diff_tool")}</option>
               <option value="merge">{t("externaltools.merge_tool")}</option>
               <option value="commit">{t("externaltools.commit_cmd_heading")}</option>
+              <option value="editor">{t("externaltools.editor_tool")}</option>
             </select>
             <input
               type="text"
               class="mono"
-              placeholder={t("externaltools.form_cmd_ph")}
+              placeholder={externalToolsCtrl.formKind === "editor" ? t("externaltools.form_cmd_ph_editor") : t("externaltools.form_cmd_ph")}
               bind:value={externalToolsCtrl.formCmd}
               disabled={externalToolsCtrl.toolsBusy}
               spellcheck="false"

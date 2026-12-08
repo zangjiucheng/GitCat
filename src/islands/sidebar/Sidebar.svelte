@@ -945,6 +945,7 @@
       <button onclick={() => { const name = menu.name; const x = menu.x, y = menu.y; sidebarCtrl.closeMenu(); sidebarCtrl.compareWithHead("branch", name, x, y); }}>{t("sidebar.compare_with_current")}</button>
       <button onclick={() => { const name = menu.name; sidebarCtrl.closeMenu(); branchPeekCtrl.show(name); }}>{t("sidebar.peek_files")}</button>
     {/if}
+    <button onclick={() => { const name = menu.name; sidebarCtrl.closeMenu(); void branchPeekCtrl.openAsProject(name); }}>{t("sidebar.open_as_project")}</button>
     {#if menu.upstream}
       <button class="danger" onclick={() => { const name = menu.name; const upstream = menu.upstream as string; sidebarCtrl.closeMenu(); sidebarCtrl.resetToUpstream(name, upstream); }}>{t("sidebar.reset_to_upstream", { upstream: menu.upstream })}</button>
     {/if}
@@ -1131,6 +1132,7 @@
     <button onclick={() => { const name = rm.name; const x = rm.x, y = rm.y; sidebarCtrl.closeRemoteMenu(); sidebarCtrl.compareWithHead("remote", name, x, y); }}>{t("sidebar.compare_with_current")}</button>
     <button onclick={() => { const name = rm.name; sidebarCtrl.closeRemoteMenu(); sidebarCtrl.copyBranchName(name); }}>{t("sidebar.copy_name")}</button>
     {#if !rm.name.endsWith("/HEAD")}
+      <button onclick={() => { const name = rm.name; sidebarCtrl.closeRemoteMenu(); void branchPeekCtrl.openAsProject(name); }}>{t("sidebar.open_as_project")}</button>
       <button class="danger" onclick={() => { const split = splitRemoteRef(rm.name, pullFromCtrl.configuredRemotes); sidebarCtrl.closeRemoteMenu(); if (split) sidebarCtrl.deleteRemoteBranch(split.remote, split.branch); }}>{t("sidebar.delete_remote")}</button>
     {/if}
   </div>

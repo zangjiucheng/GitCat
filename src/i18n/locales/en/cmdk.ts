@@ -121,4 +121,6 @@ export default {
   toggle_sidebar_h: "Collapse or expand the left panel (branches, tags, stashes)",
   toggle_detail: "Toggle Detail Panel",
   toggle_detail_h: "Collapse or expand the commit detail panel",
+  remove_temp_worktrees: "Remove temp worktrees",
+  remove_temp_worktrees_h: "Delete the temp worktrees made by Open as project",
 };

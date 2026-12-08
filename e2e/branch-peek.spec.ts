@@ -104,6 +104,21 @@ test("asks the backend for a temp copy when opening externally", async ({ page, 
   expect(repo.git("symbolic-ref", "--short", "HEAD")).toBe("main");
 });
 
+test("Open as project asks the backend for a temp worktree of the peeked branch", async ({ page, repo, calls }) => {
+  seed(repo);
+  await openRepo(page, repo);
+  await openPicker(page);
+
+  const modal = page.locator(".modal.branchpeek");
+  await modal.getByRole("button", { name: /Open as project/ }).click();
+
+  await expect.poll(() => calls.find((c) => c.cmd === "open_branch_as_project")?.args).toMatchObject({
+    branch: "feature/files",
+  });
+  // Opening a project never moves the user's own checkout.
+  expect(repo.git("symbolic-ref", "--short", "HEAD")).toBe("main");
+});
+
 test("Escape closes the viewer without touching the worktree", async ({ page, repo }) => {
   seed(repo);
   await openRepo(page, repo);

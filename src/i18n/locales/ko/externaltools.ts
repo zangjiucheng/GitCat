@@ -36,6 +36,8 @@ export default {
   form_id_ph: "id… 예: vscode-diff (소문자, 숫자, 하이픈)",
   form_name_ph: "이름… 예: VS Code (diff)",
   form_cmd_ph: "명령… (diff/merge에서는 $LOCAL/$REMOTE/$BASE/$MERGED 사용)",
+  form_cmd_ph_editor: "명령… (예: code {path}; {path}는 폴더)",
+  editor_tool: "편집기",
   update_tool: "도구 업데이트",
   add_tool: "도구 추가",
   saving: "저장하는 중…",

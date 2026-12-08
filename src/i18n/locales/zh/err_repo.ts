@@ -42,6 +42,9 @@ export default {
   branch_file_temp_failed: "无法创建临时预览目录：{detail}",
   branch_file_write_failed: "无法写入 {path} 的临时副本：{detail}",
   branch_file_open_failed: "无法在外部应用中打开 {path}：{detail}",
+  peek_worktree_failed: "无法将分支作为项目打开：{detail}",
+  peek_worktree_wsl_unsupported: "暂不支持将 WSL 仓库中的分支作为项目打开。",
+  peek_editor_launch_failed: "无法在编辑器中打开项目：{detail}",
 
   // cli_shim.rs —— 将 `gitcat` 命令安装到 PATH
   cli_unsupported_platform: "尚不支持从应用内在此平台上安装 gitcat 命令。",

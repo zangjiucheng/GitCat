@@ -117,4 +117,6 @@ export default {
   toggle_sidebar_h: "折叠或展开左侧面板(分支、标签、stash)",
   toggle_detail: "切换详情面板",
   toggle_detail_h: "折叠或展开提交详情面板",
+  remove_temp_worktrees: "移除临时工作树",
+  remove_temp_worktrees_h: "删除“作为项目打开”创建的临时工作树",
 };

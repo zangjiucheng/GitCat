@@ -269,4 +269,5 @@ export default {
   pushing_tag: "正在推送标签 {name}…",
   pushed_tag: "已推送标签 {name}。",
   couldnt_push_tag: "无法推送标签 {name}。",
+  open_as_project: "作为项目打开",
 };

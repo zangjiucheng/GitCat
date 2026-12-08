@@ -117,4 +117,6 @@ export default {
   toggle_sidebar_h: "왼쪽 패널(브랜치, 태그, 스태시)을 접거나 펼쳐요",
   toggle_detail: "상세 패널 전환",
   toggle_detail_h: "커밋 상세 패널을 접거나 펼쳐요",
+  remove_temp_worktrees: "임시 워크트리 제거",
+  remove_temp_worktrees_h: "“프로젝트로 열기”로 만든 임시 워크트리 삭제",
 };

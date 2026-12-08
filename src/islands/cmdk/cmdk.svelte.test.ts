@@ -108,8 +108,15 @@ describe("filter", () => {
     setBackendGraph([{ sha: "aaa1111", subject: "Add feature", an: { n: "Dev" }, refs: [] }]);
     cmdkCtrl.show();
     const kinds = cmdkCtrl.results.map((r: any) => r.type);
-    expect(kinds.filter((t) => t === "action").length).toBe(46);
+    expect(kinds.filter((t) => t === "action").length).toBe(47);
     expect(kinds.filter((t) => t === "commit").length).toBe(1);
+  });
+
+  it("lists the temp-worktree cleanup action for 'worktree'", () => {
+    setBackendGraph([]);
+    cmdkCtrl.show();
+    cmdkCtrl.filter("worktree");
+    expect(cmdkCtrl.results.some((r: any) => r.id === "remove-temp-worktrees")).toBe(true);
   });
 
   it("offers Dashboard and every open repository tab as switch targets", () => {

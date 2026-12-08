@@ -680,6 +680,10 @@ function makeInvokeHandler(repo: TempRepo, calls: RecordedCall[], sync: PendingS
         const { size } = branchFileText(repo, branch, file);
         return { path: join(repo.dir, ".gitcat-peek", branch, file), size };
       }
+      case "open_branch_as_project": {
+        calls.push({ cmd, args });
+        return { path: join(repo.dir, ".gitcat-peek-wt", args.branch), stale: false, openedWith: "editor" };
+      }
       // ── compare (#49) ───────────────────────────────────────────────────
       // Answered with real git against the fixture, in compare.rs's shape and
       // ordering (an ancestor first; a diverged pair in the caller's order).
