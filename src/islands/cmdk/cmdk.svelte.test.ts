@@ -20,6 +20,7 @@ vi.mock("../../legacy/bridge", () => ({
   select: vi.fn(),
   goToUncommitted: vi.fn(),
   toggleFocusMode: vi.fn(),
+  goToOid: vi.fn(() => true),
   doFetch: vi.fn(),
   doPull: vi.fn(),
   doPush: vi.fn(),
@@ -33,6 +34,7 @@ vi.mock("../../legacy/bridge", () => ({
 import * as bridge from "../../legacy/bridge";
 import { defineScopes } from "../../keymap/scopedefs.ts";
 import { cmdkCtrl } from "./cmdk.svelte.ts";
+import { FoldIndex } from "../../legacy/folds.ts";
 import { plumbing } from "../plumbing/plumbing.svelte.ts";
 import { repoTabsCtrl } from "../repotabs/repotabs.svelte.ts";
 import { projectSwitcherCtrl } from "../projectswitcher/projectswitcher.svelte.ts";
@@ -275,22 +277,62 @@ describe("filter", () => {
     expect((cmdkCtrl.results[0] as any).subject).toBe("Add rate limiting");
   });
 
-  it("indexes no fold row: no commit entry with an empty sha, and a member oid doesn't match the fold", () => {
-    const members = ["c".repeat(40), "d".repeat(40), "e".repeat(40)];
-    setBackendGraph([
-      { sha: "aaa1111", subject: "zqx tip", an: { n: "Dev" }, refs: [] },
-      { sha: "", subject: "", an: { n: "Dev" }, refs: [], fold: { count: 3, members, oldest: 1, newest: 2 } },
-      { sha: "bbb2222", subject: "zqx base", an: { n: "Dev" }, refs: [] },
-    ]);
-    (bridge as any).BACKEND.oids = ["a".repeat(40), members[0], "b".repeat(40)];
-    cmdkCtrl.show();
-    // "dev" is in every row's haystack (the author), the fold row's included.
-    cmdkCtrl.filter("dev");
-    const commits = cmdkCtrl.results.filter((r: any) => r.type === "commit");
-    expect(commits.map((r: any) => r.row)).toEqual([0, 2]);
-    expect(commits.some((r: any) => r.sha === "")).toBe(false);
-    cmdkCtrl.filter(members[0]);
-    expect(cmdkCtrl.results.filter((r: any) => r.type === "commit")).toEqual([]);
+  describe("fold rows (focus mode)", () => {
+    const members = ["c0ffee1".padEnd(40, "1"), "d00dad2".padEnd(40, "2"), "e1e1e13".padEnd(40, "3")];
+    function setFoldGraph() {
+      const fold = { count: 3, members, oldest: 1, newest: 2 };
+      setBackendGraph([
+        { sha: "aaa1111", subject: "zqx tip", an: { n: "Dev" }, refs: [] },
+        { sha: "", subject: "", an: { n: "Dev" }, refs: [], fold },
+        { sha: "bbb2222", subject: "zqx base", an: { n: "Dev" }, refs: [] },
+      ]);
+      (bridge as any).BACKEND.oids = ["a".repeat(40), members[0], "b".repeat(40)];
+      const idx = new FoldIndex();
+      idx.add(1, fold);
+      (bridge as any).BACKEND.foldIndex = idx;
+    }
+
+    it("never indexes the fold row itself (no commit entry with an empty sha)", () => {
+      setFoldGraph();
+      cmdkCtrl.show();
+      // "dev" is in every row's haystack (the author), the fold row's included.
+      cmdkCtrl.filter("dev");
+      const commits = cmdkCtrl.results.filter((r: any) => r.type === "commit");
+      expect(commits.map((r: any) => r.row)).toEqual([0, 2]);
+      expect(commits.some((r: any) => r.sha === "")).toBe(false);
+    });
+
+    it("a folded commit's full sha yields one 'folded' result whose run expands it via goToOid", () => {
+      setFoldGraph();
+      cmdkCtrl.show();
+      cmdkCtrl.filter(members[1]);
+      const commits = cmdkCtrl.results.filter((r: any) => r.type === "commit") as any[];
+      expect(commits).toHaveLength(1);
+      expect(commits[0].sha).toBe(members[1]);
+      expect(commits[0].subject).toMatch(/folded/i);
+
+      cmdkCtrl.jump(commits[0]);
+      expect(bridge.goToOid).toHaveBeenCalledWith(members[1]);
+      expect(bridge.select).not.toHaveBeenCalled();
+      expect(cmdkCtrl.open).toBe(false);
+    });
+
+    it("a 7-char prefix of a folded commit finds it too, resolved to the full oid", () => {
+      setFoldGraph();
+      cmdkCtrl.show();
+      cmdkCtrl.filter("e1e1e13");
+      const commits = cmdkCtrl.results.filter((r: any) => r.type === "commit") as any[];
+      expect(commits).toHaveLength(1);
+      cmdkCtrl.jump(commits[0]);
+      expect(bridge.goToOid).toHaveBeenCalledWith(members[2]);
+    });
+
+    it("a short or non-hex query never looks into folds", () => {
+      setFoldGraph();
+      cmdkCtrl.show();
+      cmdkCtrl.filter("c0ffe");
+      expect(cmdkCtrl.results.filter((r: any) => r.type === "commit")).toEqual([]);
+    });
   });
 
   it("matches a ref by name", () => {

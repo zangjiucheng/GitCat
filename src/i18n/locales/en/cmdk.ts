@@ -121,4 +121,6 @@ export default {
   toggle_sidebar_h: "Collapse or expand the left panel (branches, tags, stashes)",
   toggle_detail: "Toggle Detail Panel",
   toggle_detail_h: "Collapse or expand the commit detail panel",
+  folded_commit: "Folded commit",
+  folded_commit_h: "Inside a folded run — Enter expands it",
 };

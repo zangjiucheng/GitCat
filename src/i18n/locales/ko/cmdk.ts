@@ -117,4 +117,6 @@ export default {
   toggle_sidebar_h: "왼쪽 패널(브랜치, 태그, 스태시)을 접거나 펼쳐요",
   toggle_detail: "상세 패널 전환",
   toggle_detail_h: "커밋 상세 패널을 접거나 펼쳐요",
+  folded_commit: "접힌 커밋",
+  folded_commit_h: "접힌 커밋 묶음 안에 있어요 — Enter로 펼쳐요",
 };

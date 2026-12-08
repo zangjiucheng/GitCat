@@ -59,7 +59,9 @@ export const CMD_CAP = 50;
 const CMD_BUF = 250;
 const REF_DEFAULT = 12;
 
-type CmdItem = { type: "commit"; row: number; subject: string; sha: string; author: string; hay: string };
+// `oid` = a commit folded away in focus mode (no row of its own): picking it
+// goes through bridge.goToOid, which expands the fold and selects the commit.
+type CmdItem = { type: "commit"; row: number; subject: string; sha: string; author: string; hay: string; oid?: string };
 // `hidden` = a branch/remote that EXISTS but isn't currently loaded into the
 // graph (unchecked in the sidebar's branch-visibility). It has no row; picking it
 // makes it visible instead of jumping (see jump()).
@@ -848,6 +850,10 @@ class CmdkState {
         if (matchToks(rf.name.toLowerCase(), toks)) res.push(rf);
       }
     }
+    // A sha inside a fold (focus mode) has no row, so nothing above matched
+    // it. The fold index still knows it: offer it, and let goToOid expand it.
+    const folded = toks.length === 1 ? this.foldedCommit(toks[0]) : null;
+    if (folded && res.length < CMD_CAP) res.push(folded);
     if (res.length < CMD_CAP) {
       const buf: CmdItem[] = [];
       for (let i = 0; i < this.items.length; i++) {
@@ -865,6 +871,22 @@ class CmdkState {
     }
     this.results = res;
     this.sel = 0;
+  }
+
+  private foldedCommit(q: string): CmdItem | null {
+    if (!/^[0-9a-f]{7,40}$/.test(q)) return null;
+    const idx = (bridge.BACKEND as any)?.foldIndex;
+    const oid: string | undefined = idx?.findMember(q);
+    if (!oid) return null;
+    return {
+      type: "commit",
+      row: idx.rowOfMember(oid),
+      subject: t("cmdk.folded_commit"),
+      sha: oid,
+      author: t("cmdk.folded_commit_h"),
+      hay: oid,
+      oid,
+    };
   }
 
   get hasData(): boolean {
@@ -897,6 +919,11 @@ class CmdkState {
         it.kind === "remote" ? "remote" : "local",
         it.name,
       );
+      return;
+    }
+    if (it.type === "commit" && it.oid) {
+      this.close();
+      bridge.goToOid(it.oid);
       return;
     }
     const row = it.row;

@@ -98,6 +98,21 @@ describe("jumpPlan", () => {
   });
 });
 
+describe("FoldIndex.findMember", () => {
+  const a = "abc1234".padEnd(40, "0"), b = "abd9999".padEnd(40, "1");
+  const idx = new FoldIndex();
+  idx.add(4, { count: 2, members: [a, b], oldest: 1, newest: 2 });
+
+  it("resolves a full oid or a unique-enough prefix to the member's full oid", () => {
+    expect(idx.findMember(a)).toBe(a);
+    expect(idx.findMember("abd9999")).toBe(b);
+  });
+
+  it("returns undefined for no match", () => {
+    expect(idx.findMember("fff0000")).toBeUndefined();
+  });
+});
+
 describe("foldRange", () => {
   it("formats oldest → from and newest → to, in the given locale", () => {
     const info: FoldInfo = { count: 3, members: ["a", "b", "c"], oldest: Date.UTC(2026, 2, 3, 12) / 1000, newest: Date.UTC(2026, 2, 20, 12) / 1000 };

@@ -24,6 +24,15 @@ export class FoldIndex {
     return this.rowOf.get(oid);
   }
 
+  /** The full oid of the folded member `prefix` names (a full oid or an
+   *  abbreviation), or undefined. A prefix scans every member — only ask with
+   *  a query that already looks like a sha. */
+  findMember(prefix: string): string | undefined {
+    if (this.rowOf.has(prefix)) return prefix;
+    for (const oid of this.rowOf.keys()) if (oid.startsWith(prefix)) return oid;
+    return undefined;
+  }
+
   clear(): void {
     this.rowOf.clear();
   }

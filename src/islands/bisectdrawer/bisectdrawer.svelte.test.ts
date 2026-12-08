@@ -361,6 +361,41 @@ describe("fold rows", () => {
     expect(bridge.tama.warn).toHaveBeenCalled();
   });
 
+  it("start refuses (and clears the stale mark) when the row a mark was made on now holds a different commit", async () => {
+    mockInTauri = true;
+    const oids = ["a".repeat(40), "b".repeat(40), "c".repeat(40), "d".repeat(40)];
+    (bridge as any).BACKEND = { rows: oids.map((o) => ({ sha: o.slice(0, 7), fold: null })), oids: [...oids] };
+    (bridge as any).state.selectedRow = 3;
+    bisectDrawerCtrl.mark("good");
+    (bridge as any).state.selectedRow = 0;
+    bisectDrawerCtrl.mark("bad");
+    vi.clearAllMocks();
+
+    // Expanding a fold above row 3 reloads the graph: rows below it shift down.
+    (bridge as any).BACKEND.oids[3] = "e".repeat(40);
+    (bridge as any).BACKEND.rows[3] = { sha: "eeeeeee", fold: null };
+    await bisectDrawerCtrl.start();
+
+    expect(bisectCtrl.start).not.toHaveBeenCalled();
+    expect(bridge.tama.warn).toHaveBeenCalledWith(expect.stringMatching(/changed/i));
+    expect(bisectDrawerCtrl.good).toBeNull();
+    expect(bisectDrawerCtrl.bad).toBe(0); // still the same commit — kept
+  });
+
+  it("start proceeds when the marked rows still hold the marked commits", async () => {
+    mockInTauri = true;
+    const oids = ["a".repeat(40), "b".repeat(40), "c".repeat(40)];
+    (bridge as any).BACKEND = { rows: oids.map((o) => ({ sha: o.slice(0, 7), fold: null })), oids: [...oids] };
+    (bridge as any).state.selectedRow = 2;
+    bisectDrawerCtrl.mark("good");
+    (bridge as any).state.selectedRow = 0;
+    bisectDrawerCtrl.mark("bad");
+
+    await bisectDrawerCtrl.start();
+
+    expect(bisectCtrl.start).toHaveBeenCalledWith("/repo", "aaaaaaa", "ccccccc");
+  });
+
   it("syncBisectMarks never lands on a fold row (its empty sha prefixes every sha)", () => {
     (bridge as any).BACKEND = {
       rows: [
