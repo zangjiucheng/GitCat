@@ -16,6 +16,7 @@ Open with `⌘,` or **Tools ▸ Settings…**.
 - **Auto-fetch** — fetch all remotes periodically, and how often.
 - **Snapshots** — the [retention policy](/guide/undo-safety#keeping-snapshots-tidy).
 - **Command line** — install the [`gitcat` command](/guide/opening-a-repository#from-the-terminal).
+- **Global hotkey** — the system-wide [show/hide shortcut](/guide/keyboard#global-hotkey), default `⌃⌥G`. Click the field and press a new one (`Esc` cancels), or turn it off. Shared by every GitCat window; if another app already holds the shortcut, Settings says so.
 
 ### Tama
 
