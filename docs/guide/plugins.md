@@ -1,24 +1,48 @@
 ---
-description: Using plugins in GitCat — install, enable, disable, and remove them from the Plugins manager. For writing your own, see the plugin authoring guide.
+description: Using plugins in GitCat — find them in the community catalogue, install, review, enable, disable and remove them. For writing your own, see the plugin authoring guide.
 ---
 
 # Plugins
 
-Plugins extend GitCat with extra `⌘K` commands, lifecycle hooks, panels, diff-highlighting languages, and Tama skins. This page is about **using** them; to **write** one, see the dedicated [plugin authoring guide](/plugins).
+Plugins add `⌘K` commands, lifecycle hooks, panels, diff-highlighting languages and Tama skins. This page is about **using** them; to **write** one, see [Writing a plugin](/plugins).
 
-::: info This page is being expanded
-The full walkthrough is on its way. Here's the outline of what it covers.
-:::
+Open the manager from **Tools ▸ Plugins…** or `⌘K` → "Plugins". Installed plugins are on the left; the selected one's details — what it contributes, its toggle and **Remove** — on the right.
 
-## What this page will cover
+## Finding plugins
 
-- **The Plugins manager** — open it from **Tools ▸ Plugins…** or `⌘K`. It's a two-pane view: the installed plugins on the left, the selected one's details on the right (what it contributes, plus its enable and remove controls).
-- **Finding one** — open **Tools ▸ Plugins…** and switch to the **Browse** tab: it reads the community [**gitcat-plugins**](https://github.com/zangjiucheng/gitcat-plugins) index and can fetch a listed plugin for you. Installing from there still shows you every command the plugin runs before anything is installed, exactly like picking a file does — GitCat vouches for where the catalogue is, not for what is in it.
-- **Install from a file** — plugins are local files; click **Install from file…** in the Plugins manager and pick the plugin's `plugin.json` file (downloaded from the index above, or your own), not its folder.
-- **Enable / disable** a plugin with its toggle, or **remove** it (which unregisters it — the `plugin.json` on disk is left untouched).
-- **What a plugin can contribute** — `⌘K` commands, lifecycle hooks, declarative panels, diff-highlighting languages, a Tama skin, and Luau-scripted handlers.
-- **The trust boundary** — GitCat never connects to anything itself; a plugin only runs the external commands (or sandboxed Luau) it declares. Install only plugins you trust.
+The **Browse** tab reads the community index [**gitcat-plugins**](https://github.com/zangjiucheng/gitcat-plugins) (its machine-readable form is [`index.json`](https://github.com/zangjiucheng/gitcat-plugins/blob/main/index.json)). Two kinds of entry:
 
-## Writing your own
+- **Official** — small reference plugins kept in that repo under `official/`, including the [examples](/plugins#example-plugins).
+- **Community** — a pointer (id, repository, path to its `plugin.json`) to a plugin maintained elsewhere. The index never hosts community code.
 
-The full manifest reference, the placeholder grammar, hooks, panels, languages, Tama skins, and Luau scripting all live in the [plugin authoring guide](/plugins).
+Installing from Browse downloads the plugin's files (`plugin.json` and anything beside it, like `main.lua`) into a folder GitCat owns, then shows the [same review](#installing) as a file install. Listing implies no trust — entries are submitted pointers, not audited code.
+
+- **GitHub only** — everything comes from `raw.githubusercontent.com` / `api.github.com`, even after redirects, and the index URL is fixed.
+- **Plugins get no network of their own** — the fetching happens in GitCat's Rust core, out of their reach.
+
+To list your own plugin, see that repo's `CONTRIBUTING.md` — a community entry is a small PR pointing at your repo.
+
+## Installing
+
+1. Click **Install from file…** and pick the plugin's `plugin.json` (not its folder) — or install from Browse.
+2. GitCat validates the manifest and shows **what it runs**: every command's `run` template, every hook and its event, anything marked `mutates`, and the folder it loads from. Nothing is installed until you confirm.
+3. The plugin is enabled and its commands appear in `⌘K` immediately.
+
+Selecting an installed plugin shows the same view, so you can check later what you agreed to.
+
+## Enabling, disabling, removing
+
+- **Toggle** a plugin off to stop its commands and hooks at once — even in another open window, which may still *show* them until it reloads but reports the plugin disabled if you run one.
+- **Remove** drops it from GitCat's registry; your `plugin.json` on disk is untouched.
+
+Installed manifests are copied into `plugins.json` in GitCat's config directory. Don't hand-edit it; if it's ever corrupt, GitCat moves it aside and starts fresh.
+
+| Platform | Path |
+| --- | --- |
+| macOS | `~/Library/Application Support/com.jiucheng.gitcat/plugins.json` |
+| Linux | `~/.config/com.jiucheng.gitcat/plugins.json` (or `$XDG_CONFIG_HOME/…`) |
+| Windows | `%APPDATA%\com.jiucheng.gitcat\plugins.json` |
+
+## Trust
+
+Shell commands run with your privileges; Luau handlers are sandboxed but still run git in your repo. Install only plugins you trust — see [Security & trust](/plugins#security-trust).

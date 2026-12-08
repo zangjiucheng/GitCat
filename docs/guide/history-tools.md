@@ -1,29 +1,32 @@
 ---
-description: GitCat's investigation and recovery tools — bisect, reflog, rerere, blame, per-file history, author and pickaxe search, and dangling-commit recovery.
+description: GitCat's investigation and recovery tools — bisect, blame, per-file history, author, code and pickaxe search, plumbing, reflog, rerere, dangling-commit recovery, and rewriting history with git-filter-repo.
 ---
 
 # History & recovery tools
 
-The read-only tools for finding things in your history, and the recovery tools for getting things back. Most live under the **Tools** menu and `⌘K`.
+Most of these live under **Tools** and in `⌘K`.
 
-::: info This page is being expanded
-The full walkthrough is on its way. Here's the outline of what it covers; the [Features](/features) list has the short version in the meantime.
+## Finding things
+
+- **Bisect** — mark commits good, bad or skip, and watch the candidate range narrow on the graph until the first bad commit is found.
+- **Blame** — who last changed each line, with an ignore-whitespace toggle, following renames.
+- **File history** — one file's commits, following renames like `git log --follow`.
+- **Author search** — every commit by a person (name or email) across all history (`git log --author`).
+- **Search Code** (`⌘F`) and **Search Commit Content** (`⌘⇧F`) — the latter is pickaxe (`git log -S`/`-G`): every commit whose diff touched a string or pattern.
+- **Plumbing** — inspect a raw commit, tree, blob or tag.
+
+## Getting things back
+
+- **Reflog rescue** — every position `HEAD` has been in; restore any of them. The restore is itself snapshotted and undoable.
+- **Dangling-commit recovery** — `git fsck` finds commits nothing points to any more (including ones no reflog recorded) and recovers one as a new branch, without touching your current branch or `HEAD`.
+- **Rerere** — see which conflicts git has recorded a resolution for, and toggle `rerere.enabled`.
+
+These back up the everyday [Safety Manager](/guide/undo-safety).
+
+## Rewriting history
+
+**Tools ▸ Rewrite History (filter-repo)…** runs `git-filter-repo` through a wizard: choose the **scope** (paths and so on), **preview** the result, then **type to confirm**.
+
+::: warning The one thing ⌘Z can't undo
+A rewrite changes every affected commit's hash and expires the reflog. Instead of a snapshot, the wizard takes a full, verified `git bundle` backup of every ref first, and offers a **restore** from it.
 :::
-
-## What this page will cover
-
-### Finding things
-
-- **Bisect** — mark commits good/bad/skip and watch the candidate range narrow live on the canvas until the first bad commit is found.
-- **Blame** — line-by-line attribution with an ignore-whitespace toggle, rename-following.
-- **Per-file history** — one file's commits with rename-following (`git log --follow`).
-- **Search by author** (`git log --author`) across all history.
-- **Pickaxe / diff-content search** (`git log -S`/`-G`) — every commit whose diff touched a string or pattern. **Search Code** (`⌘F`) and **Search Commit Content** (`⌘⇧F`).
-
-### Getting things back
-
-- **Reflog rescue** — browse every historical `HEAD` position and restore to any of them.
-- **Rerere** — see what git has recorded a conflict resolution for, and toggle `rerere.enabled` without a terminal.
-- **Dangling-object recovery** — `git fsck` finds a commit nothing points to and recovers it as a new branch.
-
-These pair with the [Safety Manager](/guide/undo-safety), which snapshots your branches before everyday history-changing operations.
