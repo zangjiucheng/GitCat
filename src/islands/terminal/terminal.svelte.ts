@@ -1,6 +1,6 @@
 // Built-in terminal — controller (Svelte 5 runes singleton).
 //
-// Tools-menu/⌘K/CmdOrCtrl+` "Open Terminal", now a real PTY-backed shell
+// Tools-menu/⌘K/Ctrl+` "Open Terminal", now a real PTY-backed shell
 // embedded in GitCat's own UI (a bottom drawer, see Terminal.svelte) —
 // fronts terminal.rs's terminal_spawn/terminal_write/terminal_resize/
 // terminal_kill/list_wsl_distros, replacing the old openterminal.svelte.ts,
@@ -115,7 +115,7 @@ class TerminalState {
   private unlistenOutput: (() => void) | null = null;
   private unlistenExit: (() => void) | null = null;
 
-  // Entry point (Tools menu / ⌘K / CmdOrCtrl+`).
+  // Entry point (Tools menu / ⌘K / Ctrl+`).
   async toggle(repo: string): Promise<void> {
     if (this.busy) return;
     if (!repo) {

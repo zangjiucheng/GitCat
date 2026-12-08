@@ -12,7 +12,7 @@ pub const ACCELERATORS: &[(&str, &str)] = &[
     ("new-branch",     "CmdOrCtrl+Shift+N"),
     ("new-window",     "CmdOrCtrl+N"),
     ("open-repo",      "CmdOrCtrl+O"),
-    ("open-terminal",  "CmdOrCtrl+`"),
+    ("open-terminal",  "Ctrl+`"),
     ("pickaxe-search", "CmdOrCtrl+Shift+F"),
     ("settings",       "CmdOrCtrl+,"),
 ];
