@@ -109,14 +109,16 @@ async graphFastRefresh(path: string) : Promise<Result<FastRefresh, string>> {
 }
 },
 /**
- * JS: `commands.headAncestorFlags(path, expanded)`. Positional recompute of the
- * graph's `ancestor` dimming bits after HEAD moved (checkout), without a full
- * reload — see `head_ancestor_flags_core`. Takes the same graph scope (and,
- * in focus mode, the same `expanded` runs) as the load, so its rows match.
+ * JS: `commands.headAncestorFlags(path, fold, expanded)`. Positional recompute
+ * of the graph's `ancestor` dimming bits after HEAD moved (checkout), without
+ * a full reload — see `head_ancestor_flags_core`. Takes the same visibility
+ * scope as the load, and the `fold`/`expanded` the loaded rows were streamed
+ * with (from the caller, not the registry: another window may have toggled
+ * Focus since), so its rows match.
  */
-async headAncestorFlags(path: string, expanded: string[]) : Promise<Result<AncestorFlags, string>> {
+async headAncestorFlags(path: string, fold: boolean, expanded: string[]) : Promise<Result<AncestorFlags, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("head_ancestor_flags", { path, expanded }) };
+    return { status: "ok", data: await TAURI_INVOKE("head_ancestor_flags", { path, fold, expanded }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -4148,7 +4150,13 @@ refSig: string;
  * `collect_refs` + `filter_hidden_chips` the streaming load uses — so a
  * fast-path chip remap is byte-for-byte identical to a full reload's chips.
  */
-refChips: ([string, RefChip[]])[] }
+refChips: ([string, RefChip[]])[]; 
+/**
+ * The repo's current graph-scope fold (focus mode), read from the shared
+ * registry. Differs from the fold the loaded rows were streamed with when
+ * another window toggled Focus: the frontend then must full-reload.
+ */
+fold: boolean }
 /**
  * Full payload for the Blame modal: the file's (possibly capped) content, as
  * a flat per-line array, plus the hunks covering ranges over it — kept
@@ -4280,7 +4288,14 @@ error: string | null;
  * rather than letting a truncated load quietly look identical to a
  * complete one.
  */
-truncated: boolean }
+truncated: boolean; 
+/**
+ * Whether this walk ran in focus mode (folded) — the graph scope it read
+ * when it started, on every batch. The frontend keeps the done batch's
+ * value as the fold its rows were laid out with, since another window can
+ * toggle Focus for the same repo at any time.
+ */
+fold: boolean }
 /**
  * The captured result of ONE plugin hook firing on a lifecycle event.
  */

@@ -205,15 +205,13 @@ export {
   // Fold rows (focus-pinned mode, see legacy/folds.ts). isFoldRow(r)/foldAt(r)
   // read BACKEND.rows[r].fold; expandFold(r) expands that run in place (full
   // reload, viewport anchored on the row); collapseAllFolds() re-folds every
-  // run of the open repo. setFocusPinned(on) keeps legacy/main.ts's copy of the
-  // repo's PinnedState.focus in sync — the sidebar's Focus toggle calls it — so
-  // tryFastRefresh knows to full-reload on any HEAD/ref change. All hoisted
+  // run of the open repo. The canvas learns whether the graph is folded from the
+  // stream itself (GraphBatch.fold), never from the sidebar. All hoisted
   // `function`s, no TDZ risk.
   isFoldRow,
   foldAt,
   expandFold,
   collapseAllFolds,
-  setFocusPinned,
 } from "./main";
 
 // bisect canvas bridge: bisectCtrl (the real modal, src/islands/bisect) syncs

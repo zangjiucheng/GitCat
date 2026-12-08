@@ -59,17 +59,25 @@ describe("expanded sets", () => {
 });
 
 describe("mustFullReload", () => {
-  const base = { head: "h1", refSig: "s1" };
+  // `loaded` is what the rows were streamed with (the done batch's fold + the
+  // baseline HEAD/refSig); `cur` is the latest graph_fast_refresh snapshot.
+  const off = { fold: false, head: "h1", refSig: "s1" };
+  const on = { fold: true, head: "h1", refSig: "s1" };
   it.each([
-    ["focus off, nothing changed", false, base, false],
-    ["focus off, head changed", false, { head: "h2", refSig: "s1" }, false],
-    ["focus off, refs changed", false, { head: "h1", refSig: "s2" }, false],
-    ["focus on, nothing changed", true, base, false],
-    ["focus on, head changed", true, { head: "h2", refSig: "s1" }, true],
-    ["focus on, refs changed", true, { head: "h1", refSig: "s2" }, true],
-    ["focus on, both changed", true, { head: "h2", refSig: "s2" }, true],
-  ] as const)("%s", (_name, focus, cur, want) => {
-    expect(mustFullReload(focus, base, cur)).toBe(want);
+    ["focus off, nothing changed", off, off, false],
+    ["focus off, head changed", off, { ...off, head: "h2" }, false],
+    ["focus off, refs changed", off, { ...off, refSig: "s2" }, false],
+    ["focus on, nothing changed", on, on, false],
+    ["focus on, head changed", on, { ...on, head: "h2" }, true],
+    ["focus on, refs changed", on, { ...on, refSig: "s2" }, true],
+    ["focus on, both changed", on, { ...on, head: "h2", refSig: "s2" }, true],
+    // Another window toggled Focus for this repo: the rows no longer match
+    // what a walk would produce, even with HEAD and refs untouched.
+    ["loaded unfolded, focus turned on elsewhere", off, on, true],
+    ["loaded folded, focus turned off elsewhere", on, off, true],
+    ["loaded unfolded, focus on elsewhere + head moved", off, { ...on, head: "h2" }, true],
+  ] as const)("%s", (_name, loaded, cur, want) => {
+    expect(mustFullReload(loaded, cur)).toBe(want);
   });
 });
 

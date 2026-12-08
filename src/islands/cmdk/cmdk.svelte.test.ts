@@ -32,7 +32,6 @@ vi.mock("../../legacy/bridge", () => ({
   tama: { set: vi.fn(), say: vi.fn(), warn: vi.fn(), event: vi.fn() },
   updateBranchPill: vi.fn(),
   reloadGraph: vi.fn(async () => {}),
-  setFocusPinned: vi.fn(),
   collapseAllFolds: vi.fn(),
 }));
 

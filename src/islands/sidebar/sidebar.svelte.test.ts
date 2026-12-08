@@ -14,7 +14,6 @@ vi.mock("../../legacy/bridge", () => ({
   // outright whenever a real repo is loaded) — default false so every test that
   // isn't about it keeps falling through to the message-selection ladder.
   goToRefLabel: vi.fn(() => false),
-  setFocusPinned: vi.fn(),
   collapseAllFolds: vi.fn(),
   get graphStreamComplete() {
     return mockStreamComplete;
@@ -3009,18 +3008,16 @@ describe("pinned branches + focus", () => {
     expect(bridge.reloadGraph).not.toHaveBeenCalled();
   });
 
-  it("setFocus(true) persists, syncs the canvas flag, then reloads in full — never touching branch visibility", async () => {
+  it("setFocus(true) persists, then reloads in full — never touching branch visibility", async () => {
     mockInTauri = true;
     sidebarCtrl.pinned = ["refs/heads/main"];
     const order: string[] = [];
     vi.mocked(commands.setFocusPinned).mockImplementationOnce(async () => (order.push("persist"), ok(null)));
-    vi.mocked(bridge.setFocusPinned).mockImplementationOnce(() => void order.push("bridge"));
     vi.mocked(bridge.reloadGraph).mockImplementationOnce(async () => void order.push("reload"));
     await sidebarCtrl.setFocus(true);
     expect(commands.setFocusPinned).toHaveBeenCalledWith("/repo", true);
-    expect(bridge.setFocusPinned).toHaveBeenCalledWith(true);
     expect(bridge.reloadGraph).toHaveBeenCalledWith(true, true);
-    expect(order).toEqual(["persist", "bridge", "reload"]);
+    expect(order).toEqual(["persist", "reload"]);
     expect(sidebarCtrl.focusPinned).toBe(true);
     expect(commands.setVisibleBranches).not.toHaveBeenCalled();
   });
@@ -3032,7 +3029,6 @@ describe("pinned branches + focus", () => {
     addExpanded("/repo", ["a1"]);
     await sidebarCtrl.setFocus(false);
     expect(commands.setFocusPinned).toHaveBeenCalledWith("/repo", false);
-    expect(bridge.setFocusPinned).toHaveBeenCalledWith(false);
     expect(expandedFor("/repo")).toEqual([]);
     expect(sidebarCtrl.expandedCount).toBe(0);
     expect(bridge.reloadGraph).toHaveBeenCalledWith(true, true);
@@ -3054,7 +3050,6 @@ describe("pinned branches + focus", () => {
     vi.mocked(commands.setFocusPinned).mockResolvedValueOnce(err("disk full"));
     await sidebarCtrl.setFocus(true);
     expect(sidebarCtrl.focusPinned).toBe(false);
-    expect(bridge.setFocusPinned).not.toHaveBeenCalled();
     expect(bridge.reloadGraph).not.toHaveBeenCalled();
     expect(bridge.tama.warn).toHaveBeenCalled();
   });

@@ -447,6 +447,7 @@ pub fn stream_graph_core(
                     truncated: $truncated,
                     elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
                     error: $error,
+                    fold,
                 });
             }
         };
@@ -735,6 +736,7 @@ pub fn graph_fast_refresh_core(
     path: &str,
     visible_local: Option<&[String]>,
     visible_remote: Option<&[String]>,
+    fold: bool,
 ) -> Result<FastRefresh, String> {
     let repo = crate::trust::open_repo(path).map_err(|e| e.message().to_string())?;
 
@@ -755,7 +757,7 @@ pub fn graph_fast_refresh_core(
     filter_hidden_chips(&mut chips, visible_local, visible_remote);
     let ref_chips: Vec<(String, Vec<crate::model::RefChip>)> = chips.into_iter().collect();
 
-    Ok(FastRefresh { head_oid, seed_tips, ref_sig, ref_chips })
+    Ok(FastRefresh { head_oid, seed_tips, ref_sig, ref_chips, fold })
 }
 
 /// JS: `commands.graphFastRefresh(path)`. The cheap snapshot the frontend's
@@ -767,22 +769,29 @@ pub fn graph_fast_refresh_core(
 pub async fn graph_fast_refresh(app: AppHandle<Wry>, path: String) -> Result<FastRefresh, String> {
     crate::blocking::run_blocking(move || {
         let vb = crate::repo_registry::graph_scope_for(&app, &path).unwrap_or_default();
-        graph_fast_refresh_core(&path, vb.local.as_deref(), vb.remote.as_deref())
+        graph_fast_refresh_core(&path, vb.local.as_deref(), vb.remote.as_deref(), vb.fold)
     })
     .await
 }
 
-/// JS: `commands.headAncestorFlags(path, expanded)`. Positional recompute of the
-/// graph's `ancestor` dimming bits after HEAD moved (checkout), without a full
-/// reload — see `head_ancestor_flags_core`. Takes the same graph scope (and,
-/// in focus mode, the same `expanded` runs) as the load, so its rows match.
+/// JS: `commands.headAncestorFlags(path, fold, expanded)`. Positional recompute
+/// of the graph's `ancestor` dimming bits after HEAD moved (checkout), without
+/// a full reload — see `head_ancestor_flags_core`. Takes the same visibility
+/// scope as the load, and the `fold`/`expanded` the loaded rows were streamed
+/// with (from the caller, not the registry: another window may have toggled
+/// Focus since), so its rows match.
 #[tauri::command]
 #[specta::specta]
-pub async fn head_ancestor_flags(app: AppHandle<Wry>, path: String, expanded: Vec<String>) -> Result<AncestorFlags, String> {
+pub async fn head_ancestor_flags(
+    app: AppHandle<Wry>,
+    path: String,
+    fold: bool,
+    expanded: Vec<String>,
+) -> Result<AncestorFlags, String> {
     crate::blocking::run_blocking(move || {
         let vb = crate::repo_registry::graph_scope_for(&app, &path).unwrap_or_default();
         let expanded = parse_expanded(&expanded);
-        Ok(head_ancestor_flags_core(&path, vb.local.as_deref(), vb.remote.as_deref(), vb.fold, &expanded))
+        Ok(head_ancestor_flags_core(&path, vb.local.as_deref(), vb.remote.as_deref(), fold, &expanded))
     })
     .await
 }

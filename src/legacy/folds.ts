@@ -60,16 +60,23 @@ export function clearExpanded(repo: string): void {
   expanded.delete(repo);
 }
 
-type RefState = { head: string; refSig: string };
+// `fold`: the graph scope's focus flag. For the loaded graph it is the one the
+// stream reported (GraphBatch.fold) — what the rows actually are — and for the
+// current snapshot what graph_fast_refresh reads from the shared registry now.
+export type GraphState = { fold: boolean; head: string; refSig: string };
 
-// In focus mode, row ORDER depends on where HEAD and the refs sit (a commit is
-// its own row when it's HEAD or carries a chip, folded when it doesn't), so a
-// refs-only fast refresh can leave the positional ancestor flags and the fold
-// rows describing a layout that no longer exists, even with the row count
-// unchanged. Any HEAD or ref change there is a full reload. Outside focus mode
-// the fast path is unchanged.
-export function mustFullReload(focus: boolean, prev: RefState, cur: RefState): boolean {
-  return focus && (prev.head !== cur.head || prev.refSig !== cur.refSig);
+// Whether a refresh must re-walk instead of taking the refs-only fast path.
+// Every window is its own process and any of them can toggle Focus for a repo,
+// so a fold that differs from the one the rows were streamed with is a full
+// reload on its own. In focus mode, row ORDER also depends on where HEAD and
+// the refs sit (a commit is its own row when it's HEAD or carries a chip,
+// folded when it doesn't), so a refs-only fast refresh can leave the positional
+// ancestor flags and the fold rows describing a layout that no longer exists,
+// even with the row count unchanged: any HEAD or ref change there is a full
+// reload too. Outside focus mode the fast path is unchanged.
+export function mustFullReload(loaded: GraphState, cur: GraphState): boolean {
+  if (cur.fold !== loaded.fold) return true;
+  return cur.fold && (loaded.head !== cur.head || loaded.refSig !== cur.refSig);
 }
 
 export type JumpPlan = { kind: "row"; row: number } | { kind: "expand"; row: number } | { kind: "missing" };

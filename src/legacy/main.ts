@@ -2184,16 +2184,6 @@ function goToOid(oid){
   return true;
 }
 // ── Fold rows (focus-pinned mode) — see folds.ts ────────────────────────────
-// Mirrors the sidebar's PinnedState.focus for the open repo. Read once per
-// openRepo (before its first refresh can run) and kept in sync by the sidebar's
-// Focus toggle via setFocusPinned. Only tryFastRefresh reads it.
-let focusPinned=false;
-function setFocusPinned(on){ focusPinned=!!on; }
-async function readFocusPinned(path){
-  if(!IN_TAURI) return false;
-  try{ const r=await commands.getPinned(path); return r.status==="ok" && !!r.data?.focus; }
-  catch(e){ console.error("get_pinned",e); return false; }
-}
 function foldAt(r){ return (BACKEND && BACKEND.rows[r] && BACKEND.rows[r].fold) || null; }
 function isFoldRow(r){ return !!foldAt(r); }
 // Expand fold row `r` in place: add its members to this repo's expanded set and
@@ -3290,6 +3280,12 @@ let lastRefSig=null;
 // repo's live expanded set can move ahead of the rows (expandFold before its
 // reload lands, Collapse all), so recomputeAncestorsAsync uses this snapshot.
 let loadedExpanded=[];
+// Whether the current rows were streamed folded (focus mode): GraphBatch.fold,
+// the scope the walk itself read. The backend's registry is the source of truth
+// and any window can toggle Focus for this repo, so this is never set from the
+// sidebar — tryFastRefresh compares it with graph_fast_refresh's current fold,
+// and head_ancestor_flags gets it so its positional flags match these rows.
+let loadedFold=false;
 // Warm-graph cache: keep the last few FULLY-loaded repo graphs in memory so
 // switching back to one (the common superproject↔submodule↔sibling dance) is
 // instant instead of a full re-stream. A deliberate memory-for-latency trade —
@@ -3316,7 +3312,7 @@ function cacheCurrentGraph(){
   graphCache.set(CUR_REPO, {
     // BACKEND carries its own foldIndex, so the fold rows restore with it.
     backend:BACKEND, g:G, loadedOids, seedTips:loadedSeedTips, headOid:loadedHeadOid,
-    refSig:lastRefSig, expanded:loadedExpanded, refRot:new Map(refRot), scrollTarget:state.scrollTarget,
+    refSig:lastRefSig, expanded:loadedExpanded, fold:loadedFold, refRot:new Map(refRot), scrollTarget:state.scrollTarget,
     // Carried through the cache rather than recomputed on restore: the guard
     // above rejects a TRUNCATED load, but not one whose revwalk errored partway
     // (that leaves lastLoadTruncated false), so an entry here can legitimately
@@ -3336,7 +3332,7 @@ function restoreGraphFromCache(path){
   if(!c) return false;
   graphCache.delete(path);
   BACKEND=c.backend; G=c.g; loadedOids=c.loadedOids;
-  loadedSeedTips=c.seedTips; loadedHeadOid=c.headOid; lastRefSig=c.refSig; loadedExpanded=c.expanded;
+  loadedSeedTips=c.seedTips; loadedHeadOid=c.headOid; lastRefSig=c.refSig; loadedExpanded=c.expanded; loadedFold=c.fold;
   graphStreamComplete=true; lastLoadTruncated=false; graphIncomplete=c.incomplete;
   refRot.clear(); for(const [k,v] of c.refRot) refRot.set(k,v);
   overflowHit.clear(); bufferValid=false;
@@ -3499,6 +3495,7 @@ function onGraphBatch(payload){
   BACKEND.n = BACKEND.rows.length;
   BACKEND.ncol = payload.ncol;
   BACKEND.laneCount = payload.laneCount;
+  loadedFold=!!payload.fold; // the same on every batch of a walk
 
   G=buildGFromBackend(BACKEND);
   recomputeLayout(); // grows contentH/maxScroll to match the now-larger G.N
@@ -3676,10 +3673,6 @@ async function openRepo(path){
   const graphLoading=$("#graphLoading");
   Tama.set("thinking");
   try{
-    // Before any load or refresh of this repo: tryFastRefresh's focus rule must
-    // be right from the very first refresh (the cache-hit reconcile below runs
-    // well before the sidebar ever reports PinnedState).
-    focusPinned=await readFocusPinned(path);
     // Warm-cache hit: put the previously-loaded graph straight back on screen —
     // no stream, no overlay, no wait. Miss: show the overlay and stream fresh
     // (load_graph itself returns almost instantly — a generation id, not the
@@ -3884,7 +3877,7 @@ function recomputeAncestorsAsync(){
   const genAtCall=graphGeneration;
   const nAtCall=BACKEND?BACKEND.n:-1;
   const repo=CUR_REPO;
-  commands.headAncestorFlags(repo, loadedExpanded).then(res=>{
+  commands.headAncestorFlags(repo, loadedFold, loadedExpanded).then(res=>{
     if(res.status!=="ok") return;
     if(graphGeneration!==genAtCall || !BACKEND || BACKEND.n!==nAtCall || CUR_REPO!==repo) return;
     const af=res.data;
@@ -3936,14 +3929,14 @@ async function tryFastRefresh(){
     cur=r.data;
   }catch(e){ dlog("reload", "FULL — graphFastRefresh threw:", String(e)); return false; }
 
-  // Focus-pinned mode: row ORDER (and so the folds and the positional ancestor
-  // flags) depends on where HEAD and the refs sit, so ANY HEAD or ref change is
-  // a full reload — never the refs-only fast path or its recomputeAncestorsAsync
-  // against the old rows (the n-guard can't catch a re-split with equal n).
-  // refSig is the backend's whole-ref-set signature, the same one the no-op
-  // check below compares.
-  if(mustFullReload(focusPinned, {head:loadedHeadOid??"", refSig:lastRefSig??""}, {head:cur.headOid??"", refSig:cur.refSig??""})){
-    dlog("reload", "FULL — focus mode: HEAD or refs changed"); return false;
+  // Focus-pinned mode: a fold other than the one the rows were streamed with
+  // (another window toggled Focus) is a full reload, and so, in focus mode, is
+  // ANY HEAD or ref change — row ORDER (and so the folds and the positional
+  // ancestor flags) depends on where they sit, and the n-guard can't catch a
+  // re-split with equal n. refSig is the backend's whole-ref-set signature,
+  // the same one the no-op check below compares.
+  if(mustFullReload({fold:loadedFold, head:loadedHeadOid??"", refSig:lastRefSig??""}, {fold:!!cur.fold, head:cur.headOid??"", refSig:cur.refSig??""})){
+    dlog("reload", "FULL — focus mode changed, or HEAD/refs moved in focus mode"); return false;
   }
 
   // Pure working-tree change (staging, an external edit): the entire ref set
@@ -4353,4 +4346,4 @@ export { reloadGraph, cheer, highlight, resolveLang, registerPluginLanguages, Ta
   // Keyboard openers for surfaces that were pointer-only (see #144).
   openCommitMenuForSelectedRow, expandSidebar,
   // Fold rows (focus-pinned mode) — see folds.ts and the "Fold rows" block.
-  isFoldRow, foldAt, expandFold, collapseAllFolds, setFocusPinned };
+  isFoldRow, foldAt, expandFold, collapseAllFolds };

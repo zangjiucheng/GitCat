@@ -149,6 +149,7 @@ function graphBatch(repo: TempRepo, requestId: number) {
     elapsedMs: 0,
     error: null,
     truncated: false,
+    fold: false,
   };
 }
 

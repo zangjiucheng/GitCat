@@ -916,9 +916,9 @@ class SidebarState {
     return true;
   }
 
-  // Turn focus mode on or off: persist first (so the reload's walk reads the
-  // new scope), then tell the canvas (its fast-refresh gate depends on the
-  // flag), then a FORCED full reload — focus changes which rows exist, which
+  // Turn focus mode on or off: persist first (the reload's walk reads the new
+  // scope from the registry, and the stream tells the canvas which fold it
+  // used), then a FORCED full reload — focus changes which rows exist, which
   // the refs-only fast path can't express. Never touches setVisibleBranches:
   // the eye-toggle filter is still stored untouched, so leaving focus brings
   // that graph straight back. Leaving also forgets this repo's expanded folds,
@@ -945,7 +945,6 @@ class SidebarState {
       return;
     }
     this.focusPinned = on;
-    bridge.setFocusPinned(on);
     if (!on) {
       clearExpanded(repo);
       this.expandedCount = 0;
