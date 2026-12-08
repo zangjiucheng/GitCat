@@ -2,6 +2,11 @@
 //（见 src/i18n/i18n.svelte.ts）从 Rust 的 `ierr`/`ierrp` 机制中查找。
 // 英文为最终来源（en/err_repo.ts）；此处缺失的键会自动回退到英文。
 export default {
+  // commands.rs（图加载）：GitCat 暂时读不了这种格式的仓库。{names}（仓库配置里的扩展名）原样传递。
+  unsupported_sha256: "此仓库使用 SHA-256 对象名，GitCat 暂时无法读取。git 本身可以照常使用它。",
+  unsupported_reftable: "此仓库以 reftable 格式存储引用，GitCat 暂时无法读取。git 本身可以照常使用它，用 `git refs migrate --ref-format=files` 可以转换回来。",
+  unsupported_format_version: "此仓库使用第 {version} 版仓库格式，GitCat 无法识别。",
+  unsupported_extensions: "此仓库使用了 GitCat 暂时无法读取的 git 扩展：{names}。",
   // repo_files.rs / repo_summary.rs / commands.rs（图加载）共用
   cannot_open_repo: "无法打开仓库：{detail}",
   // identity.rs（set_git_identity）
@@ -24,12 +29,23 @@ export default {
   could_not_write: "无法写入 {path}：{detail}",
   could_not_finalize: "无法完成写入 {path}：{detail}",
   could_not_lock: "无法锁定仓库列表（{path}）：{detail}",
+  pin_not_a_branch: "只能固定分支：{ref}",
 
   // repo_files.rs —— .gitignore/.mailmap 编辑器
   not_editable_repo_file: "{name} 不是可编辑的仓库文件（仅支持 .gitignore 和 .mailmap）。",
   no_working_tree: "此仓库没有工作区。",
   file_is_symlink: "{name} 是一个符号链接 —— 出于安全考虑，拒绝通过它读取或写入。",
   saved_file: "已保存 {name}。",
+
+  // branch_peek.rs — read-only branch file browser
+  branch_file_not_found: "{branch} 中没有文件 {path}。",
+  branch_file_path_illegal: "拒绝会逃出该分支的路径：{path}",
+  branch_file_temp_failed: "无法创建临时预览目录：{detail}",
+  branch_file_write_failed: "无法写入 {path} 的临时副本：{detail}",
+  branch_file_open_failed: "无法在外部应用中打开 {path}：{detail}",
+  peek_worktree_failed: "无法将分支作为项目打开：{detail}",
+  peek_worktree_wsl_unsupported: "暂不支持将 WSL 仓库中的分支作为项目打开。",
+  peek_editor_launch_failed: "无法在编辑器中打开项目：{detail}",
 
   // cli_shim.rs —— 将 `gitcat` 命令安装到 PATH
   cli_unsupported_platform: "尚不支持从应用内在此平台上安装 gitcat 命令。",

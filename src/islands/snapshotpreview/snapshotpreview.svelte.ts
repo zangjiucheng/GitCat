@@ -109,9 +109,11 @@ class SnapshotPreviewState {
     const my = ++this.token;
 
     // (1) Select the commit in the graph when it's a loaded row.
+    // Not a row of its own: goToOid knows the commits folded away in focus
+    // mode (it expands the fold and selects the commit once it reloads).
     const row = rowForSha(snap.sha || "");
-    this.inGraph = row >= 0;
     if (row >= 0) jumpToRow(row);
+    this.inGraph = row >= 0 || (!!snap.sha && bridge.goToOid(snap.sha));
 
     // (2) Load its detail for the popover's summary + file list.
     if (!IN_TAURI) {

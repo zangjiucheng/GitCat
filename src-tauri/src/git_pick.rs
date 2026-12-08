@@ -26,9 +26,10 @@ use std::process::Command;
 
 use git2::Repository;
 use serde::Serialize;
+use tauri::{AppHandle, Wry};
 
 use crate::i18n_err::{ierr, ierrp};
-use crate::procutil::NoConsoleWindowExt;
+use crate::procutil::{git_timeout, run_with, CancelToken, NoConsoleWindowExt, RunOptions};
 
 // ---------------------------------------------------------------------------
 // Payload
@@ -127,9 +128,8 @@ fn git(path: &str, args: &[&str], no_editor: bool) -> Result<Out, String> {
         cmd.env("GIT_EDITOR", "true")
             .env("GIT_SEQUENCE_EDITOR", "true");
     }
-    let o = cmd
-        .output()
-        .map_err(|e| ierrp("err_history.could_not_run_git", &[("detail", &e.to_string())]))?;
+    let o = run_with(cmd, RunOptions { timeout: git_timeout(args), ..Default::default() })
+        .map_err(|e| e.to_ierr("err_history.could_not_run_git"))?;
     Ok(Out {
         ok: o.status.success(),
         code: o.status.code().unwrap_or(-1),
@@ -145,8 +145,16 @@ fn git(path: &str, args: &[&str], no_editor: bool) -> Result<Out, String> {
 /// rev-parse) stay on plain `git`. Args are SHAs/flags only — no path args.
 /// No-op on non-WSL paths.
 fn git_worktree(path: &str, args: &[&str], no_editor: bool) -> Result<Out, String> {
+    git_worktree_c(path, args, no_editor, None)
+}
+
+/// [`git_worktree`] with an optional [`CancelToken`]: a cancel kills git's
+/// whole process tree (in-distro too) and surfaces as `err_misc.cancelled`.
+fn git_worktree_c(path: &str, args: &[&str], no_editor: bool, cancel: Option<&CancelToken>) -> Result<Out, String> {
     let envs: &[(&str, &str)] = if no_editor { &[("GIT_EDITOR", "true"), ("GIT_SEQUENCE_EDITOR", "true")] } else { &[] };
-    let o = crate::wsl::git_command_env(path, args, envs).output().map_err(|e| ierrp("err_history.could_not_run_git", &[("detail", &e.to_string())]))?;
+    let (cmd, tag) = crate::wsl::git_command_tagged(path, args, envs);
+    let o = run_with(cmd, RunOptions { timeout: git_timeout(args), cancel: cancel.cloned(), wsl: tag, ..Default::default() })
+        .map_err(|e| e.to_ierr("err_history.could_not_run_git"))?;
     Ok(Out {
         ok: o.status.success(),
         code: o.status.code().unwrap_or(-1),
@@ -412,11 +420,15 @@ fn merge_parents_inner(path: String, sha: String) -> Result<Vec<MergeParent>, St
 /// that takes, not just the cherry-pick UI.
 #[tauri::command]
 #[specta::specta]
-pub async fn cherry_pick(path: String, sha: String, record_origin: Option<bool>, mainline: Option<u32>) -> PickResult {
-    crate::blocking::run_blocking(move || cherry_pick_inner(path, sha, record_origin, mainline)).await
+pub async fn cherry_pick(app: AppHandle<Wry>, path: String, sha: String, record_origin: Option<bool>, mainline: Option<u32>) -> PickResult {
+    crate::blocking::run_blocking(move || {
+        let label = sha.chars().take(7).collect::<String>();
+        crate::jobs::run_job(&app, crate::jobs::JobKind::CherryPick, &path.clone(), &label, || cherry_pick_core(path, sha, record_origin, mainline))
+    })
+    .await
 }
 
-fn cherry_pick_inner(path: String, sha: String, record_origin: Option<bool>, mainline: Option<u32>) -> PickResult {
+pub fn cherry_pick_core(path: String, sha: String, record_origin: Option<bool>, mainline: Option<u32>) -> PickResult {
     if let Err(e) = validate_sha(&sha) {
         return PickResult::error(e);
     }
@@ -452,9 +464,20 @@ fn cherry_pick_inner(path: String, sha: String, record_origin: Option<bool>, mai
     args.push("--no-edit");
     args.push("--end-of-options");
     args.push(&sha);
-
-    let out = match git_worktree(&path, &args, true) {
+    let job = crate::cancel_cleanup::Cancellable::arm_tree_op(&path);
+    let out = match git_worktree_c(&path, &args, true, job.token().as_ref()) {
         Ok(o) => o,
+        Err(e) if crate::procutil::is_cancelled_ierr(&e) => {
+            let message = job.finish(&path, "err_history.cherry_pick_cancelled", true, Some(backup.as_str()));
+            return PickResult {
+                ok: false,
+                state: "cancelled".into(),
+                conflicted_files: Vec::new(),
+                message,
+                backup_ref: Some(backup),
+                blocked_by_local_changes: false,
+            };
+        }
         Err(e) => {
             return PickResult {
                 ok: false,

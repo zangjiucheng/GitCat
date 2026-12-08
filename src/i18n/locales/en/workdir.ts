@@ -31,6 +31,8 @@ export default {
   discard_all_tip: "Discard ALL uncommitted changes — staged, unstaged and untracked (saved to a stash you can restore)",
   discard_all: "Discard all",
   no_unstaged: "no unstaged changes",
+  review_hint: "Select a changed file — its diff opens here.",
+  review_keys: "j/k files · s/u stage · d discard · [ ] hunks · ⌘↵ commit",
   // Diff.
   diff: "Diff",
   expand_diff: "Expand diff",

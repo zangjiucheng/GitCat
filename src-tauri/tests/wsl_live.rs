@@ -60,12 +60,15 @@
 //!   the way the symlink-status bug above is. See `src/wsl.rs`'s own
 //!   `wsl_create_ref` doc comment for the fix (routes ref creation through
 //!   the distro's own `git update-ref` instead).
+//! - `run_with_cancel_kills_the_in_distro_git_by_its_tag` — cancelling a
+//!   WSL-routed run kills the Linux-side git and its children by their
+//!   `GITCAT_OP` env tag (`wsl::kill_tagged`), not just `wsl.exe`.
 
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use gitcat_lib::{code_search, dashboard, git_remote, safety, trust, wsl, workdir};
+use gitcat_lib::{code_search, dashboard, fsck, git_remote, reflog, safety, trust, wsl, workdir};
 
 /// The first registered WSL distro's name, or `None` if WSL isn't installed
 /// / no distro is registered at all — `wsl::list_distros()` (EMPIRICALLY
@@ -250,10 +253,10 @@ fn git_remote_fetch_and_push_route_through_the_wsl_distros_own_git() {
     let (ok, _, err) = repo.wsl_git(&["remote", "add", "origin", &bare.linux_path]);
     assert!(ok, "fixture setup (remote add) failed: {err}");
 
-    let fetch_result = tauri::async_runtime::block_on(git_remote::fetch(path.clone(), Some("origin".to_string())));
+    let fetch_result = git_remote::fetch_core(&path, Some("origin"), false, git_remote::OpCtx::default());
     assert!(fetch_result.ok, "fetch should route through wsl and succeed: {}", fetch_result.message);
 
-    let push_result = tauri::async_runtime::block_on(git_remote::push(path.clone()));
+    let push_result = git_remote::push_core(&path, false, git_remote::OpCtx::default());
     assert!(push_result.ok, "push should route through wsl and succeed: {}", push_result.message);
 
     // Prove it actually landed on the "remote" (not a silent success).
@@ -279,7 +282,7 @@ fn push_branch_with_shell_metacharacters_is_not_reinterpreted_by_wsl_exe() {
     let (ok, _, err) = repo.wsl_git(&["branch", branch]);
     assert!(ok, "fixture setup (branch create) failed: {err}");
 
-    let result = tauri::async_runtime::block_on(git_remote::push_branch(path.clone(), branch.to_string(), None, None));
+    let result = git_remote::push_branch_core(path.clone(), branch.to_string(), None, None, git_remote::OpCtx::default());
     assert!(result.ok, "push_branch should succeed: {}", result.message);
 
     let (ok, out, err) = bare.wsl_git(&["branch", "-a"]);
@@ -289,6 +292,52 @@ fn push_branch_with_shell_metacharacters_is_not_reinterpreted_by_wsl_exe() {
         "the branch must land with its EXACT literal name — if `-e`/`--exec` had NOT \
          avoided WSL's shell reinterpretation, `$(whoami)` would have been expanded \
          and this substring wouldn't appear at all. Got: {out:?}"
+    );
+
+    untrust(&path);
+}
+
+// A Luau plugin's git() on a WSL repo runs the distro's git, keeping the
+// sandbox hardening (no hooks) with the Linux "no hooks" directory.
+#[test]
+#[ignore]
+fn plugin_git_runs_in_the_distro_and_keeps_its_sandbox() {
+    use gitcat_lib::plugin_exec::PlaceholderCtx;
+    use gitcat_lib::plugin_lua::run_lua_handler;
+
+    let distro = skip_without_wsl!();
+    let repo = WslTempRepo::init(&distro, "plugin_git");
+    WslTempRepo::wsl_setup(
+        &distro,
+        &format!(
+            "set -e; cd '{p}'; printf '#!/bin/sh\necho one\n' > run.sh; chmod +x run.sh; git add run.sh; \
+             git commit -q -m c1; printf '#!/bin/sh\necho two\n' > run.sh; git commit -q -am c2; \
+             printf '#!/bin/sh\ntouch hook-ran\n' > .git/hooks/post-checkout; chmod +x .git/hooks/post-checkout",
+            p = repo.linux_path
+        ),
+    );
+    let path = repo.unc_path();
+    trust::open_repo(&path).expect("trust::open_repo should succeed on a fresh wsl repo");
+    let ctx = PlaceholderCtx::default();
+
+    let read = "local M={} function M.run() return git({'rev-parse','HEAD'}).stdout end return M";
+    let head = run_lua_handler(read, "run", &ctx, &path, false).expect("read runs").stdout;
+    assert_eq!(head.trim(), repo.wsl_git(&["rev-parse", "HEAD"]).1);
+
+    let write = "local M={} function M.run() local r = git({'checkout','-q','HEAD~1','--','run.sh'}) \
+                 return tostring(r.ok) .. r.stderr end return M";
+    let out = run_lua_handler(write, "run", &ctx, &path, true).expect("mutating handler runs").stdout;
+    assert_eq!(out, "true", "checkout failed: {out}");
+    // +x and LF survived, the hook did not fire for the plugin; then the
+    // control: the same hook DOES fire for a plain checkout, so "it did not
+    // fire" means something.
+    WslTempRepo::wsl_setup(
+        &distro,
+        &format!(
+            "set -e; cd '{p}'; test -x run.sh; ! grep -q $'\\r' run.sh; grep -q one run.sh; test ! -e hook-ran; \
+             git checkout -q HEAD -- run.sh; test -e hook-ran",
+            p = repo.linux_path
+        ),
     );
 
     untrust(&path);
@@ -404,6 +453,119 @@ fn safety_snapshot_creates_a_backup_ref_on_a_wsl_repo() {
     untrust(&path);
 }
 
+// B4: reflog_restore's `reset --hard` ran Windows git over the bridge, which
+// rewrites the restored tree as CRLF and drops +x. It now runs in the distro.
+#[test]
+#[ignore]
+fn reflog_restore_keeps_lf_and_exec_bits_on_a_wsl_repo() {
+    let distro = skip_without_wsl!();
+    let repo = WslTempRepo::init(&distro, "reflog_restore");
+    WslTempRepo::wsl_setup(
+        &distro,
+        &format!(
+            "set -e; cd '{p}'; printf '#!/bin/sh\\necho one\\n' > run.sh; chmod +x run.sh; git add run.sh; \
+             git commit -q -m c1; printf '#!/bin/sh\\necho two\\n' > run.sh; git commit -q -am c2",
+            p = repo.linux_path
+        ),
+    );
+    let c1 = repo.wsl_git(&["rev-parse", "HEAD~1"]).1;
+    let path = repo.unc_path();
+    trust::open_repo(&path).expect("trust::open_repo should succeed on a fresh wsl repo");
+
+    let r = tauri::async_runtime::block_on(reflog::reflog_restore(path.clone(), 1)); // HEAD@{1} = c1
+    assert!(r.ok, "reflog_restore failed: {}", r.message);
+    assert_eq!(repo.wsl_git(&["rev-parse", "HEAD"]).1, c1);
+
+    let (ok, status, err) = repo.wsl_git(&["status", "--porcelain"]);
+    assert!(ok, "status failed: {err}");
+    assert!(status.is_empty(), "the distro's git should see a clean tree, got: {status:?}");
+    WslTempRepo::wsl_setup(
+        &distro,
+        &format!("set -e; cd '{p}'; test -x run.sh; ! grep -q $'\\r' run.sh", p = repo.linux_path),
+    );
+
+    untrust(&path);
+}
+
+// Same root cause as above, in undo: its clean-tree guard ran Windows git,
+// which reports every +x file as modified, so undo refused on any WSL repo
+// containing an executable.
+#[test]
+#[ignore]
+fn undo_is_not_refused_by_an_exec_bit_on_a_wsl_repo() {
+    let distro = skip_without_wsl!();
+    let repo = WslTempRepo::init(&distro, "undo_exec");
+    WslTempRepo::wsl_setup(
+        &distro,
+        &format!(
+            "set -e; cd '{p}'; printf '#!/bin/sh\\n' > run.sh; chmod +x run.sh; git add run.sh; git commit -q -m c1; \
+             echo more > more.txt; git add more.txt; git commit -q -m c2",
+            p = repo.linux_path
+        ),
+    );
+    let c2 = repo.wsl_git(&["rev-parse", "HEAD"]).1;
+    let path = repo.unc_path();
+    let opened = trust::open_repo(&path).expect("trust::open_repo should succeed on a fresh wsl repo");
+
+    safety::snapshot(&opened).expect("snapshot"); // pins c2
+    // Back to c1: run.sh (+x) is still in the tree when undo checks it.
+    WslTempRepo::wsl_setup(&distro, &format!("set -e; cd '{p}'; git reset -q --hard HEAD~1", p = repo.linux_path));
+
+    let u = safety::undo(&trust::open_repo(&path).unwrap()).expect("undo");
+    assert!(u.ok, "undo refused or failed: {}", u.message);
+    assert_eq!(repo.wsl_git(&["rev-parse", "HEAD"]).1, c2);
+    WslTempRepo::wsl_setup(&distro, &format!("set -e; cd '{p}'; test -x run.sh", p = repo.linux_path));
+
+    untrust(&path);
+}
+
+// B5: fsck ran Windows git over the bridge with no WSL routing.
+#[test]
+#[ignore]
+fn dangling_commits_finds_a_dropped_commit_on_a_wsl_repo() {
+    let distro = skip_without_wsl!();
+    let repo = WslTempRepo::init(&distro, "fsck");
+    WslTempRepo::wsl_setup(
+        &distro,
+        &format!(
+            "set -e; cd '{p}'; echo lost > lost.txt; git add lost.txt; git commit -q -m lost; \
+             git reset -q --hard HEAD~1",
+            p = repo.linux_path
+        ),
+    );
+    let lost = repo.wsl_git(&["rev-parse", "HEAD@{1}"]).1;
+    let path = repo.unc_path();
+    trust::open_repo(&path).expect("trust::open_repo should succeed on a fresh wsl repo");
+
+    let found = tauri::async_runtime::block_on(fsck::dangling_commits(path.clone())).expect("dangling_commits");
+    assert!(found.commits.iter().any(|c| c.sha == lost), "the dropped commit {lost} should be listed");
+
+    untrust(&path);
+}
+
+// B3: pruning deleted with git2, the same `<ref>.lock` path over the bridge
+// that creating did. It now goes through the distro's `update-ref -d`.
+#[test]
+#[ignore]
+fn prune_backups_deletes_old_snapshots_on_a_wsl_repo() {
+    let distro = skip_without_wsl!();
+    let repo = WslTempRepo::init(&distro, "prune");
+    let path = repo.unc_path();
+    let opened = trust::open_repo(&path).expect("trust::open_repo should succeed on a fresh wsl repo");
+
+    for _ in 0..3 {
+        safety::snapshot(&opened).expect("snapshot");
+    }
+    let deleted = safety::prune_backups(&opened, "count", 1, 0).expect("prune_backups");
+    assert_eq!(deleted, 2, "keeps only the newest of three");
+
+    let (ok, out, err) = repo.wsl_git(&["for-each-ref", "refs/gitgui/backup/"]);
+    assert!(ok, "for-each-ref failed: {err}");
+    assert_eq!(out.lines().count(), 1, "the distro's own git should see one snapshot left, got: {out:?}");
+
+    untrust(&path);
+}
+
 #[test]
 #[ignore]
 fn list_distros_finds_the_real_registered_distro() {
@@ -415,4 +577,58 @@ fn list_distros_finds_the_real_registered_distro() {
     let all = wsl::list_distros();
     assert!(!all.is_empty(), "a machine with a registered distro must not report an empty list");
     assert!(all.iter().any(|d| d == &distro), "expected {distro:?} among {all:?}");
+}
+
+/// `procutil::run_with`'s WSL cancel path: a WSL-routed git whose child sleeps
+/// 30 s INSIDE the distro is cancelled, `run_with` returns promptly, and the
+/// in-distro `GITCAT_OP` sweep (`wsl::kill_tagged`) left nothing carrying the
+/// run's tag alive — killing `wsl.exe` alone does not reliably take the Linux
+/// side down with it.
+#[test]
+#[ignore]
+fn run_with_cancel_kills_the_in_distro_git_by_its_tag() {
+    use gitcat_lib::procutil::{run_with, CancelToken, RunOptions};
+    use std::time::{Duration, Instant};
+
+    let distro = skip_without_wsl!();
+    let repo = WslTempRepo::init(&distro, "cancel");
+    // The alias runs `sleep` through git's own shell — a grandchild of git
+    // that inherits GITCAT_OP from it.
+    let (cmd, tag) = wsl::git_command_tagged(&repo.unc_path(), &["-c", "alias.gitcatzz=!sleep 30", "gitcatzz"], &[]);
+    let tag = tag.expect("a WSL path is tagged");
+
+    let token = CancelToken::new();
+    let remote = token.clone();
+    let canceller = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(2));
+        remote.cancel();
+    });
+    let started = Instant::now();
+    let err = run_with(cmd, RunOptions { cancel: Some(token), wsl: Some(tag.clone()), ..Default::default() })
+        .expect_err("a cancelled run must not succeed");
+    canceller.join().unwrap();
+    assert!(err.is_cancelled(), "{err:?}");
+    assert!(started.elapsed() < Duration::from_secs(15), "cancel took {:?}", started.elapsed());
+
+    // Same scan as WSL_KILL_SCRIPT, printing instead of killing.
+    let out = Command::new("wsl.exe")
+        .args(["-d", &distro, "-e", "sh", "-c"])
+        .arg(r#"for p in /proc/[0-9]*; do tr '\0' '\n' < "$p/environ" 2>/dev/null | grep -qx "GITCAT_OP=$1" && echo "${p#/proc/}"; done; :"#)
+        .args(["sh", &tag.token])
+        .output()
+        .expect("failed to spawn wsl.exe");
+    let left = String::from_utf8_lossy(&out.stdout);
+    assert!(left.trim().is_empty(), "processes still carrying GITCAT_OP={} after cancel: {left}", tag.token);
+}
+
+// git_version keys the cache per executable: a WSL repo gets its distro's git
+// version, not Windows git's.
+#[test]
+#[ignore]
+fn git_version_reads_the_distros_own_git() {
+    let distro = skip_without_wsl!();
+    let repo = WslTempRepo::init(&distro, "git_version");
+    let out = Command::new("wsl.exe").args(["-d", &distro, "-e", "git", "--version"]).output().expect("wsl.exe");
+    let want = gitcat_lib::git_version::parse(&String::from_utf8_lossy(&out.stdout)).expect("the distro's git version parses");
+    assert_eq!(gitcat_lib::git_version::for_repo(&repo.unc_path()), Some(want));
 }

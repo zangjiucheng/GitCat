@@ -61,6 +61,11 @@ class TerminalState {
   private distrosRequested = false;
 
   onData: ((bytes: Uint8Array) => void) | null = null;
+  private onReset: (() => void) | null = null;
+  private generation = 0;
+  private starting = false;
+  private earlyOutput: { id: string; bytes: Uint8Array }[] = [];
+  private earlyExits = new Set<string>();
 
   // Output that arrived before the view existed to receive it.
   //
@@ -83,11 +88,18 @@ class TerminalState {
    * Called by Terminal.svelte once it mounts; nothing else should assign
    * `onData` directly, or the buffered bytes are stranded.
    */
-  attachOutput(sink: (bytes: Uint8Array) => void): void {
+  attachOutput(sink: (bytes: Uint8Array) => void, reset: () => void = () => {}): void {
     this.onData = sink;
+    this.onReset = reset;
+    reset();
     const queued = this.pendingOutput;
     this.pendingOutput = [];
     for (const bytes of queued) sink(bytes);
+  }
+
+  detachOutput(): void {
+    this.onData = null;
+    this.onReset = null;
   }
 
   /** Route one chunk of PTY output to the view, or hold it until there is one. */
@@ -105,6 +117,7 @@ class TerminalState {
 
   // Entry point (Tools menu / ⌘K / CmdOrCtrl+`).
   async toggle(repo: string): Promise<void> {
+    if (this.busy) return;
     if (!repo) {
       bridge.tama.warn(t("terminal.open_repo_first"));
       return;
@@ -132,6 +145,7 @@ class TerminalState {
   // already live, restart it under the new choice for the SAME repo — same
   // end-then-respawn shape `toggle()`'s own repo-switch branch uses.
   async setShell(shell: string | null): Promise<void> {
+    if (this.busy) return;
     this.shell = shell;
     if (!this.sessionId) return;
     const repo = this.repo;
@@ -175,24 +189,59 @@ class TerminalState {
     this.open = true;
     if (!IN_TAURI) return; // demo mode: drawer shows a static preview, no real shell
     this.busy = true;
+    const generation = ++this.generation;
+    this.stopListening();
+    this.pendingOutput = [];
+    this.earlyOutput = [];
+    this.earlyExits.clear();
+    // Reset before any new bytes are delivered, never from a later view effect.
+    this.onReset?.();
     try {
+      await this.armListeners(generation);
+      if (generation !== this.generation) return;
+      this.starting = true;
       const res = await commands.terminalSpawn(repo, this.shell);
+      if (generation !== this.generation) {
+        if (res.status === "ok") await commands.terminalKill(res.data);
+        return;
+      }
       if (res.status === "error") {
+        this.stopListening();
         bridge.tama.warn(be(res.error) || t("terminal.err_open"));
         this.open = false;
         return;
       }
       this.sessionId = res.data;
-      this.armListeners(res.data);
+      this.starting = false;
+      const early = this.earlyOutput;
+      this.earlyOutput = [];
+      for (const chunk of early) {
+        if (chunk.id === res.data) this.emitOutput(chunk.bytes);
+      }
+      if (this.earlyExits.has(res.data)) this.handleExit();
+      this.earlyExits.clear();
     } catch (e) {
+      if (generation !== this.generation) return;
+      this.stopListening();
       bridge.tama.warn(t("terminal.err_open_e", { e: String(e) }));
       this.open = false;
     } finally {
-      this.busy = false;
+      if (generation === this.generation) {
+        this.busy = false;
+        this.starting = false;
+        this.earlyOutput = [];
+        this.earlyExits.clear();
+      }
     }
   }
 
   private async endSession(): Promise<void> {
+    ++this.generation;
+    this.busy = false;
+    this.starting = false;
+    this.pendingOutput = [];
+    this.earlyOutput = [];
+    this.earlyExits.clear();
     this.stopListening();
     const id = this.sessionId;
     this.sessionId = null;
@@ -206,29 +255,35 @@ class TerminalState {
     }
   }
 
-  // Subscribes BEFORE the caller learns the session's own id back (arming
-  // happens right after `terminalSpawn` resolves, so there's no window
-  // where early output could arrive unheard) — id-filtered so a listener
-  // left over from a just-superseded session can never misapply to the new
-  // one, and self-disposes if the session already moved on by the time the
-  // (async) subscribe call itself finishes.
-  private armListeners(id: string): void {
+  // Both subscriptions must be acknowledged before spawning. The backend can
+  // emit the first screen (or EOF) before terminalSpawn returns its id, so hold
+  // a bounded set of early events and select only the returned session's data.
+  private async armListeners(generation: number): Promise<void> {
     const w = window as unknown as { __TAURI__?: { event: { listen: (name: string, handler: (e: { payload: any }) => void) => Promise<() => void> } } };
-    if (!w.__TAURI__) return;
-    w.__TAURI__.event.listen("terminal-output", (e: { payload: { id: string; data: string } }) => {
-      if (e.payload.id !== id) return;
-      this.emitOutput(base64ToBytes(e.payload.data));
-    }).then((un) => {
-      if (this.sessionId === id) this.unlistenOutput = un;
-      else un();
-    });
-    w.__TAURI__.event.listen("terminal-exit", (e: { payload: { id: string } }) => {
-      if (e.payload.id !== id) return;
-      this.handleExit();
-    }).then((un) => {
-      if (this.sessionId === id) this.unlistenExit = un;
-      else un();
-    });
+    if (!w.__TAURI__) throw new Error("Terminal event API unavailable");
+    const listeners = await Promise.allSettled([
+      w.__TAURI__.event.listen("terminal-output", (e: { payload: { id: string; data: string } }) => {
+        if (generation !== this.generation) return;
+        if (this.starting) {
+          if (this.earlyOutput.length >= TerminalState.MAX_PENDING_CHUNKS) this.earlyOutput.shift();
+          this.earlyOutput.push({ id: e.payload.id, bytes: base64ToBytes(e.payload.data) });
+        } else if (e.payload.id === this.sessionId) this.emitOutput(base64ToBytes(e.payload.data));
+      }),
+      w.__TAURI__.event.listen("terminal-exit", (e: { payload: { id: string } }) => {
+        if (generation !== this.generation) return;
+        if (this.starting) {
+          if (this.earlyExits.size < TerminalState.MAX_PENDING_CHUNKS) this.earlyExits.add(e.payload.id);
+        } else if (e.payload.id === this.sessionId) this.handleExit();
+      }),
+    ]);
+    if (generation !== this.generation || listeners.some((l) => l.status === "rejected")) {
+      for (const listener of listeners) if (listener.status === "fulfilled") listener.value();
+      const failed = listeners.find((l) => l.status === "rejected");
+      if (failed?.status === "rejected") throw failed.reason;
+      return;
+    }
+    this.unlistenOutput = (listeners[0] as PromiseFulfilledResult<() => void>).value;
+    this.unlistenExit = (listeners[1] as PromiseFulfilledResult<() => void>).value;
   }
 
   // The shell process ended on its own (not via closeSession()'s deliberate
@@ -238,6 +293,11 @@ class TerminalState {
   // saw EOF, so there is nothing left here to tell the backend to clean up —
   // just this side's own listeners and state.
   private handleExit(): void {
+    ++this.generation;
+    this.busy = false;
+    this.starting = false;
+    this.earlyOutput = [];
+    this.earlyExits.clear();
     this.stopListening();
     this.sessionId = null;
     this.open = false;

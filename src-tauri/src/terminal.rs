@@ -169,6 +169,36 @@ fn pty_command_for(path: &str, shell: Option<&str>) -> CommandBuilder {
     cmd
 }
 
+/// Marks the PTY as an embedded terminal rather than a brand-new top-level
+/// terminal emulator window.
+///
+/// `TERM`/`COLORTERM` are the basics: a GUI-launched app has no TERM of its
+/// own to pass down, so without them zle can't redraw (garbled prompt and
+/// completion) and tmux refuses to start ("terminal does not support clear").
+/// xterm.js on the other end speaks xterm-256color with truecolor.
+///
+/// `TERM_PROGRAM`/`TERM_PROGRAM_VERSION`/`GITCAT_TERMINAL` are an opt-out
+/// signal for the shell startup hooks many people install to auto-attach every
+/// new interactive shell to a multiplexer (`tmux new-session -A`, herdr, ...).
+/// Those hooks enumerate the terminals that embed a shell — VS Code sets
+/// `vscode`, Zed sets `zed`, opencode sets `OPENCODE_TERMINAL` — and without a
+/// marker of its own GitCat's drawer is indistinguishable from a fresh terminal
+/// window: the spawned shell attaches to the user's existing tmux session and
+/// the drawer shows that session instead of a shell in this repository. The
+/// lowercase `gitcat` matches VS Code's/Zed's own naming, and
+/// `GITCAT_TERMINAL` gives a shell-agnostic variable for hooks that don't want
+/// to parse `TERM_PROGRAM`. `NO_TMUX=1` is the older opt-out used by the common
+/// "always-on tmux" snippets, so honour that convention too. See
+/// `docs/guide/terminal-tools.md`.
+fn mark_embedded_terminal(cmd: &mut CommandBuilder) {
+    cmd.env("TERM", "xterm-256color");
+    cmd.env("COLORTERM", "truecolor");
+    cmd.env("TERM_PROGRAM", "gitcat");
+    cmd.env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
+    cmd.env("GITCAT_TERMINAL", "1");
+    cmd.env("NO_TMUX", "1");
+}
+
 /// Spawns a shell for the repo at `path` — see [`pty_command_for`] for which
 /// shell, and where.
 ///
@@ -187,12 +217,7 @@ fn open_pty_shell(path: &str, shell: Option<&str>) -> Result<TerminalSession, St
         .map_err(|e| e.to_string())?;
 
     let mut cmd = pty_command_for(path, shell);
-    // A GUI-launched app has no TERM of its own to pass down, so without this
-    // the shell sees none: zle can't redraw (garbled prompt and completion)
-    // and tmux refuses to start ("terminal does not support clear").
-    // xterm.js on the other end speaks xterm-256color with truecolor.
-    cmd.env("TERM", "xterm-256color");
-    cmd.env("COLORTERM", "truecolor");
+    mark_embedded_terminal(&mut cmd);
     let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
     // Dropping our own copy of the slave side is required on unix: as long
     // as ANY fd for the slave stays open in this process — even one nobody
@@ -437,6 +462,22 @@ mod tests {
         let cmd = pty_command_for("/home/me/proj", None);
         assert!(cmd.is_default_prog(), "an ordinary path must use the user's own shell");
         assert_eq!(cmd.get_cwd().map(|c| c.to_string_lossy().into_owned()), Some("/home/me/proj".to_string()));
+    }
+
+    #[test]
+    fn the_pty_shell_is_marked_as_an_embedded_terminal() {
+        let mut cmd = pty_command_for("/home/me/proj", None);
+        mark_embedded_terminal(&mut cmd);
+
+        let env = |key: &str| cmd.get_env(key).map(|v| v.to_string_lossy().into_owned());
+        assert_eq!(env("TERM").as_deref(), Some("xterm-256color"));
+        assert_eq!(env("COLORTERM").as_deref(), Some("truecolor"));
+        // The markers shell auto-attach hooks look for: without them the
+        // drawer attaches to the user's existing tmux/herdr session.
+        assert_eq!(env("TERM_PROGRAM").as_deref(), Some("gitcat"));
+        assert_eq!(env("TERM_PROGRAM_VERSION").as_deref(), Some(env!("CARGO_PKG_VERSION")));
+        assert_eq!(env("GITCAT_TERMINAL").as_deref(), Some("1"));
+        assert_eq!(env("NO_TMUX").as_deref(), Some("1"));
     }
 
     // The reported bug: cmd.exe rejects a verbatim path as a working directory

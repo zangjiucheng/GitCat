@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use crate::model::RefChip;
 
 /// A raw commit pulled from the object DB, before layout.
+#[derive(Clone)]
 pub struct RawCommit {
     pub id: Oid,
     pub parents: Vec<Oid>,

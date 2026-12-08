@@ -169,7 +169,10 @@ class FileHistoryState {
     const row = this.rowForSha(sha.slice(0, 7));
     this.close();
     if (row == null) {
-      bridge.tama.warn(t("filehistory.warn_not_loaded"));
+      // Not a row of its own: goToOid knows the commits folded away in focus
+      // mode (it expands the fold and lands on the commit once it reloads).
+      // It needs the FULL sha, which is what we were handed.
+      if (!bridge.goToOid(sha)) bridge.tama.warn(t("filehistory.warn_not_loaded"));
       return;
     }
     const G: any = bridge.G;

@@ -22,25 +22,31 @@ import { plumbing } from "../plumbing/plumbing.svelte.ts";
 import { repoSummaryCtrl } from "../reposummary/reposummary.svelte.ts";
 import { remotesCtrl } from "../remotes/remotes.svelte.ts";
 import { pullFromCtrl } from "../pullfrom/pullfrom.svelte.ts";
+import { pushToCtrl } from "../pushto/pushto.svelte.ts";
 import { resolver } from "../resolver/resolver.svelte.ts";
 import { forcePushCtrl } from "../forcepush/forcepush.svelte.ts";
 import { resetHeadCtrl } from "../resethead/resethead.svelte.ts";
-import { sidebarCtrl } from "../sidebar/sidebar.svelte.ts";
+import { localRef, sidebarCtrl } from "../sidebar/sidebar.svelte.ts";
 import { exportPatchesCtrl } from "../exportpatches/exportpatches.svelte.ts";
 import { applyPatchCtrl } from "../applypatch/applypatch.svelte.ts";
 import { terminalCtrl } from "../terminal/terminal.svelte.ts";
 import { pickaxeSearchCtrl } from "../pickaxesearch/pickaxesearch.svelte.ts";
 import { codeSearchCtrl } from "../codesearch/codesearch.svelte.ts";
 import { openBisectEntry } from "../bisectdrawer/bisectdrawer.svelte.ts";
-import { dashboardCtrl } from "../dashboard/dashboard.svelte.ts";
+import { dashboardCtrl, repoBasename } from "../dashboard/dashboard.svelte.ts";
+import { repoTabsCtrl } from "../repotabs/repotabs.svelte.ts";
+import { projectSwitcherCtrl } from "../projectswitcher/projectswitcher.svelte.ts";
 import { externalToolsCtrl } from "../externaltools/externaltools.svelte.ts";
 import { pluginsCtrl } from "../plugins/plugins.svelte.ts";
 import { settingsCtrl } from "../settings/settings.svelte.ts";
+import { cleanupPeekWorktrees } from "../branchpeek/branchpeek.svelte.ts";
 import { danglingRecoveryCtrl } from "../danglingrecovery/danglingrecovery.svelte.ts";
 import { repoFilesCtrl } from "../repofiles/repofiles.svelte.ts";
 import { filterRepoCtrl } from "../filterrepo/filterrepo.svelte.ts";
 import { keymap } from "@/keymap/registry.ts";
 import type { ScopeHandle } from "@/keymap/scopes.ts";
+import { ACCELERATORS } from "@/keymap/accelerators.ts";
+import { formatSpec, shortcutLabel } from "@/keymap/label.ts";
 import { multimergeCtrl } from "../multimerge/multimerge.svelte.ts";
 import { aboutCtrl } from "../about/about.svelte.ts";
 import { updaterCtrl } from "../updater/updater.svelte.ts";
@@ -52,9 +58,15 @@ import { commands } from "../../ipc/bindings";
 
 export const CMD_CAP = 50;
 const CMD_BUF = 250;
+// With no query the actions are a fixed menu that can by itself reach CMD_CAP
+// (plugin commands add to it), so recent commits get a floor of their own
+// instead of whatever room the menu leaves.
+export const RECENT_MIN = 10;
 const REF_DEFAULT = 12;
 
-type CmdItem = { type: "commit"; row: number; subject: string; sha: string; author: string; hay: string };
+// `oid` = a commit folded away in focus mode (no row of its own): picking it
+// goes through bridge.goToOid, which expands the fold and selects the commit.
+type CmdItem = { type: "commit"; row: number; subject: string; sha: string; author: string; hay: string; oid?: string };
 // `hidden` = a branch/remote that EXISTS but isn't currently loaded into the
 // graph (unchecked in the sidebar's branch-visibility). It has no row; picking it
 // makes it visible instead of jumping (see jump()).
@@ -62,7 +74,16 @@ type RefItem = { type: "ref"; name: string; kind: string; row: number; sha: stri
 // Exported so the plugin-commands controller can build entries of this exact
 // shape (plugincommands.svelte.ts imports it type-only, to avoid a runtime
 // import cycle with this module).
-export type ActionItem = { type: "action"; id: string; label: string; hint: string; run: () => void };
+export type ActionItem = {
+  type: "action";
+  id: string;
+  label: string;
+  hint: string;
+  shortcut?: string;
+  badge?: "branch" | "remote";
+  keepOpen?: boolean;
+  run: () => void;
+};
 export type CmdkResult = CmdItem | RefItem | ActionItem;
 
 // Backs the macOS-only "Install 'gitcat' command in PATH" action below. Writes
@@ -87,8 +108,65 @@ async function installGitcatCommand(): Promise<void> {
 // so each label/hint is translated with the CURRENT locale on every rebuild —
 // filter() calls this, so a language switch is reflected the next time the
 // palette filters (i.e. the next open / keystroke).
-function buildActions(): ActionItem[] {
+function buildActions(withSwitcher: boolean): ActionItem[] {
+  // The open-repository switcher is search-only (#264 review): it is absent
+  // from the empty-query menu on purpose. Every action pushed here consumes
+  // the CMD_CAP budget before commits are appended, so listing, say, seven
+  // open tabs with no query silently pushed every recent commit out of the
+  // palette. The tab bar already shows those tabs; this list exists to reach
+  // one by typing its name.
+  //
+  // `repoTabsCtrl.tabs` is reactive state, but buildActions() runs inside
+  // filter() on every open/keystroke, so this list is always current without
+  // subscribing the palette to it.
+  const openKeys = new Set(repoTabsCtrl.tabs.map((tab) => tab.path.replace(/[/\\]+$/, "")));
+  const tabActions: ActionItem[] = !withSwitcher
+    ? []
+    : [
+        {
+          type: "action",
+          id: "switcher:dashboard",
+          label: t("cmdk.switch_dashboard"),
+          hint: t("cmdk.switch_dashboard_h"),
+          shortcut: shortcutLabel("repoDashboard"),
+          run: () => repoTabsCtrl.selectDashboard(),
+        },
+        ...repoTabsCtrl.tabs.map((tab, idx) => ({
+          type: "action" as const,
+          id: `switcher:${tab.path}`,
+          label: t("cmdk.switch_tab", { name: repoBasename(tab.path) }),
+          hint: tab.path,
+          ...(idx < 9 ? { shortcut: formatSpec(`Mod+Alt+Digit${idx + 1}`) } : {}),
+          run: () => void repoTabsCtrl.selectTab(tab.path),
+        })),
+        ...projectSwitcherCtrl.trackedRepos
+          .filter((r) => !openKeys.has(r.path.replace(/[/\\]+$/, "")))
+          .map((r) => ({
+            type: "action" as const,
+            id: `switcher:repo:${r.path}`,
+            label: t("cmdk.open_repo_tab", { name: repoBasename(r.path) }),
+            hint: r.path,
+            run: () => void repoTabsCtrl.selectTab(r.path),
+          })),
+      ];
   return [
+  ...tabActions,
+  {
+    type: "action",
+    id: "switch-project",
+    label: t("cmdk.switch_project"),
+    hint: t("cmdk.switch_project_h"),
+    shortcut: shortcutLabel("repoSwitch"),
+    run: () => projectSwitcherCtrl.show(),
+  },
+  {
+    type: "action",
+    id: "checkout-branch",
+    label: t("cmdk.checkout_branch"),
+    hint: t("cmdk.checkout_branch_h"),
+    keepOpen: true,
+    run: () => cmdkCtrl.filter("checkout "),
+  },
   { type: "action", id: "bisect", label: t("cmdk.bisect"), hint: t("cmdk.bisect_h"), run: () => openBisectEntry() },
   {
     type: "action",
@@ -117,6 +195,7 @@ function buildActions(): ActionItem[] {
     id: "uncommitted-changes",
     label: t("cmdk.uncommitted"),
     hint: t("cmdk.uncommitted_h"),
+    shortcut: shortcutLabel("uncommitted"),
     run: () => bridge.goToUncommitted(),
   },
   {
@@ -124,6 +203,7 @@ function buildActions(): ActionItem[] {
     id: "goto-head",
     label: t("cmdk.goto_head"),
     hint: t("cmdk.goto_head_h"),
+    shortcut: shortcutLabel("head"),
     run: () => bridge.goToHead(),
   },
   {
@@ -131,13 +211,30 @@ function buildActions(): ActionItem[] {
     id: "focus-mode",
     label: t("cmdk.focus_mode"),
     hint: t("cmdk.focus_mode_h"),
+    shortcut: shortcutLabel("focusMode"),
     run: () => bridge.toggleFocusMode(),
+  },
+  // Each side panel on its own (#136); focus-mode above moves both at once.
+  {
+    type: "action",
+    id: "toggle-sidebar",
+    label: t("cmdk.toggle_sidebar"),
+    hint: t("cmdk.toggle_sidebar_h"),
+    run: () => bridge.toggleSidebar(),
+  },
+  {
+    type: "action",
+    id: "toggle-detail",
+    label: t("cmdk.toggle_detail"),
+    hint: t("cmdk.toggle_detail_h"),
+    run: () => bridge.toggleDetailPanel(),
   },
   {
     type: "action",
     id: "shortcuts",
     label: t("cmdk.shortcuts"),
     hint: t("cmdk.shortcuts_h"),
+    shortcut: "?",
     run: () => vimnavCtrl.openHelp(),
   },
   {
@@ -173,6 +270,7 @@ function buildActions(): ActionItem[] {
     id: "pickaxe-search",
     label: t("cmdk.pickaxe"),
     hint: t("cmdk.pickaxe_h"),
+    shortcut: shortcutLabel("pickaxe"),
     run: () => pickaxeSearchCtrl.show(bridge.CUR_REPO as unknown as string),
   },
   {
@@ -187,6 +285,7 @@ function buildActions(): ActionItem[] {
     id: "code-search",
     label: t("cmdk.code_search"),
     hint: t("cmdk.code_search_h"),
+    shortcut: shortcutLabel("codeSearch"),
     run: () => codeSearchCtrl.show(bridge.CUR_REPO as unknown as string),
   },
   // Multi-repository dashboard (backlog #11): the ONE action here that does
@@ -210,6 +309,14 @@ function buildActions(): ActionItem[] {
     hint: t("cmdk.external_tools_h"),
     run: () => externalToolsCtrl.show(),
   },
+  // Peek worktree cleanup: lists on demand only (never on repo open).
+  {
+    type: "action",
+    id: "remove-temp-worktrees",
+    label: t("cmdk.remove_temp_worktrees"),
+    hint: t("cmdk.remove_temp_worktrees_h"),
+    run: () => void cleanupPeekWorktrees(bridge.CUR_REPO as unknown as string),
+  },
   // Plugins manager — app-level like External Tools (no repo needed), its own
   // VS Code Extensions-style view (see plugins.svelte.ts).
   {
@@ -228,7 +335,22 @@ function buildActions(): ActionItem[] {
     id: "settings",
     label: t("cmdk.settings"),
     hint: t("cmdk.settings_h"),
+    shortcut: formatSpec(ACCELERATORS["settings"]),
     run: () => settingsCtrl.show(bridge.CUR_REPO as unknown as string),
+  },
+  // The LLM Resolver's provider/model/key live on Settings → AI. The generic
+  // Settings entry above never mentions AI, so searching "ai"/"llm" found
+  // nothing — this entry is the findable route. setActiveTab must come AFTER
+  // show(), which resets the tab to "general" on every open.
+  {
+    type: "action",
+    id: "ai-settings",
+    label: t("cmdk.ai_settings"),
+    hint: t("cmdk.ai_settings_h"),
+    run: () => {
+      settingsCtrl.show(bridge.CUR_REPO as unknown as string);
+      settingsCtrl.setActiveTab("ai");
+    },
   },
   // fsck-based dangling-object recovery (backlog #13): repo-scoped like
   // Reflog/Rerere above (forwards bridge.CUR_REPO), NOT repo-independent like
@@ -270,6 +392,13 @@ function buildActions(): ActionItem[] {
   },
   {
     type: "action",
+    id: "push-to",
+    label: t("cmdk.push_to"),
+    hint: t("cmdk.push_to_h"),
+    run: () => pushToCtrl.show(),
+  },
+  {
+    type: "action",
     id: "pull-merge",
     label: t("cmdk.pull_merge"),
     hint: t("cmdk.pull_merge_h"),
@@ -282,11 +411,105 @@ function buildActions(): ActionItem[] {
     hint: t("cmdk.pull_rebase_h"),
     run: () => resolver.pullRebase(bridge.CUR_REPO as unknown as string),
   },
+  // The rest of the menu bar's repo actions (#140). Each runs exactly what
+  // src/main.ts's "menu-action" case for the same id runs, so the palette,
+  // the menu and the accelerator can never disagree. pull-ff is the plain
+  // toolbar Pull — the one ⌘⇧L owns — next to the merge/rebase variants.
+  {
+    type: "action",
+    id: "pull-ff",
+    label: t("cmdk.pull_ff"),
+    hint: t("cmdk.pull_ff_h"),
+    shortcut: shortcutLabel("pull"),
+    run: () => bridge.doPull(),
+  },
+  {
+    type: "action",
+    id: "fetch",
+    label: t("cmdk.fetch"),
+    hint: t("cmdk.fetch_h"),
+    shortcut: shortcutLabel("fetch"),
+    run: () => bridge.doFetch(),
+  },
+  {
+    type: "action",
+    id: "push",
+    label: t("cmdk.push"),
+    hint: t("cmdk.push_h"),
+    shortcut: shortcutLabel("push"),
+    run: () => bridge.doPush(),
+  },
+  {
+    type: "action",
+    id: "new-branch",
+    label: t("cmdk.new_branch"),
+    hint: t("cmdk.new_branch_h"),
+    shortcut: formatSpec(ACCELERATORS["new-branch"]),
+    run: () => sidebarCtrl.startNewBranch(),
+  },
+  // Pinned branches + Focus (the sidebar's Pinned section). Labels follow the
+  // current state, so each reads as what picking it will do. Pin on a detached
+  // HEAD has no branch to name: it stays listed and says so rather than
+  // vanishing from search.
+  {
+    type: "action",
+    id: "pin-current-branch",
+    label: t(sidebarCtrl.head && sidebarCtrl.isPinned(localRef(sidebarCtrl.head)) ? "cmdk.unpin_current_branch" : "cmdk.pin_current_branch"),
+    hint: t("cmdk.pin_current_branch_h"),
+    run: () => {
+      const head = sidebarCtrl.head;
+      if (head) void sidebarCtrl.togglePin(localRef(head));
+      else bridge.tama.warn(t("cmdk.no_current_branch"));
+    },
+  },
+  {
+    type: "action",
+    id: "focus-pinned",
+    label: t(sidebarCtrl.focusPinned ? "cmdk.unfocus_pinned" : "cmdk.focus_pinned"),
+    hint: t(sidebarCtrl.focusPinned ? "cmdk.unfocus_pinned_h" : "cmdk.focus_pinned_h"),
+    run: () => void sidebarCtrl.setFocus(!sidebarCtrl.focusPinned),
+  },
+  {
+    type: "action",
+    id: "collapse-folds",
+    label: t("cmdk.collapse_folds"),
+    hint: t("cmdk.collapse_folds_h"),
+    run: () => sidebarCtrl.collapseFolds(),
+  },
+  {
+    type: "action",
+    id: "refresh",
+    label: t("cmdk.refresh"),
+    hint: t("cmdk.refresh_h"),
+    run: () => document.getElementById("refreshBtn")?.dispatchEvent(new MouseEvent("click")),
+  },
+  {
+    type: "action",
+    id: "close-repo",
+    label: t("cmdk.close_repo"),
+    hint: t("cmdk.close_repo_h"),
+    run: () => bridge.closeRepo(),
+  },
+  {
+    type: "action",
+    id: "toggle-theme",
+    label: t("cmdk.toggle_theme"),
+    hint: t("cmdk.toggle_theme_h"),
+    run: () => document.getElementById("themeBtn")?.dispatchEvent(new MouseEvent("click")),
+  },
+  {
+    type: "action",
+    id: "about",
+    label: t("cmdk.about"),
+    hint: t("cmdk.about_h"),
+    run: () => aboutCtrl.show(),
+  },
   {
     type: "action",
     id: "open-terminal",
     label: t("cmdk.open_terminal"),
     hint: t("cmdk.open_terminal_h"),
+    shortcut: formatSpec(ACCELERATORS["open-terminal"]),
     run: () => terminalCtrl.toggle(bridge.CUR_REPO as unknown as string),
   },
   {
@@ -401,12 +624,95 @@ function actionScore(label: string, toks: string[], q: string): number {
   return s;
 }
 
+const CHECKOUT_PREFIXES = ["checkout", "检出", "체크아웃"];
+
+function parseCheckoutQuery(raw: string): { active: boolean; rest: string; toks: string[] } {
+  const lead = (raw || "").trimStart().toLowerCase();
+  if (!lead) return { active: false, rest: "", toks: [] };
+  if (/^co\s+/.test(lead)) {
+    const rest = lead.replace(/^co\s+/, "").trim();
+    return { active: true, rest, toks: rest ? rest.split(/\s+/) : [] };
+  }
+  for (const prefix of CHECKOUT_PREFIXES) {
+    if (lead === prefix || lead.startsWith(prefix + " ")) {
+      const rest = lead.slice(prefix.length).trim();
+      return { active: true, rest, toks: rest ? rest.split(/\s+/) : [] };
+    }
+  }
+  return { active: false, rest: "", toks: [] };
+}
+
+function branchScore(name: string, isLocal: boolean, toks: string[], q: string): number {
+  const low = name.toLowerCase();
+  let s = isLocal ? -20 : 0;
+  if (low === q) s -= 500;
+  else if (low.startsWith(q)) s -= 300;
+  else if (low.includes(q)) s -= 120;
+  for (const tok of toks) {
+    const at = low.indexOf(tok);
+    if (at === 0) s -= 40;
+    else if (at > 0 && !/[a-z0-9]/.test(low[at - 1] ?? "")) s -= 30;
+    else if (at > 0) s -= 10;
+  }
+  return s;
+}
+
+function buildCheckoutActions(): { item: ActionItem; branch: string; isLocal: boolean }[] {
+  const out: { item: ActionItem; branch: string; isLocal: boolean }[] = [];
+  const localNames = new Set<string>();
+  try {
+    const head = sidebarCtrl.head;
+    for (const b of sidebarCtrl.locals) {
+      if (!b?.name) continue;
+      localNames.add(b.name);
+      if (b.name === head) continue;
+      const ab = [b.ahead ? `↑${b.ahead}` : "", b.behind ? `↓${b.behind}` : ""].filter(Boolean).join(" ");
+      const meta = [shortSha(b.sha), ab].filter(Boolean).join(" · ");
+      const hint = meta ? `${t("cmdk.checkout_local_h")} · ${meta}` : t("cmdk.checkout_local_h");
+      out.push({
+        branch: b.name,
+        isLocal: true,
+        item: {
+          type: "action",
+          id: `checkout:local:${b.name}`,
+          label: t("cmdk.checkout_target", { name: b.name }),
+          hint,
+          badge: "branch",
+          run: () => void sidebarCtrl.checkout(b.name),
+        },
+      });
+    }
+    for (const r of sidebarCtrl.remotes) {
+      if (!r?.name || r.name.endsWith("/HEAD")) continue;
+      const slash = r.name.indexOf("/");
+      const shortName = slash >= 0 ? r.name.slice(slash + 1) : r.name;
+      if (localNames.has(shortName)) continue;
+      out.push({
+        branch: r.name,
+        isLocal: false,
+        item: {
+          type: "action",
+          id: `checkout:remote:${r.name}`,
+          label: t("cmdk.checkout_target", { name: r.name }),
+          hint: t("cmdk.checkout_remote_h", { name: shortName }),
+          badge: "remote",
+          run: () => void sidebarCtrl.checkoutRemote(r.name),
+        },
+      });
+    }
+  } catch {
+    /* sidebar not ready yet */
+  }
+  return out;
+}
+
 class CmdkState {
   open = $state(false);
   query = $state("");
   results = $state<CmdkResult[]>([]);
   toks = $state<string[]>([]);
   sel = $state(0);
+  checkoutMode = $state(false);
 
   private items: CmdItem[] = [];
   private refs: RefItem[] = [];
@@ -421,7 +727,10 @@ class CmdkState {
       let subject: string, sha: string, author: string;
       if (BACKEND) {
         const m = BACKEND.rows[r];
-        if (!m) continue;
+        // A fold row (focus mode) is a run of commits, not one: no sha, no
+        // subject, and its oid is its first member's — indexing it would make
+        // that member's hash "find" the fold row instead of the commit.
+        if (!m || m.fold) continue;
         subject = m.subject;
         sha = m.sha;
         author = (m.an && m.an.n) || "";
@@ -523,6 +832,25 @@ class CmdkState {
 
   filter(q: string) {
     this.query = q;
+    const checkout = parseCheckoutQuery(q);
+    this.checkoutMode = checkout.active;
+    if (checkout.active) {
+      this.toks = checkout.toks;
+      const candidates = buildCheckoutActions().filter(
+        (c) => !checkout.toks.length || matchToks(c.branch.toLowerCase(), checkout.toks),
+      );
+      if (checkout.toks.length) {
+        candidates.sort(
+          (a, b) =>
+            branchScore(a.branch, a.isLocal, checkout.toks, checkout.rest) -
+            branchScore(b.branch, b.isLocal, checkout.toks, checkout.rest),
+        );
+      }
+      this.results = candidates.slice(0, CMD_CAP).map((c) => c.item);
+      this.sel = 0;
+      return;
+    }
+
     const trimmed = (q || "").trim().toLowerCase();
     const toks = trimmed ? trimmed.split(/\s+/) : [];
     this.toks = toks;
@@ -534,8 +862,17 @@ class CmdkState {
     // lazily loaded on palette open (see show()), so they are empty until
     // listPlugins() resolves.
     const acts: ActionItem[] = [];
-    for (const a of buildActions()) {
-      if (!toks.length || matchToks((a.label + " " + a.hint).toLowerCase(), toks)) acts.push(a);
+    for (const a of buildActions(toks.length > 0)) {
+      if (a.id.startsWith("switcher:")) {
+        // Match the repository name, not its parent folders: typing "code"
+        // (as in /Users/me/Code/GitCat) must not turn Enter into a repo switch
+        // when the user meant a commit. A slash (or Windows backslash) is an
+        // explicit path search, so only then does the hint join the haystack.
+        const hay = /[/\\]/.test(trimmed) ? a.label + " " + a.hint : a.label;
+        if (matchToks(hay.toLowerCase(), toks)) acts.push(a);
+      } else if (!toks.length || matchToks((a.label + " " + a.hint).toLowerCase(), toks)) {
+        acts.push(a);
+      }
     }
     for (const a of pluginCommandsCtrl.actions) {
       if (!toks.length || matchToks((a.label + " " + a.hint).toLowerCase(), toks)) acts.push(a);
@@ -555,7 +892,12 @@ class CmdkState {
         if (matchToks(rf.name.toLowerCase(), toks)) res.push(rf);
       }
     }
-    if (res.length < CMD_CAP) {
+    // A sha inside a fold (focus mode) has no row, so nothing above matched
+    // it. The fold index still knows it: offer it, and let goToOid expand it.
+    const folded = toks.length === 1 ? this.foldedCommit(toks[0]) : null;
+    if (folded && res.length < CMD_CAP) res.push(folded);
+    const cap = toks.length ? CMD_CAP : Math.max(CMD_CAP, res.length + RECENT_MIN);
+    if (res.length < cap) {
       const buf: CmdItem[] = [];
       for (let i = 0; i < this.items.length; i++) {
         const it = this.items[i];
@@ -568,10 +910,26 @@ class CmdkState {
         }
       }
       if (toks.length) buf.sort((a, b) => this.cmdScore(a, toks) - this.cmdScore(b, toks));
-      for (let i = 0; i < buf.length && res.length < CMD_CAP; i++) res.push(buf[i]);
+      for (let i = 0; i < buf.length && res.length < cap; i++) res.push(buf[i]);
     }
     this.results = res;
     this.sel = 0;
+  }
+
+  private foldedCommit(q: string): CmdItem | null {
+    if (!/^[0-9a-f]{7,40}$/.test(q)) return null;
+    const idx = (bridge.BACKEND as any)?.foldIndex;
+    const oid: string | undefined = idx?.findMember(q);
+    if (!oid) return null;
+    return {
+      type: "commit",
+      row: idx.rowOfMember(oid),
+      subject: t("cmdk.folded_commit"),
+      sha: oid,
+      author: t("cmdk.folded_commit_h"),
+      hay: oid,
+      oid,
+    };
   }
 
   get hasData(): boolean {
@@ -591,7 +949,7 @@ class CmdkState {
   jump(it: CmdkResult | undefined) {
     if (!it) return;
     if (it.type === "action") {
-      this.close();
+      if (!it.keepOpen) this.close();
       it.run();
       return;
     }
@@ -604,6 +962,11 @@ class CmdkState {
         it.kind === "remote" ? "remote" : "local",
         it.name,
       );
+      return;
+    }
+    if (it.type === "commit" && it.oid) {
+      this.close();
+      bridge.goToOid(it.oid);
       return;
     }
     const row = it.row;
@@ -659,10 +1022,24 @@ class CmdkState {
     void pluginPanelsCtrl.ensureLoaded().then(() => {
       if (this.open) this.filter(this.query);
     });
+    if (IN_TAURI) {
+      void projectSwitcherCtrl.loadTrackedRepos().then(() => {
+        if (this.open && this.query.trim()) this.filter(this.query);
+      });
+    }
+  }
+
+  checkoutRef(it: CmdkResult | undefined) {
+    if (!it || it.type !== "ref") return;
+    if (it.kind !== "branch" && it.kind !== "remote") return;
+    this.close();
+    if (it.kind === "remote") void sidebarCtrl.checkoutRemote(it.name);
+    else void sidebarCtrl.checkout(it.name);
   }
 
   close() {
     this.open = false;
+    this.checkoutMode = false;
     this.scope?.release();
     this.scope = null;
   }

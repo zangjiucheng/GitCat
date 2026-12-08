@@ -330,6 +330,13 @@ class WorkdirState {
   diffError = $state<string | null>(null);
   diffLoading = $state(false);
 
+  // Set by goToUncommitted() (⌘⇧U): Workdir.svelte focuses the first changed
+  // file once the status list has rendered, so the shortcut lands directly on
+  // a previewable diff. Deliberately transient — the component clears it.
+  pendingFileFocus = $state(false);
+  requestFileFocus() { this.pendingFileFocus = true; }
+  clearFileFocusRequest() { this.pendingFileFocus = false; }
+
   // Hunk/line-level staging selection — which `+`/`-` rows of the CURRENTLY
   // open diff are checked, as a flat list of anchors (header + kind/oldNo/
   // newNo, the exact shape `apply_selected_lines` re-verifies against a fresh
@@ -1166,6 +1173,11 @@ class WorkdirState {
         bridge.tama.set("celebrate");
         bridge.tama.say(res.message || "Committed.", 3200);
         await bridge.reloadGraph(true);
+        await this.refreshStatus(repo);
+      } else if (res.cancelled) {
+        // A hook or gpg that never returned, stopped from the jobs indicator.
+        // The message is kept so the user can simply commit again.
+        bridge.relayCancelled(res.message);
         await this.refreshStatus(repo);
       } else {
         bridge.tama.warn(res.message || "Commit failed.");

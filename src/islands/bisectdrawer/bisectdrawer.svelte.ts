@@ -31,6 +31,7 @@ import * as bridge from "../../legacy/bridge";
 import { bisectCtrl } from "../bisect/bisect.svelte.ts";
 import { IN_TAURI } from "../../ipc/env";
 import type { BisectStatus } from "../../ipc/bindings";
+import { t } from "@/i18n/i18n.svelte.ts";
 
 function esc(s: unknown): string {
   return String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c] as string);
@@ -47,6 +48,11 @@ class BisectDrawerState {
   bad = $state<number | null>(null);
   cur = $state<number | null>(null);
   skips = $state<Set<number>>(new Set());
+  // Which commit each mark was made on. Marks are row indices, and a reload
+  // (expanding a fold, Collapse all, a refresh) shifts rows, so start() checks
+  // the row still holds that commit. Keyed by row so any other writer of
+  // good/bad (sync from a running bisect, the demo) simply isn't checked.
+  private marked: { good: { row: number; oid: string } | null; bad: { row: number; oid: string } | null } = { good: null, bad: null };
 
   // Opens the floating panel — called directly (mark/start below already
   // wanted "ensure this is visible" for the same reasons) and from
@@ -134,11 +140,20 @@ class BisectDrawerState {
       bridge.tama.say("Pick a commit in the graph first, then mark it " + term + ".");
       return;
     }
+    // A focus-mode fold row is a run of commits with no sha of its own — it
+    // can't be good or bad, and as an endpoint it would hand git an empty sha.
+    if (bridge.isFoldRow(r)) {
+      bridge.tama.warn(t("bisect.fold_row"));
+      return;
+    }
+    const oid: string | undefined = (bridge.BACKEND as any)?.oids?.[r];
     if (term === "good") {
       this.good = r;
+      this.marked.good = oid ? { row: r, oid } : null;
       if (this.bad === r) this.bad = null;
     } else if (term === "bad") {
       this.bad = r;
+      this.marked.bad = oid ? { row: r, oid } : null;
       if (this.good === r) this.good = null;
     } else {
       this.skips = new Set(this.skips).add(r);
@@ -173,6 +188,24 @@ class BisectDrawerState {
       bridge.tama.say("Select a known-good commit and press Mark good, then Start bisect.");
       return;
     }
+    // A mark whose row now holds a different commit (the graph reloaded under
+    // it) would silently bisect the wrong range: refuse, and drop that mark.
+    const oids: string[] | undefined = (bridge.BACKEND as any)?.oids;
+    const shifted = (m: { row: number; oid: string } | null, row: number) => !!m && m.row === row && oids?.[row] !== m.oid;
+    const goodShifted = shifted(this.marked.good, goodR),
+      badShifted = shifted(this.marked.bad, badR);
+    if (goodShifted || badShifted) {
+      if (goodShifted) this.good = this.marked.good = null;
+      if (badShifted) this.bad = this.marked.bad = null;
+      bridge.requestRedraw();
+      bridge.tama.warn(t("bisect.marks_shifted"));
+      return;
+    }
+    // A fold row (no sha) can also land under a mark that way.
+    if (bridge.isFoldRow(goodR) || bridge.isFoldRow(badR)) {
+      bridge.tama.warn(t("bisect.fold_row"));
+      return;
+    }
     const BACKEND: any = bridge.BACKEND;
     const goodSha = BACKEND && BACKEND.rows[goodR] ? BACKEND.rows[goodR].sha : bridge.hhex(goodR);
     const badSha = BACKEND && BACKEND.rows[badR] ? BACKEND.rows[badR].sha : bridge.hhex(badR);
@@ -199,7 +232,8 @@ class BisectDrawerState {
     const BACKEND: any = bridge.BACKEND;
     if (!sha || !BACKEND || !BACKEND.rows) return -1;
     const s = String(sha);
-    return BACKEND.rows.findIndex((r: any) => r.sha === s || s.startsWith(r.sha) || r.sha.startsWith(s));
+    // `r.sha &&` skips fold rows: their sha is "", and every sha starts with "".
+    return BACKEND.rows.findIndex((r: any) => r.sha && (r.sha === s || s.startsWith(r.sha) || r.sha.startsWith(s)));
   }
 
   syncBisectMarks(st: BisectStatus | null) {

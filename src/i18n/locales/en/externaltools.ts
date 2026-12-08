@@ -36,6 +36,8 @@ export default {
   form_id_ph: "id… e.g. vscode-diff (lowercase, digits, hyphens)",
   form_name_ph: "name… e.g. VS Code (diff)",
   form_cmd_ph: "command… (diff/merge use $LOCAL/$REMOTE/$BASE/$MERGED)",
+  form_cmd_ph_editor: "command… e.g. code {path}",
+  editor_tool: "Editor",
   update_tool: "Update tool",
   add_tool: "Add tool",
   saving: "Saving…",

@@ -174,7 +174,9 @@ class VimNavState {
       this.closeHelp();
       return;
     }
-    if (anyOtherScrimOpen()) return; // don't cover another open modal
+    // The workdir review popup is persistent editor chrome, not a dialog to
+    // protect: "?" should open the keymap over it, like every other pane.
+    if (document.querySelector(".scrim.on:not(.wd-review-scrim)")) return;
     this.openHelp();
   }
   // Unconditionally open the help (the ⌘K "Keyboard Shortcuts" action) — unlike
@@ -287,6 +289,14 @@ export function handleGlobalKeydown(e: KeyboardEvent) {
     const target = e.target as Element | null;
     if (target?.closest("[data-vimnav-list], a[href], button, [role='button']")) return;
     if (anyOtherScrimOpen()) return;
+    // Focus mode: a selected fold row has no diff — Enter expands it instead,
+    // the keyboard twin of clicking it.
+    const row = bridge.state.selectedRow;
+    if (row >= 0 && bridge.isFoldRow(row)) {
+      e.preventDefault();
+      bridge.expandFold(row);
+      return;
+    }
     if (openSelectedCommitDiff()) e.preventDefault();
     return;
   }

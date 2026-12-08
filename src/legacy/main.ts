@@ -7,15 +7,19 @@ import { bisectDrawerCtrl } from "../islands/bisectdrawer/bisectdrawer.svelte.ts
 import { loadSettings, saveSettings, pruneSnapshotsPerPolicy, applyPersistedTamaSkin, applyPersistedTamaMotion } from "../islands/settings/settings.svelte.ts";
 import { sidebarCtrl } from "../islands/sidebar/sidebar.svelte.ts";
 import { workdirCtrl } from "../islands/workdir/workdir.svelte.ts";
+import { detailPanelCtrl } from "../islands/detailpanel/detailpanel.svelte.ts";
 import { commitMenuCtrl } from "../islands/commitmenu/commitmenu.svelte.ts";
 import { snapshotPreviewCtrl } from "../islands/snapshotpreview/snapshotpreview.svelte.ts";
 import { submoduleNavCtrl } from "../islands/submodulenav/submodulenav.svelte.ts";
 import { ribbonTickFracs, RIBBON_TOP_FRAC, RIBBON_BOT_FRAC, RIBBON_MIN_TICK_PX } from "./ribbon.ts";
+import { BranchTrace } from "./branchtrace.ts";
 import { displayChips } from "./reforder.ts";
 import { shouldOfferStashUndo } from "./undoflow.ts";
 import { LruCache } from "./graphcache.ts";
+import { FoldIndex, expandedFor, addExpanded, clearExpanded, mustFullReload, jumpPlan, foldRange, expandReselect, resolveReselect, commitsIn } from "./folds.ts";
 import { clampResize, dragCeiling } from "./resize.ts";
 import { dashboardCtrl } from "../islands/dashboard/dashboard.svelte.ts";
+import { repoTabsCtrl } from "../islands/repotabs/repotabs.svelte.ts";
 import { contextMenuCtrl } from "../islands/contextmenu/contextmenu.svelte.ts";
 import { repoMenuItems } from "../islands/contextmenu/repoitems.ts";
 import { repoSummaryCtrl } from "../islands/reposummary/reposummary.svelte.ts";
@@ -137,6 +141,10 @@ const LABEL_MAX=220, HIGHLIGHT_MAX=4000;
 // rows, so un-merged work stands out. Gentle enough to keep the faded history
 // readable.
 const ANCESTOR_DIM_ALPHA=0.34;
+// While a branch/tag label is hovered, rows NOT in that branch's history get a
+// stronger wash than the ancestor dim, so the branch reads as one lit path.
+// BRANCH_HI_DELAY_MS keeps a pointer just passing over labels from flashing it.
+const BRANCH_HI_DIM_ALPHA=0.62, BRANCH_HI_DELAY_MS=140;
 // Right-edge gutter reserved for the sha (was the ONLY thing living there —
 // hence the old bare "96") plus the author-name preview added alongside it
 // (see draw()'s row loop / authorOf() above): 96 for the sha itself, 8px gap,
@@ -175,7 +183,22 @@ let graphGeneration=0;
 // workdir row restored once the CURRENT stream finishes (see
 // onGraphBatch()'s own `done` handling) — a fresh openRepo() never sets this,
 // since there's nothing to restore on a brand new open.
+// Shapes: {sha} (reloadGraph's preserved selection), {workdir:true}, or
+// {oid, after, center?, fold?} — a full-oid target set by goToOid/expandFold
+// (or by reloadGraph for a selected fold row, fold:true), joined on
+// BACKEND.oids rather than the 7-char sha, and only honoured by a stream
+// whose generation is > `after` (one started after the expand, so the commit
+// is on its own row — an older in-flight stream still has it folded).
+// center:false re-selects without scrolling, so expandFold's viewport anchor
+// (pendingAnchor) is the last word. folds.ts's Reselect/resolveReselect.
 let pendingReselect=null;
+// expandFold's viewport anchor: keep the expanded run's first member at the
+// same screen offset the fold row had. {oid, offset, after} where offset is
+// the row's top minus scrollTop at click time. Applied by onGraphBatch in the
+// batch that delivers `oid` (the run is emitted exactly where the fold was) of
+// a stream newer than `after`, dropped at that stream's `done` if it never
+// came. Same lifetime rules as pendingReselect.
+let pendingAnchor=null;
 // Keep-old-rows-until-first-batch (see startGraphStream's keepRows / reloadGraph).
 // A same-repo full reload (Undo, reset HEAD, pull, …) used to empty BACKEND/G
 // the instant it started, so a big repo (CPython: ~2s to its first batch) showed
@@ -188,7 +211,7 @@ let pendingReselect=null;
 let heldRows=null;
 function setGraphStale(on){
   cv.classList.toggle("graph-stale", on);
-  if(on){ state.hoverRow=-1; showLabelTip(null); dirty=true; }
+  if(on){ state.hoverRow=-1; showLabelTip(null); setBranchHi(-1); dirty=true; }
 }
 // Forget a held swap without applying it — openRepo()/bootEmpty() replace the
 // graph wholesale themselves, so a pending same-repo swap must not outlive them.
@@ -455,6 +478,29 @@ function setRenderDpr(d){ if(Math.abs(d-view.renderDpr)<0.01) return;
 /* ============================================================
    4) DRAW — virtualised pass. Offscreen rows are never touched.
    ============================================================ */
+// Is there a lane-`lane` segment in gap `g` (between rows g and g+1) ending at
+// its `end` ("top" = leaves row g, "bot" = enters row g+1)? Lets a fold row
+// dash only the halves of its lane that really carry a line (a run ending at
+// a root has nothing below it).
+function laneEdgeAt(g,lane,end){
+  if(g<0||g>=G.N-1) return false;
+  const a=end==="top"?G.gapTop:G.gapBot;
+  for(let k=G.gapStart[g];k<G.gapStart[g+1];k++) if(a[k]===lane) return true;
+  return false;
+}
+// A fold row's mark, in place of the commit dot: a small rounded pill on the
+// lane with "⋯" in it, outlined in the lane colour. `ring` = the selection /
+// hover outline colour, or null.
+function drawFoldPill(x,y,dotR,col,ring){
+  const h=dotR*2+2, w=h+dotR*1.6, r=h/2;
+  const pill=(pad)=>{ ctx.beginPath(); if(ctx.roundRect) ctx.roundRect(x-w/2-pad,y-h/2-pad,w+2*pad,h+2*pad,r+pad); else ctx.rect(x-w/2-pad,y-h/2-pad,w+2*pad,h+2*pad); };
+  pill(0); ctx.fillStyle=theme.bg; ctx.fill(); ctx.lineWidth=1.5; ctx.strokeStyle=col; ctx.stroke();
+  if(ring){ pill(2.6); ctx.strokeStyle=ring; ctx.lineWidth=ring===theme.text?1.6:1; ctx.stroke(); }
+  ctx.fillStyle=col; ctx.textAlign="center"; ctx.font=Math.round(h*0.9)+"px "+FONT_UI;
+  ctx.fillText("⋯",x,y); ctx.textAlign="left";
+}
+// The {n, from, to} a fold row's label and hover tip interpolate.
+function foldParams(f){ return {n:f.count.toLocaleString(), ...foldRange(f, locale())}; }
 // Render the SCROLLABLE graph content into the offscreen buffer `oc`. NOT the
 // pinned header or the scrollbars — those are per-frame overlays (present()).
 // `ctx` is swapped to octx for the duration (restored in finally) so all the
@@ -558,6 +604,23 @@ function renderContent(st, rowLo, rowHi, strip){
   }
   ctx.lineWidth=Math.max(1.7,1.9*layout.zoom); ctx.lineJoin="round"; ctx.lineCap="round";
   for(let c=0;c<NCOL;c++){const p=edgePaths[c];if(p){ctx.strokeStyle=LANE_COLORS[c];ctx.stroke(p);}}
+  // Fold rows (focus mode) stand for a RUN of commits, so their lane runs
+  // dashed through the row. The solid edges above were stroked into and out of
+  // the row's centre; paint the channel back over the lane inside the row
+  // (bg + the channel's own wash, + the bisect band's, i.e. exactly what was
+  // under it), then dash it — only the halves that really have a line.
+  for(let r=first;r<=last;r++){ const f=foldAt(r); if(!f) continue;
+    const lane=G.commitLane[r], x=laneX(lane), top=r*rowH-st+bh, ew=ctx.lineWidth+2;
+    ctx.fillStyle=theme.bg; ctx.fillRect(x-ew/2,top,ew,rowH);
+    ctx.fillStyle="#000"; ctx.globalAlpha=GRAPH_CHANNEL_ALPHA; ctx.fillRect(x-ew/2,top,ew,rowH);
+    if(B&&r>B.lo&&r<B.hi&&!bisectDrawerCtrl.skips.has(r)){ ctx.fillStyle=theme.warning; ctx.globalAlpha=0.12; ctx.fillRect(x-ew/2,top,ew,rowH); }
+    ctx.globalAlpha=1;
+    const up=laneEdgeAt(r-1,lane,"bot"), dn=laneEdgeAt(r,lane,"top");
+    if(!up&&!dn) continue;
+    ctx.setLineDash([3,3]); ctx.strokeStyle=LANE_COLORS[G.commitColor[r]];
+    ctx.beginPath(); ctx.moveTo(x,up?top:top+rowH*0.5); ctx.lineTo(x,dn?top+rowH:top+rowH*0.5); ctx.stroke();
+    ctx.setLineDash([]);
+  }
 
   // Branch-colour tags — a colour band that starts at THIS row's node (its commit
   // dot) and runs RIGHTWARD to the message edge (tx), NOT the full graph width;
@@ -630,11 +693,15 @@ function renderContent(st, rowLo, rowHi, strip){
     // row-level half of the "you are here" cue (the dot ring below is the other).
     if(r===headRow){ ctx.fillStyle=theme.accent; ctx.fillRect(0,r*rowH-st+bh,4,rowH); }
     ctx.globalAlpha=dim?0.4:1;
+    const fold=foldAt(r);
+    if(fold){ drawFoldPill(x,y,dotR,col,r===state.selectedRow?theme.text:r===state.hoverRow?theme.muted:null); }
+    else{
     ctx.beginPath(); ctx.arc(x,y,dotR,0,TAU);
     if(G.isMerge[r]){ctx.fillStyle=theme.bg;ctx.fill();ctx.lineWidth=2;ctx.strokeStyle=col;ctx.stroke();}
     else{ctx.fillStyle=col;ctx.fill();}
     if(r===state.selectedRow){ctx.beginPath();ctx.arc(x,y,dotR+3.2,0,TAU);ctx.strokeStyle=theme.text;ctx.lineWidth=1.6;ctx.stroke();}
     else if(r===state.hoverRow){ctx.beginPath();ctx.arc(x,y,dotR+2.6,0,TAU);ctx.strokeStyle=theme.muted;ctx.lineWidth=1;ctx.stroke();}
+    }
     if(bisectDrawerCtrl.cur!=null&&r===bisectDrawerCtrl.cur&&r!==state.selectedRow){ctx.beginPath();ctx.arc(x,y,dotR+3.4,0,TAU);ctx.strokeStyle=theme.accent;ctx.lineWidth=2;ctx.stroke();}
     // HEAD (current position) — a bold accent ring + soft glow around its dot, so
     // "where am I" pops even in a busy graph. Drawn last so it sits over the other
@@ -680,7 +747,14 @@ function renderContent(st, rowLo, rowHi, strip){
       cx=drawGutterChips(r,cx,chipBounds.xLimit,y,col,chipBounds.gap);
       if(cx>cx0) cx+=MSG_TEXT_PAD;
     }
-    if(rowH>=15){
+    if(fold&&rowH>=15){
+      // No subject, sha or author of its own — one muted line: how many, when.
+      ctx.font=FONT_MSG; ctx.fillStyle=theme.muted; ctx.textAlign="left";
+      let s=t("graph.fold_label",foldParams(fold)); const maxw=W-cx-AUTHOR_GUTTER;
+      if(ctx.measureText(s).width>maxw) s=fitEllipsis(s,maxw,4,measureCtx)+"…";
+      ctx.fillText(s,cx,y);
+    }
+    else if(rowH>=15){
       // Reserve room for BOTH the author preview and the sha (AUTHOR_GUTTER
       // below) — previously only the sha itself (96px) was reserved, so
       // adding the author name here without widening this would have let a
@@ -714,7 +788,17 @@ function renderContent(st, rowLo, rowHi, strip){
   // un-merged work stands out. Skip the selected/hovered row (keep it crisp) and
   // skip entirely during bisect/drag, which own their own dimming. Absent flag
   // (demo mode / non-streaming) => nothing dimmed.
-  if(!B && !DR && BACKEND && BACKEND.rows){
+  const BH=(!B&&!DR)?branchHiNow():null;
+  if(BH){
+    const gg = rowH>=20 ? BRANCH_ROW_GAP : rowH>=13 ? 2 : rowH>=11 ? 1 : 0, bh2=Math.max(1,rowH-2*gg);
+    let hp=null;
+    for(let r=first;r<=last;r++){
+      if(BH.has(r)) continue;
+      (hp||(hp=new Path2D())).rect(0, r*rowH-st+bh+gg, W, bh2);
+    }
+    if(hp){ ctx.fillStyle=theme.bg; ctx.globalAlpha=BRANCH_HI_DIM_ALPHA; ctx.fill(hp); ctx.globalAlpha=1; }
+  }
+  else if(!B && !DR && BACKEND && BACKEND.rows){
     const gg = rowH>=20 ? BRANCH_ROW_GAP : rowH>=13 ? 2 : rowH>=11 ? 1 : 0, bh2=Math.max(1,rowH-2*gg);
     let ap=null;
     for(let r=first;r<=last;r++){
@@ -788,7 +872,7 @@ function draw(){
 // tick() forces a FULL. `bufferG` (G's object identity, reassigned on every data
 // change) is compared separately in tick().
 function bufferKeyNow(){
-  return view.renderDpr+"|"+Math.round(state.panX*100)+"|"+layout.zoom+"|"+cv.width+"|"+cv.height+"|"+bandH()+"|"+colW.graph+"|"+colW.branch+"|"+(showAllTags?1:0)+"|"+(graphTagsFirst?1:0)+"|"+graphLabelInline+"|"+refRotEpoch+"|"+themeEpoch+"|"+(bisectDrawerCtrl.active()?1:0)+"|"+bisectDrawerCtrl.cur+"|"+(state.drag?1:0)+"|"+state.selectedRow+"|"+state.hoverRow;
+  return view.renderDpr+"|"+Math.round(state.panX*100)+"|"+layout.zoom+"|"+cv.width+"|"+cv.height+"|"+bandH()+"|"+colW.graph+"|"+colW.branch+"|"+(showAllTags?1:0)+"|"+(graphTagsFirst?1:0)+"|"+graphLabelInline+"|"+refRotEpoch+"|"+themeEpoch+"|"+(bisectDrawerCtrl.active()?1:0)+"|"+bisectDrawerCtrl.cur+"|"+(state.drag?1:0)+"|"+state.selectedRow+"|"+state.hoverRow+"|"+(branchHi?branchHi.from:-1);
 }
 // True when the row-highlight fades have reached their targets — a blit copies
 // baked pixels, so a mid-animation alpha (fading a selection/hover tint in/out)
@@ -1133,7 +1217,9 @@ function hitTest(mx,my){
   if(row<0||row>=G.N) return null;
   const lane=G.commitLane[row], x=laneX(lane), y=row*rowH+rowH*0.5-state.scrollTop+bh;
   const dx=mx-x, dy=my-y, hitR=layout.dotR+6;
-  return {row,lane,onDot:(dx*dx+dy*dy)<=hitR*hitR,x,y};
+  // A fold row's pill is never "on a dot": onDot is what arms a cherry-pick /
+  // merge drag (and its ancestor prefetch), and a fold has no sha to pick.
+  return {row,lane,onDot:!isFoldRow(row)&&(dx*dx+dy*dy)<=hitR*hitR,x,y};
 }
 function rel(e){const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};}
 
@@ -1153,7 +1239,7 @@ function rel(e){const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e
 // anything. The binding declines on false rather than swallowing the key.
 function openCommitMenuForSelectedRow(){
   const row=state.selectedRow;
-  if(!(row>=0)||!G||row>=G.N) return false;
+  if(!(row>=0)||!G||row>=G.N||isFoldRow(row)) return false; // a fold row is a run, not a commit
   const r=cv.getBoundingClientRect(), rowH=layout.rowH, bh=bandH();
   const y=r.top+bh+(row*rowH)-state.scrollTop+rowH*0.5;
   const x=r.left+laneX(G.commitLane?G.commitLane[row]:0);
@@ -1296,6 +1382,36 @@ function showLabelTip(refs,cx,cy){ const t=$("#graphLabelTip"); if(!t) return;
     t.style.left=(cx+13)+"px"; t.style.top=(cy+15)+"px"; t.style.display="block";
   } else { t.style.display="none"; t.dataset.sig=""; }
 }
+// showLabelTip's one-line sibling (a fold row's hover), same tip element and
+// the same rebuild-only-on-change rule.
+function showTextTip(text,cx,cy){ const tip=$("#graphLabelTip"); if(!tip) return;
+  const sig="text:"+text;
+  if(tip.dataset.sig!==sig){ tip.dataset.sig=sig; tip.textContent="";
+    const line=document.createElement("div"); line.className="rt-row"; line.textContent=text; tip.appendChild(line); }
+  tip.style.left=(cx+13)+"px"; tip.style.top=(cy+15)+"px"; tip.style.display="block";
+}
+// The hovered label's branch history (see BranchTrace): the row whose labels
+// are hovered, traced lazily as draw() asks about visible rows. Every label on a
+// row points at that row's commit, so the row is the whole key. Turning it on
+// waits BRANCH_HI_DELAY_MS; turning it off is immediate.
+let branchHi=null, branchHiSha="", branchHiTimer=0, branchHiPending=-1;
+function setBranchHi(row){
+  if(row>=0&&row===branchHiPending) return; // already waiting on this row: pointermove fires every frame
+  clearTimeout(branchHiTimer); branchHiPending=-1;
+  if(row<0){ if(branchHi){ branchHi=null; dirty=true; } return; }
+  if(branchHi&&branchHi.from===row&&branchHi.g===G) return;
+  branchHiPending=row;
+  branchHiTimer=setTimeout(()=>{ branchHiPending=-1;
+    if(G&&row<G.N&&state.hoverRow===row){ branchHi=new BranchTrace(G,row); branchHiSha=hhex(row); dirty=true; } },BRANCH_HI_DELAY_MS);
+}
+// The trace for the graph on screen — a new G (a streamed batch, a reload) is
+// re-traced from the same row while that row is still the same commit (a
+// streamed batch only appends), and dropped otherwise.
+function branchHiNow(){
+  if(!branchHi||!G) return null;
+  if(branchHi.g!==G) branchHi=(branchHi.from<G.N&&hhex(branchHi.from)===branchHiSha)?new BranchTrace(G,branchHi.from):null;
+  return branchHi;
+}
 cv.addEventListener("pointerdown",(e)=>{
   // Primary (left) button only — a right-click (button 2, or a middle-click)
   // must never arm `down`/a potential drag. Without this, right-clicking
@@ -1310,6 +1426,7 @@ cv.addEventListener("pointerdown",(e)=>{
   cv.focus(); cv.setPointerCapture(e.pointerId); const p=rel(e), g=scrollbarGeom(view.cssH,view.cssW);
   state.pointerActive=true;
   showLabelTip(null);   // a press starts a drag/select — drop the hover tooltip
+  setBranchHi(-1);
   if(g&&p.x>=g.x-4){sbDrag={grab:p.y-g.thumbY,thumbH:g.thumbH};return;}
   // Column resize: a grab on a divider begins a width drag (never a row-select /
   // scroll / cherry-pick), captured before `down` is armed below.
@@ -1350,8 +1467,13 @@ cv.addEventListener("pointermove",(e)=>{
   // the gutter cell in column mode, a chip or its "+N" pill inline — and a
   // pointer cursor there to hint it's clickable (right-click = checkout).
   const lbl = h ? labelAt(p.x, h.row) : null;
-  showLabelTip(lbl, e.clientX, e.clientY);
-  cv.style.cursor=dividerAt(p.x)?"col-resize":(lbl?"pointer":(h&&h.onDot?"grab":"default"));
+  // A fold row (focus mode) has no labels; anywhere on it shows how many
+  // commits it holds and that a click expands them.
+  const fold = h && !lbl ? foldAt(h.row) : null;
+  if(fold) showTextTip(t("graph.fold_tip",foldParams(fold)), e.clientX, e.clientY);
+  else showLabelTip(lbl, e.clientX, e.clientY);
+  setBranchHi(lbl ? h.row : -1);
+  cv.style.cursor=dividerAt(p.x)?"col-resize":((lbl||fold)?"pointer":(h&&h.onDot?"grab":"default"));
 });
 function endPointer(e){
   const p=rel(e);
@@ -1363,7 +1485,10 @@ function endPointer(e){
     // pill is a distinct affordance, so it leaves the current selection alone.
     if(!down.moved&&down.hit&&down.hit.row>=0&&overflowPillAt(p.x,down.hit.row)){
       cycleRefs(down.hit.row); down=null; state.pointerActive=false; return; }
-    if(!down.moved&&down.hit){ if(down.hit.row===-2) selectWorkdir(); else select(down.hit.row); }
+    // A click on a fold row expands it in place (select first, so the panel
+    // shows the run while the reload streams; expandFold then hands the
+    // selection to the run's newest commit).
+    if(!down.moved&&down.hit){ if(down.hit.row===-2) selectWorkdir(); else { select(down.hit.row); if(isFoldRow(down.hit.row)) expandFold(down.hit.row); } }
     else if(!down.moved&&!down.hit) deselect();
     else if(state.drag){
       const isMerge=state.drag.op==="merge", t=hitTest(p.x,p.y), tRow=t?t.row:null;
@@ -1386,7 +1511,7 @@ function endPointer(e){
   removeGhost(); state.drag=null; down=null; state.pointerActive=false; dirty=true;
 }
 cv.addEventListener("pointerup",endPointer); cv.addEventListener("pointercancel",endPointer);
-cv.addEventListener("pointerleave",()=>showLabelTip(null));
+cv.addEventListener("pointerleave",()=>{ showLabelTip(null); setBranchHi(-1); });
 // Double-click a commit row -> jump straight to the full-page diff popup
 // (detailCtrl.expandDiff(), the same modal .diff-file-h's own "Expand diff"
 // button already opens) instead of making that a separate, required second
@@ -1409,7 +1534,7 @@ cv.addEventListener("dblclick",(e)=>{
   // be handled before the row<0 guard below, which exists to ignore the other
   // negative sentinels.
   if(hit.row===-2){ selectWorkdir(); workdirCtrl.expandDiff(); return; }
-  if(hit.row<0) return;
+  if(hit.row<0||isFoldRow(hit.row)) return; // a fold row has no diff — its first click already expanded it
   select(hit.row);
   detailCtrl.expandDiff();
 });
@@ -1429,6 +1554,7 @@ cv.addEventListener("contextmenu",(e)=>{
   const p=rel(e), hit=hitTest(p.x,p.y);
   if(!hit||hit.row<0) return;
   const row=hit.row;
+  if(isFoldRow(row)) return; // a run of commits: no commit menu, no refs to manage
   // BEFORE select(row) below retargets it. Right-clicking a row SELECTS it, so
   // by the time the commit menu is opened `state.selectedRow` is already this
   // row — reading the compare anchor (#49) down there compared a commit with
@@ -1441,9 +1567,9 @@ cv.addEventListener("contextmenu",(e)=>{
   // label (kind "head" = the current branch (isCurrent), "branch" = another
   // local branch) opens the sidebar's full branch-management menu (checkout /
   // push / merge / rebase / reset / delete) at the cursor, reusing it verbatim;
-  // a REMOTE label opens the sidebar's checkout-confirm instead (see below);
-  // tags fall through, same as anywhere else on the row (the commit dot or
-  // message) → the commit menu below, unchanged.
+  // a REMOTE label opens the sidebar's remote-branch menu and a TAG label its
+  // tag menu (see below). Anywhere else on the row (the commit dot or message)
+  // → the commit menu below.
   const inGutter=layout.branchColW>0&&p.x<layout.branchColW;
   const chip=layout.branchColW>0?null:chipEntryAt(p.x,row);
   // The inline "+N" pill counts as a label surface here too — it already grows
@@ -1469,11 +1595,13 @@ cv.addEventListener("contextmenu",(e)=>{
     const br=pool.find(r=>r&&(r.kind==="branch"||r.kind==="head"));
     if(br){ sidebarCtrl.openMenuAt(br.label, br.kind==="head", null, e.clientX, e.clientY); return; }
     // A remote-tracking branch label (e.g. origin/main, upstream/3.13) → the
-    // sidebar's checkout-confirm, which creates a local branch tracking it —
-    // the same popover double-clicking (or right-clicking, or the ⋮ button
-    // on) that remote in the sidebar opens.
+    // sidebar's remote-branch menu (checkout / merge / rebase / compare /
+    // copy name), the one right-clicking that remote in the sidebar opens.
     const rem=pool.find(r=>r&&r.kind==="remote");
-    if(rem){ sidebarCtrl.openCheckoutConfirm(rem.label, true, e.clientX, e.clientY); return; }
+    if(rem){ sidebarCtrl.openRemoteMenuAt(rem.label, e.clientX, e.clientY); return; }
+    // A tag label → the sidebar's tag menu, likewise.
+    const tag=pool.find(r=>r&&r.kind==="tag");
+    if(tag){ sidebarCtrl.openTagMenuAt(tag.label, e.clientX, e.clientY); return; }
   }
   // Full oid (BACKEND.oids[row]), not the short display sha, so the menu's
   // "Copy full SHA" really copies the full hash and git ops get an unambiguous
@@ -1489,7 +1617,8 @@ cv.addEventListener("contextmenu",(e)=>{
   // was selected, when the pinned Uncommitted band (-2) was, or when it was
   // this same row — openAt drops an anchor equal to the target on its own as a
   // second guard.
-  const anchor=(prevSelectedRow>=0&&prevSelectedRow!==row)?shaOfRow(prevSelectedRow):null;
+  // A fold row isn't one either: its oid is only its first member's.
+  const anchor=(prevSelectedRow>=0&&prevSelectedRow!==row&&!isFoldRow(prevSelectedRow))?shaOfRow(prevSelectedRow):null;
   commitMenuCtrl.openAt(CUR_REPO, sha, msgOf(row), !!(G&&G.isMerge&&G.isMerge[row]), e.clientX, e.clientY, anchor);
 });
 cv.addEventListener("keydown",(e)=>{
@@ -1562,6 +1691,7 @@ function legalPick(src,tgt){
   if(resolver.busy) return {ok:false,why:"a pick/merge is already in progress"};
   if(tgt===-2) return {ok:false,why:"drop on a commit, not the working tree"};
   if(tgt==null) return {ok:false,why:"drop on a commit"};
+  if(isFoldRow(src)||isFoldRow(tgt)) return {ok:false,why:t("graph.drop_on_fold")}; // no sha to pick or to test ancestry with
   if(tgt===src) return {ok:false,why:"onto itself"};
   // A merge commit IS cherry-pickable now — resolver.startPick asks which
   // parent is the mainline (git's `-m`) before running. (Was rejected here.)
@@ -1575,6 +1705,7 @@ function legalMerge(src,tgt){
   if(resolver.busy) return {ok:false,why:"a pick/merge is already in progress"};
   if(tgt===-2) return {ok:false,why:"drop on a commit, not the working tree"};
   if(tgt==null) return {ok:false,why:"drop on a commit"};
+  if(isFoldRow(src)||isFoldRow(tgt)) return {ok:false,why:t("graph.drop_on_fold")};
   if(tgt===src) return {ok:false,why:"onto itself"};
   if(isAncestorTarget(src,tgt)) return {ok:false,why:"target is an ancestor"};
   return {ok:true,why:"⇄ "+hhex(tgt)};
@@ -1730,7 +1861,7 @@ class TamaMascot{
   // intentionally share one).
   static POSE={idle:"curious",sleep:"sleep",hint:"curious",thinking:"thinking",warn:"shocked",danger:"alarm",celebrate:"happy",rescue:"confident",confused:"shocked",curious:"curious",syncing:"thinking",greeting:"hero"};
   constructor(el){this.nook=el.nook;this.sprite=el.sprite;this.spriteWrap=el.spriteWrap;this.line=el.line;this.tele=el.tele;this.topToast=el.topToast;
-    this.sticky=null;this.toastT=null;this.topToastT=null;this.dwellT=null;this._animT=null;this._animDirty=false;this.reduced=matchMedia("(prefers-reduced-motion:reduce)").matches;this.set("idle");this._teleLoop();}
+    this.sticky=null;this.toastT=null;this.topToastT=null;this.topToastObs=null;this.dwellT=null;this._animT=null;this._animDirty=false;this.reduced=matchMedia("(prefers-reduced-motion:reduce)").matches;this.set("idle");this._teleLoop();}
   // Only touches the portrait's `src` when the resolved pose actually
   // changed (several states share one pose — see POSE above) — a real
   // "pop" (shrink+fade out via .swap, swap src, overshoot back in via
@@ -1797,12 +1928,33 @@ class TamaMascot{
   // is actually up, mirror the message to a toast pinned top-right ABOVE
   // everything, tinted by the current pose (failure / caution / celebrate). No
   // scrim open => the nook itself is visible, so this stays out of the way.
+  //
+  // Screen readers (#139): exactly ONE live region speaks each message. With
+  // no scrim up that's the nook (role=status). With one up, an aria-modal
+  // dialog hides the nook from assistive tech, so the toast (also role=status)
+  // takes over and the nook goes aria-live=off until the toast is gone —
+  // otherwise a reader that doesn't honour aria-modal would say it twice.
+  //
+  // Dismissal: the toast belongs to the scrim it was raised over, so closing
+  // that scrim — Escape, Cancel, a click outside — takes the toast with it,
+  // instead of leaving it floating over the now-visible nook for the rest of
+  // its dwell. A MutationObserver on just the open scrims' class attribute,
+  // live only while the toast is showing, means no extra key handler.
   _topToast(t,dwell){const el=this.topToast;if(!el)return;
-    if(!t||!document.querySelector(".scrim.on")){el.classList.remove("show");return;}
+    if(!t||!document.querySelector(".scrim.on")){this._hideTopToast();return;}
     const st=this.nook.dataset.state;
     const kind=(st==="confused"||st==="danger")?" k-warn":st==="warn"?" k-caution":st==="celebrate"?" k-good":"";
+    this.nook.setAttribute("aria-live","off");
     el.className="top-toast"+kind;el.textContent=t;el.classList.add("show");
-    clearTimeout(this.topToastT);this.topToastT=setTimeout(()=>el.classList.remove("show"),Math.max(2800,dwell||0));}
+    if(this.topToastObs) this.topToastObs.disconnect();
+    this.topToastObs=new MutationObserver(()=>{ if(!document.querySelector(".scrim.on")) this._hideTopToast(); });
+    for(const sc of document.querySelectorAll(".scrim.on")) this.topToastObs.observe(sc,{attributes:true,attributeFilter:["class"]});
+    clearTimeout(this.topToastT);this.topToastT=setTimeout(()=>this._hideTopToast(),Math.max(2800,dwell||0));}
+  _hideTopToast(){const el=this.topToast;if(!el)return;
+    clearTimeout(this.topToastT);
+    if(this.topToastObs){this.topToastObs.disconnect();this.topToastObs=null;}
+    el.classList.remove("show");
+    this.nook.setAttribute("aria-live","polite");}
   // "confused", not "warn" — this is a real operation FAILURE (every
   // call site across the app), distinct from mutation.caution's own
   // pre-mutation "warn" pose (which still calls set("warn") directly, not
@@ -1935,6 +2087,8 @@ export function setTamaPoseOverrides(overrides){
 // stray clicks on the toast/telemetry text too), no cursor hint, no menu/
 // ⌘K entry anywhere else. Resets on its own after 2.5s of no further
 // clicks, so an idle stray double-click can't silently half-arm it.
+// The one recorded exception to "everything is keyboard-reachable": see
+// docs/guide/keyboard.md, "What isn't on the keyboard" (#143).
 (function () {
   let n = 0,
     t = null;
@@ -1970,13 +2124,20 @@ function select(row){ state.selectedRow=row; workdirCtrl.deselect(); detailCtrl.
 // to the Workdir Svelte island instead of a real commit's detail. -2 is
 // distinct from -1 (nothing selected) and any real row (>=0).
 function selectWorkdir(){ state.selectedRow=-2; workdirCtrl.select(CUR_REPO); dirty=true; }
-// "Uncommitted Changes" (Tools menu / ⌘K, see menu.rs/cmdk.svelte.ts) — a fast
-// jump to the pinned row above, equivalent to clicking it directly, PLUS a
-// scroll reset: the band is always visible regardless of scroll position, but
-// resetting scrollTarget re-orients a user who was deep in history rather than
-// leaving the rest of the canvas showing unrelated old commits. cv.focus() is
-// best-effort, same convention as cmdk's own jump().
-function goToUncommitted(){ selectWorkdir(); state.scrollTarget=0; try{cv.focus()}catch(_){} }
+// "Uncommitted Changes" (Tools menu / ⌘K / ⌘⇧U) — one keyboard step into a
+// gitui-style review session: select the pinned working-tree row, open the
+// detail panel's Changes tab, expand the panel if it was collapsed, and ask
+// Workdir.svelte to focus the first changed file. That focus then previews
+// its diff, and j/k keeps moving through the list with the diff following —
+// no mouse clicks on Uncommitted → Changes → a file.
+function goToUncommitted(){
+  selectWorkdir();
+  detailPanelCtrl.select("worktree","changes");
+  workdirCtrl.requestFileFocus();
+  expandDetailPanel();
+  state.scrollTarget=0;
+  dirty=true;
+}
 // Jump to the current commit (HEAD = the current branch's tip). Finds HEAD's row
 // across ALL loaded rows (the "head"-kind ref), then hands off to focusRow to
 // select it, centre it in the scrollable viewport, and focus the canvas. Warns
@@ -2011,12 +2172,49 @@ function focusRow(row){
 // would never match it, and truncating to compare would collide on a large
 // repo and land on the wrong commit. Returns whether a row was found: the
 // caller knows which ref it was chasing and owns the "not here" message.
+//
+// A commit folded into a fold row (focus mode) counts as found: the fold is
+// expanded and the commit is selected once the reload delivers it, so callers
+// don't report "not loaded". See jumpPlan for why the fold check comes first.
 function goToOid(oid){
   if(!oid||!BACKEND||!BACKEND.oids) return false;
-  const row=BACKEND.oids.indexOf(oid);
-  if(row<0) return false;
-  focusRow(row);
+  const plan=jumpPlan(oid, o=>BACKEND.oids.indexOf(o), BACKEND.foldIndex);
+  if(plan.kind==="missing") return false;
+  if(plan.kind==="expand"){ pendingReselect={oid, after:graphRequestSeq}; expandFold(plan.row); return true; }
+  focusRow(plan.row);
   return true;
+}
+// ── Fold rows (focus-pinned mode) — see folds.ts ────────────────────────────
+function foldAt(r){ return (BACKEND && BACKEND.rows[r] && BACKEND.rows[r].fold) || null; }
+// A fold summary in the detail panel with no row selected describes rows that
+// are gone (a reload or repo switch reset the selection and the fold couldn't
+// be re-selected). showHero leaves a shown fold alone, so drop it explicitly.
+function dropStaleFoldSummary(){ if(state.selectedRow===-1 && detailCtrl.fold) detailCtrl.deselect(); }
+function isFoldRow(r){ return !!foldAt(r); }
+// Expand fold row `r` in place: add its members to this repo's expanded set and
+// do a full reload (graph_fast_refresh never re-lays rows). The backend emits
+// the run where the fold was, so members[0] lands on row r again; pendingAnchor
+// puts it back at the same screen offset. The current selection is kept by oid
+// without re-centering (that would scroll away from the anchor), unless a
+// goToOid jump already owns pendingReselect — see expandReselect.
+function expandFold(r){
+  const info=foldAt(r);
+  if(!info||!CUR_REPO) return;
+  addExpanded(CUR_REPO, info.members);
+  // Only a stream started from here on has the run expanded (see pendingReselect).
+  const after=graphRequestSeq;
+  pendingAnchor={oid:info.members[0], offset:r*layout.rowH-state.scrollTop, after};
+  // Expanding the selected fold (click / Enter / the panel's Expand) hands the
+  // selection to the run's newest commit, which lands where the fold was.
+  const sel=state.selectedRow;
+  pendingReselect=expandReselect(pendingReselect, {row:sel, oid:(sel>=0 && BACKEND.oids[sel]) || null, isFold:sel>=0 && isFoldRow(sel)}, r, info.members[0], after);
+  void reloadGraph(true, true);
+}
+// Collapse all: forget every expanded run in this repo and re-fold.
+function collapseAllFolds(){
+  if(!CUR_REPO) return;
+  clearExpanded(CUR_REPO);
+  void reloadGraph(true, true);
 }
 // Design-mode-only counterpart to goToOid: find a row by ref LABEL instead.
 // In plain-browser design mode BACKEND stays null (loadGraph's `else` branch
@@ -2281,21 +2479,49 @@ function wireResizeHandle(handle,cssVar,min,max,fromFarEdge,railW,axis="x"){
     document.addEventListener("pointerup",onUp);
   }
   handle.addEventListener("pointerdown",e=>{ e.preventDefault(); beginDrag(vert?e.clientY:e.clientX); });
-  // Keyboard equivalent of the reopen-by-click path above — the handle is a
-  // real (tabindex="0" role="button") focusable control (see index.html),
-  // not just a drag target, so Enter/Space should work exactly like a plain
-  // click: reopen if collapsed, no-op otherwise. Never generates a live
-  // resize — dragged stays true so onUp's resize branch is never entered.
-  handle.addEventListener("keydown",e=>{
-    if(e.key!=="Enter"&&e.key!==" ") return;
-    e.preventDefault();
-    if(isCollapsed()){ setCollapsed(false); root.style.setProperty(cssVar, lastExpandedSize+"px"); }
-  });
-  // Programmatic collapse/expand, so the focus-mode shortcut (below) can drive
-  // the panel exactly like a drag-past-edge / click-to-reopen would.
+  // Programmatic collapse/expand, so the focus-mode shortcut (below) and the
+  // keyboard path can drive the panel exactly like a drag-past-edge /
+  // click-to-reopen would.
   function collapse(){ if(isCollapsed()) return; setCollapsed(true); root.style.setProperty(cssVar, railW+"px"); }
   function expand(){ if(!isCollapsed()) return; setCollapsed(false); root.style.setProperty(cssVar, lastExpandedSize+"px"); }
-  return { isCollapsed, collapse, expand };
+  function toggle(){ if(isCollapsed()) expand(); else collapse(); }
+  // A keyboard size change commits at once — there is no guide line to park,
+  // since each step is small — under the same rules a drag ends with.
+  function commitSize(px){
+    if(px<min){ collapse(); return; }
+    setCollapsed(false); root.style.setProperty(cssVar, px+"px"); lastExpandedSize=px;
+  }
+  // The keyboard equivalent of everything the pointer does here (#136),
+  // matching the inner Splitter.svelte's steps:
+  //   Enter/Space  toggle collapsed ↔ expanded (it used to only ever expand)
+  //   arrows       move the edge 8px (32px with Shift) along this handle's
+  //                axis, so the key points where the edge goes — ← widens the
+  //                right-hand detail panel, → widens the sidebar. Shrinking
+  //                below `min` collapses, like dragging past the edge.
+  //   Home         back to the default size (the stylesheet's value, which
+  //                its media queries already fit to the window)
+  //   End          the largest size a drag could reach
+  handle.addEventListener("keydown",e=>{
+    const back=vert?"ArrowUp":"ArrowLeft", fwd=vert?"ArrowDown":"ArrowRight";
+    if(e.key==="Enter"||e.key===" "){ e.preventDefault(); toggle(); return; }
+    if(e.key===back||e.key===fwd){
+      e.preventDefault();
+      const d=(e.key===fwd?1:-1)*(e.shiftKey?32:8);
+      const grows=fromFarEdge?d<0:d>0;
+      if(isCollapsed()){ if(grows) expand(); return; }
+      const cur=parseFloat(getComputedStyle(root).getPropertyValue(cssVar))||lastExpandedSize;
+      commitSize(clampResize(cur,d,fromFarEdge,railW,dragMax()));
+      return;
+    }
+    if(e.key==="Home"){
+      e.preventDefault();
+      root.style.removeProperty(cssVar);
+      commitSize(Math.max(min,parseFloat(getComputedStyle(root).getPropertyValue(cssVar))||min));
+      return;
+    }
+    if(e.key==="End"){ e.preventDefault(); commitSize(dragMax()); }
+  });
+  return { isCollapsed, collapse, expand, toggle };
 }
 const sidebarHandle=wireResizeHandle($("#resizeSidebar"),"--sidebar-w",180,480,false,28);
 const detailRightHandle=wireResizeHandle($("#resizeDetail"),"--detail-w",240,560,true,28);
@@ -2307,6 +2533,19 @@ const detailBottomHandle=wireResizeHandle($("#resizeDetailBottom"),"--detail-h",
 // it for the same reason the deleted focusRefFilter did: focusing an input
 // inside a collapsed panel moves focus somewhere the user cannot see.
 function expandSidebar(){ sidebarHandle?.expand?.(); }
+// The keymap/palette entry points for one panel at a time (#136) —
+// toggleFocusMode below moves both together.
+function toggleSidebar(){ sidebarHandle?.toggle?.(); }
+function toggleDetailPanel(){
+  const bottom=document.documentElement.getAttribute("data-detail-placement")==="bottom";
+  (bottom?detailBottomHandle:detailRightHandle)?.toggle?.();
+}
+// Expand-only counterpart used by goToUncommitted: landing in the Changes tab
+// must not collapse a panel the user happened to have open.
+function expandDetailPanel(){
+  const bottom=document.documentElement.getAttribute("data-detail-placement")==="bottom";
+  (bottom?detailBottomHandle:detailRightHandle)?.expand?.();
+}
 function activePanelHandles(){
   const bottom=document.documentElement.getAttribute("data-detail-placement")==="bottom";
   return [sidebarHandle,bottom?detailBottomHandle:detailRightHandle].filter(Boolean);
@@ -2571,86 +2810,145 @@ document.addEventListener("keydown",e=>{
 let syncBusy=false;
 // All three buttons dim while ANY one is in flight (they share syncBusy) —
 // only the one actually clicked gets the spinner + verb-label swap.
+// The running op's own button stays clickable: it brings back the progress
+// modal if it was hidden (see syncBusyClick). The other two are disabled.
 function setSyncButtonsBusy(activeId,busyLabel){
-  ["fetchBtn","pullBtn","pullMenuBtn","pushBtn"].forEach(id=>{
+  ["fetchBtn","pullBtn","pullMenuBtn","pushBtn","pushMenuBtn"].forEach(id=>{
     const b=$("#"+id); if(!b) return;
-    b.disabled=true;
-    if(id===activeId){ b.dataset.label=b.innerHTML; b.innerHTML='<span class="spinner"></span> '+busyLabel; }
+    if(id===activeId){
+      b.dataset.label=b.innerHTML; b.innerHTML='<span class="spinner"></span> '+busyLabel;
+      b.dataset.busy=b.title; b.title=t("syncprogress.show_progress");
+    } else b.disabled=true;
   });
 }
 function clearSyncButtonsBusy(){
-  ["fetchBtn","pullBtn","pullMenuBtn","pushBtn"].forEach(id=>{
+  ["fetchBtn","pullBtn","pullMenuBtn","pushBtn","pushMenuBtn"].forEach(id=>{
     const b=$("#"+id); if(!b) return;
     b.disabled=false;
     if(b.dataset.label){ b.innerHTML=b.dataset.label; delete b.dataset.label; }
+    if(b.dataset.busy!==undefined){ b.title=b.dataset.busy; delete b.dataset.busy; }
   });
 }
+// A click on the busy button (or its shortcut) while an op runs: show its
+// hidden progress modal again rather than start a second op.
+function syncBusyClick(){ void syncProgressCtrl.reopen(); }
+// Design mode (no backend): the same progress modal, fed canned output by
+// beginDemo, so Cancel and the stalled banner can be seen in a browser too.
+async function demoSync(btnId,busyLabel,phase,onOk){
+  if(syncBusy){ syncBusyClick(); return; } syncBusy=true;
+  setSyncButtonsBusy(btnId,busyLabel);
+  try{
+    const r=await syncProgressCtrl.beginDemo(busyLabel,phase);
+    if(r.ok) onOk();
+    else if(r.cancelled){ Tama.event("mutation.cancel"); Tama.say(syncProgressCtrl.cancelNote,5000); }
+  }finally{ syncBusy=false; clearSyncButtonsBusy(); }
+}
+// A cancelled op (#133) is the user's choice, not a failure: no warn — Tama
+// just relays what the backend cleaned up (and, for pull, that Undo restores
+// the pre-pull snapshot).
+// Shared with the islands (via bridge) for every other cancellable op.
+export function relayCancelled(message){ Tama.event("mutation.cancel"); Tama.say(be(message),5000); }
+function syncCancelled(res){ relayCancelled(res.message); }
 async function doFetch(){
-  if(!IN_TAURI){ Tama.set("hint"); Tama.say(t("legacy.fetched_demo"),3200); return; }
+  if(!IN_TAURI){ await demoSync("fetchBtn",t("topbar.fetching"),"fetch",()=>{ Tama.set("hint"); Tama.say(t("legacy.fetched_demo"),3200); }); return; }
   if(!CUR_REPO){ Tama.warn(t("legacy.open_repo_first")); return; }
-  if(syncBusy) return; syncBusy=true;
+  if(syncBusy){ syncBusyClick(); return; } syncBusy=true;
   setSyncButtonsBusy("fetchBtn",t("topbar.fetching"));
   Tama.set("syncing"); Tama.say(t("legacy.fetching"));
   // Open the live-progress modal and start listening BEFORE invoking, so the
-  // first "remote: Counting objects…" segment isn't missed. fetch_stream is the
+  // first "remote: Counting objects…" segment (and the job-started event that
+  // gives the modal its Cancel target) isn't missed. fetch_stream is the
   // streaming twin of fetch (same result); the ambient auto-fetch timer and the
   // pull-with-strategy flows still use the silent, non-modal `fetch`.
-  await syncProgressCtrl.begin(t("topbar.fetching"),"fetch");
+  const repo=CUR_REPO;
+  await syncProgressCtrl.begin(t("topbar.fetching"),"fetch",repo);
   try{
-    const res=await tinvoke("fetch_stream",{path:CUR_REPO,remote:null});
-    syncProgressCtrl.settle(!!(res&&res.ok),be(res&&res.message)||"");
-    if(res&&res.ok){ await sidebarCtrl.refresh(CUR_REPO); Tama.set("hint"); Tama.say(be(res.message)||t("legacy.fetched"),3200); }
+    const res=await tinvoke("fetch_stream",{path:repo,remote:null});
+    syncProgressCtrl.settle(!!(res&&res.ok),be(res&&res.message)||"",!!(res&&res.cancelled));
+    if(res&&res.ok){ await sidebarCtrl.refresh(repo); Tama.set("hint"); Tama.say(be(res.message)||t("legacy.fetched"),3200); }
+    else if(res&&res.cancelled){ await sidebarCtrl.refresh(repo); syncCancelled(res); }
     else Tama.warn(be(res&&res.message)||t("legacy.fetch_failed"));
   }catch(e){ syncProgressCtrl.settle(false,be(String(e))); Tama.warn(t("legacy.fetch_failed_reason",{error:e})); console.error(e); }
   finally{ syncBusy=false; clearSyncButtonsBusy(); }
 }
 async function doPull(){
-  if(!IN_TAURI){ Tama.set("celebrate"); Tama.say(t("legacy.pulled_demo"),3200); cheer(t("legacy.cheer_pulled_demo"),tamaPose("happy")); return; }
+  if(!IN_TAURI){ await demoSync("pullBtn",t("topbar.pulling"),"pull",()=>{ Tama.set("celebrate"); Tama.say(t("legacy.pulled_demo"),3200); cheer(t("legacy.cheer_pulled_demo"),tamaPose("happy")); }); return; }
   if(!CUR_REPO){ Tama.warn(t("legacy.open_repo_first")); return; }
-  if(syncBusy) return; syncBusy=true;
+  if(syncBusy){ syncBusyClick(); return; } syncBusy=true;
   setSyncButtonsBusy("pullBtn",t("topbar.pulling"));
   Tama.set("syncing"); Tama.say(t("legacy.pulling"));
-  await syncProgressCtrl.begin(t("topbar.pulling"),"pull");
+  const repo=CUR_REPO;
+  await syncProgressCtrl.begin(t("topbar.pulling"),"pull",repo);
   try{
-    const res=await tinvoke("pull_stream",{path:CUR_REPO});
-    syncProgressCtrl.settle(!!(res&&res.ok),be(res&&res.message)||"");
+    const res=await tinvoke("pull_stream",{path:repo});
+    syncProgressCtrl.settle(!!(res&&res.ok),be(res&&res.message)||"",!!(res&&res.cancelled));
     if(res&&res.ok){ await reloadGraph(true); Tama.set("celebrate"); Tama.say(be(res.message)||t("legacy.pulled"),3200); cheer(be(res.message)||t("legacy.pulled"),tamaPose("happy")); }
+    // A cancel can land mid-merge; reload so the graph shows whatever state
+    // the cleanup left (normally exactly the pre-pull one).
+    else if(res&&res.cancelled){ await reloadGraph(true); syncCancelled(res); }
     else Tama.warn(be(res&&res.message)||t("legacy.pull_failed"));
   }catch(e){ syncProgressCtrl.settle(false,be(String(e))); Tama.warn(t("legacy.pull_failed_reason",{error:e})); console.error(e); }
   finally{ syncBusy=false; clearSyncButtonsBusy(); }
 }
 async function doPullFrom(remote,branch){
   const source=`${remote}/${branch}`;
-  if(!IN_TAURI){ Tama.set("celebrate"); Tama.say(t("legacy.pulled_from_demo",{source}),3200); cheer(t("legacy.cheer_pulled_from_demo",{source}),tamaPose("happy")); return; }
+  if(!IN_TAURI){ await demoSync("pullBtn",t("topbar.pulling_from",{source}),"pull",()=>{ Tama.set("celebrate"); Tama.say(t("legacy.pulled_from_demo",{source}),3200); cheer(t("legacy.cheer_pulled_from_demo",{source}),tamaPose("happy")); }); return; }
   if(!CUR_REPO){ Tama.warn(t("legacy.open_repo_first")); return; }
-  if(syncBusy) return; syncBusy=true;
+  if(syncBusy){ syncBusyClick(); return; } syncBusy=true;
   setSyncButtonsBusy("pullBtn",t("topbar.pulling"));
   Tama.set("syncing"); Tama.say(t("legacy.pulling_from",{source}));
-  await syncProgressCtrl.begin(t("topbar.pulling_from",{source}),"pull");
+  const repo=CUR_REPO;
+  await syncProgressCtrl.begin(t("topbar.pulling_from",{source}),"pull",repo);
   try{
-    const res=await tinvoke("pull_from_stream",{path:CUR_REPO,remote,branch});
-    syncProgressCtrl.settle(!!(res&&res.ok),be(res&&res.message)||"");
+    const res=await tinvoke("pull_from_stream",{path:repo,remote,branch});
+    syncProgressCtrl.settle(!!(res&&res.ok),be(res&&res.message)||"",!!(res&&res.cancelled));
     if(res&&res.ok){ await reloadGraph(true); Tama.set("celebrate"); Tama.say(be(res.message)||t("legacy.pulled"),3200); cheer(be(res.message)||t("legacy.pulled"),tamaPose("happy")); }
+    else if(res&&res.cancelled){ await reloadGraph(true); syncCancelled(res); }
     else Tama.warn(be(res&&res.message)||t("legacy.pull_failed"));
   }catch(e){ syncProgressCtrl.settle(false,be(String(e))); Tama.warn(t("legacy.pull_failed_reason",{error:e})); console.error(e); }
   finally{ syncBusy=false; clearSyncButtonsBusy(); }
 }
 async function doPush(){
-  if(!IN_TAURI){ Tama.set("celebrate"); Tama.say(t("legacy.pushed_demo"),3200); cheer(t("legacy.cheer_pushed_demo"),tamaPose("happy")); return; }
+  if(!IN_TAURI){ await demoSync("pushBtn",t("topbar.pushing"),"push",()=>{ Tama.set("celebrate"); Tama.say(t("legacy.pushed_demo"),3200); cheer(t("legacy.cheer_pushed_demo"),tamaPose("happy")); }); return; }
   if(!CUR_REPO){ Tama.warn(t("legacy.open_repo_first")); return; }
-  if(syncBusy) return; syncBusy=true;
+  if(syncBusy){ syncBusyClick(); return; } syncBusy=true;
   setSyncButtonsBusy("pushBtn",t("topbar.pushing"));
   Tama.set("syncing"); Tama.say(t("legacy.pushing"));
+  const repo=CUR_REPO;
+  await syncProgressCtrl.begin(t("topbar.pushing"),"push",repo);
   try{
-    const res=await tinvoke("push",{path:CUR_REPO});
+    const res=await tinvoke("push_stream",{path:repo});
+    syncProgressCtrl.settle(!!(res&&res.ok),be(res&&res.message)||"",!!(res&&res.cancelled));
     // reloadGraph (not just sidebarCtrl.refresh) so the graph's origin/* ref
     // label moves forward and the branch pill's ahead/behind resets — a push
     // moves the remote-tracking ref but not local HEAD, so nothing else picks
     // it up. reloadGraph's tail refreshes the sidebar too (and the incremental
-    // path keeps this cheap — no commits changed).
+    // path keeps this cheap — no commits changed). Also after a cancel: the
+    // remote may have taken the push anyway.
     if(res&&res.ok){ await reloadGraph(true); Tama.set("celebrate"); Tama.say(be(res.message)||t("legacy.pushed"),3200); cheer(be(res.message)||t("legacy.pushed"),tamaPose("happy")); }
+    else if(res&&res.cancelled){ await reloadGraph(true); syncCancelled(res); }
     else Tama.warn(be(res&&res.message)||t("legacy.push_failed"));
-  }catch(e){ Tama.warn(t("legacy.push_failed_reason",{error:e})); console.error(e); }
+  }catch(e){ syncProgressCtrl.settle(false,be(String(e))); Tama.warn(t("legacy.push_failed_reason",{error:e})); console.error(e); }
+  finally{ syncBusy=false; clearSyncButtonsBusy(); }
+}
+async function doPushTo(remote,remoteBranch){
+  const branch=sidebarCtrl.head;
+  if(!branch){ Tama.warn(t("legacy.push_detached")); return; }
+  const target=remoteBranch && remoteBranch!==branch ? `${remote}/${remoteBranch}` : `${remote}/${branch}`;
+  if(!IN_TAURI){ await demoSync("pushBtn",t("topbar.pushing_to",{target}),"push",()=>{ Tama.set("celebrate"); Tama.say(t("legacy.pushed_to_demo",{target}),3200); cheer(t("legacy.cheer_pushed_to_demo",{target}),tamaPose("happy")); }); return; }
+  if(!CUR_REPO){ Tama.warn(t("legacy.open_repo_first")); return; }
+  if(syncBusy){ syncBusyClick(); return; } syncBusy=true;
+  setSyncButtonsBusy("pushBtn",t("topbar.pushing"));
+  Tama.set("syncing"); Tama.say(t("legacy.pushing_to",{target}));
+  const repo=CUR_REPO;
+  await syncProgressCtrl.begin(t("topbar.pushing_to",{target}),"push",repo);
+  try{
+    const res=await tinvoke("push_branch_stream",{path:repo,branch,remote,remoteBranch});
+    syncProgressCtrl.settle(!!(res&&res.ok),be(res&&res.message)||"",!!(res&&res.cancelled));
+    if(res&&res.ok){ await reloadGraph(true); Tama.set("celebrate"); Tama.say(be(res.message)||t("legacy.pushed"),3200); cheer(be(res.message)||t("legacy.pushed"),tamaPose("happy")); }
+    else if(res&&res.cancelled){ await reloadGraph(true); syncCancelled(res); }
+    else Tama.warn(be(res&&res.message)||t("legacy.push_failed"));
+  }catch(e){ syncProgressCtrl.settle(false,be(String(e))); Tama.warn(t("legacy.push_failed_reason",{error:e})); console.error(e); }
   finally{ syncBusy=false; clearSyncButtonsBusy(); }
 }
 $("#fetchBtn").addEventListener("click",doFetch);
@@ -2680,12 +2978,12 @@ function armDanger(ctx){
   // nothing about WHICH one you meant. Callers can now demand "<verb> <name>".
   const phrase=ctx.phrase||ctx.name;
   const typeLabel=$("#dangerTypeLabel");
-  typeLabel.textContent="Type the "+(ctx.typeNoun||"branch name")+" ";
+  typeLabel.textContent=t("filterrepo.danger_type_prefix",{noun:ctx.typeNoun||t("filterrepo.danger_type_noun")});
   const tn=document.createElement("b"); tn.className="mono"; tn.id="dangerTypeName"; tn.textContent=phrase;
   typeLabel.appendChild(tn);
-  typeLabel.appendChild(document.createTextNode(" to "+(ctx.typeVerb||"arm the rewrite")+":"));
+  typeLabel.appendChild(document.createTextNode(t("filterrepo.danger_type_suffix",{verb:ctx.typeVerb||t("filterrepo.danger_type_verb")})));
   const inp=$("#confirmInput"); inp.placeholder=phrase; inp.value="";
-  $("#dangerGo").textContent=ctx.confirmLabel||"Confirm"; $("#dangerGo").disabled=true;
+  $("#dangerGo").textContent=ctx.confirmLabel||t("filterrepo.danger_confirm"); $("#dangerGo").disabled=true;
   openScrim("#dangerScrim"); setTimeout(()=>inp.focus(),30);
 }
 function disarmDanger(){ closeScrim("#dangerScrim"); const ci=$("#confirmInput"); if(ci) ci.value=""; const gg=$("#dangerGo"); if(gg) gg.disabled=true; dangerCtx=null; }
@@ -2699,7 +2997,7 @@ $("#dangerGo").addEventListener("click",async ()=>{
   dangerBusy=true;
   const go=$("#dangerGo"), cancel=$("#dangerCancel"), inp=$("#confirmInput");
   const label=go.textContent;
-  go.disabled=true; go.innerHTML='<span class="spinner"></span> Working…';
+  go.disabled=true; go.innerHTML='<span class="spinner"></span> '+t("filterrepo.danger_working");
   cancel.disabled=true; if(inp) inp.disabled=true;
   try{ await ctx.onConfirm(); }
   finally{
@@ -2908,7 +3206,7 @@ function loadGraph(N){
   const t0=performance.now(); let NN, ms;
   if(BACKEND){
     G=buildGFromBackend(BACKEND);
-    NN=BACKEND.n; ms=performance.now()-t0;
+    NN=BACKEND.commits; ms=performance.now()-t0;
   } else { G=generateGraph(N); NN=N; ms=performance.now()-t0; }
   state.selectedRow=-1; state.hoverRow=-1; state.scrollTop=state.scrollTarget=0; state.panX=state.panTarget=0;
   bisectDrawerCtrl.clearLocalMarks();
@@ -2979,6 +3277,17 @@ export let graphIncomplete=false;
 let loadedSeedTips=new Set();
 let loadedHeadOid=null;
 let lastRefSig=null;
+// The `expanded` list the current rows were streamed with. head_ancestor_flags
+// must lay rows out with the SAME list or its positional flags misalign, and the
+// repo's live expanded set can move ahead of the rows (expandFold before its
+// reload lands, Collapse all), so recomputeAncestorsAsync uses this snapshot.
+let loadedExpanded=[];
+// Whether the current rows were streamed folded (focus mode): GraphBatch.fold,
+// the scope the walk itself read. The backend's registry is the source of truth
+// and any window can toggle Focus for this repo, so this is never set from the
+// sidebar — tryFastRefresh compares it with graph_fast_refresh's current fold,
+// and head_ancestor_flags gets it so its positional flags match these rows.
+let loadedFold=false;
 // Warm-graph cache: keep the last few FULLY-loaded repo graphs in memory so
 // switching back to one (the common superproject↔submodule↔sibling dance) is
 // instant instead of a full re-stream. A deliberate memory-for-latency trade —
@@ -3003,8 +3312,9 @@ const graphCache=new LruCache(GRAPH_CACHE_CAP);
 function cacheCurrentGraph(){
   if(!CUR_REPO || !BACKEND || !graphStreamComplete || lastLoadTruncated) return;
   graphCache.set(CUR_REPO, {
+    // BACKEND carries its own foldIndex, so the fold rows restore with it.
     backend:BACKEND, g:G, loadedOids, seedTips:loadedSeedTips, headOid:loadedHeadOid,
-    refSig:lastRefSig, refRot:new Map(refRot), scrollTarget:state.scrollTarget,
+    refSig:lastRefSig, expanded:loadedExpanded, fold:loadedFold, refRot:new Map(refRot), scrollTarget:state.scrollTarget,
     // Carried through the cache rather than recomputed on restore: the guard
     // above rejects a TRUNCATED load, but not one whose revwalk errored partway
     // (that leaves lastLoadTruncated false), so an entry here can legitimately
@@ -3024,7 +3334,7 @@ function restoreGraphFromCache(path){
   if(!c) return false;
   graphCache.delete(path);
   BACKEND=c.backend; G=c.g; loadedOids=c.loadedOids;
-  loadedSeedTips=c.seedTips; loadedHeadOid=c.headOid; lastRefSig=c.refSig;
+  loadedSeedTips=c.seedTips; loadedHeadOid=c.headOid; lastRefSig=c.refSig; loadedExpanded=c.expanded; loadedFold=c.fold;
   graphStreamComplete=true; lastLoadTruncated=false; graphIncomplete=c.incomplete;
   refRot.clear(); for(const [k,v] of c.refRot) refRot.set(k,v);
   overflowHit.clear(); bufferValid=false;
@@ -3034,7 +3344,8 @@ function restoreGraphFromCache(path){
   // detail panel goes back to the repo's hero splash rather than showing a
   // just-left repo's commit.
   state.selectedRow=-1; state.hoverRow=-1;
-  detailCtrl.showHero(BACKEND.n, 0);
+  detailCtrl.showHero(BACKEND.commits, 0);
+  dropStaleFoldSummary();
   dirty=true;
   return true;
 }
@@ -3063,7 +3374,11 @@ async function startGraphStream(path, keepRows=false){
   const myGen = ++graphRequestSeq;
   dlog("graph", "stream START gen", myGen, "—", path);
   graphGeneration = myGen;
-  const fresh = { n:0, oids:[], lane:[], color:[], merge:[], gapStart:[0], gapTop:[], gapBot:[], gapColor:[], rows:[], refs:[], allRefs:[], ncol:7, laneCount:0 };
+  // foldIndex (member oid -> fold row) lives ON the BACKEND it describes, so the
+  // keep-old-rows swap and the warm-graph cache always pair it with its rows.
+  // `commits`: how many commits the rows stand for (a fold row is fold.count of
+  // them) — what every "N commits" count shows; `n` is the row count.
+  const fresh = { n:0, commits:0, oids:[], lane:[], color:[], merge:[], gapStart:[0], gapTop:[], gapBot:[], gapColor:[], rows:[], refs:[], allRefs:[], ncol:7, laneCount:0, foldIndex:new FoldIndex() };
   // Nothing worth keeping (no graph yet, or an empty one) → reset up front as before.
   if(keepRows && BACKEND && G && G.N>0){ heldRows={gen:myGen, backend:fresh}; setGraphStale(true); }
   else { dropHeldRows(); BACKEND = fresh; }
@@ -3081,6 +3396,7 @@ async function startGraphStream(path, keepRows=false){
   // flags disagreeing.
   graphIncomplete=false;
   loadedOids=new Set();
+  loadedExpanded=expandedFor(path);
   setGraphLoadingPill(true,0);
   // Batches arrive via the global "graph-batch" event (listener registered just
   // below, before the boot-time openRepo). This used a per-load ipc Channel to
@@ -3089,7 +3405,7 @@ async function startGraphStream(path, keepRows=false){
   // new window's graph stayed blank). The backend now emits again, but via
   // emit_on_main (main-thread marshaled), so it's still deadlock-free. onGraphBatch
   // self-filters by generation, so a superseded stream's late batches are ignored.
-  try{ await tinvoke("load_graph", { path, requestId: myGen }); }
+  try{ await tinvoke("load_graph", { path, requestId: myGen, expanded: loadedExpanded }); }
   catch(e){
     // load_graph rejected (e.g. the repo can't be opened) — no batch will ever
     // arrive to swap the held rows out, so fall back to the old reset-up-front
@@ -3145,12 +3461,22 @@ function onGraphBatch(payload){
   const graphLoading=$("#graphLoading");
   if(graphLoading) graphLoading.style.display="none";
 
+  const firstRow=BACKEND.rows.length;
   appendAll(BACKEND.rows, payload.rows);
   // Full oids, parallel to rows — used by the fast-refresh gates (see
   // reloadGraph). Accumulated into the loadedOids Set here too, incrementally,
   // so membership stays O(1) without ever rebuilding the Set from BACKEND.rows.
   appendAll(BACKEND.oids, payload.oids);
   for(let i=0;i<payload.oids.length;i++) loadedOids.add(payload.oids[i]);
+  // Fold rows: index their members (goToOid into a fold) and count them as
+  // loaded — they're in the walk, just not on their own rows, and Gate A must
+  // not read "a ref tip on a folded commit" as new commits.
+  for(let i=0;i<payload.rows.length;i++){
+    const f=payload.rows[i].fold;
+    if(!f) continue;
+    BACKEND.foldIndex.add(firstRow+i, f);
+    for(const m of f.members) loadedOids.add(m);
+  }
   appendAll(BACKEND.lane, payload.lane);
   appendAll(BACKEND.color, payload.color);
   appendAll(BACKEND.merge, payload.merge);
@@ -3172,12 +3498,18 @@ function onGraphBatch(payload){
   appendAll(BACKEND.gapBot, payload.gapBot);
   appendAll(BACKEND.gapColor, payload.gapColor);
   BACKEND.n = BACKEND.rows.length;
+  BACKEND.commits += commitsIn(payload.rows);
   BACKEND.ncol = payload.ncol;
   BACKEND.laneCount = payload.laneCount;
+  loadedFold=!!payload.fold; // the same on every batch of a walk
 
   G=buildGFromBackend(BACKEND);
   recomputeLayout(); // grows contentH/maxScroll to match the now-larger G.N
-  detailCtrl.showHero(BACKEND.n, payload.elapsedMs); // live-updating "N commits laid out in M ms"
+  if(pendingAnchor && payload.generation>pendingAnchor.after){
+    const i=payload.oids.indexOf(pendingAnchor.oid);
+    if(i>=0){ state.scrollTop=state.scrollTarget=clampScroll((firstRow+i)*layout.rowH-pendingAnchor.offset); pendingAnchor=null; }
+  }
+  detailCtrl.showHero(BACKEND.commits, payload.elapsedMs); // live-updating "N commits laid out in M ms"
   dirty=true;
   // ADVERSARIALLY-FOUND FIX: a real repo with a wide/dense stretch of history
   // (many simultaneously open branch lanes) can have the backend emit dozens
@@ -3207,7 +3539,7 @@ function onGraphBatch(payload){
   dirty=true;
   // Live-update the top-right loading pill's count, and hide it on `done` (which
   // fires for success, truncation AND error — see below), so it never sticks.
-  setGraphLoadingPill(!payload.done, BACKEND.n);
+  setGraphLoadingPill(!payload.done, BACKEND.commits);
 
   if(payload.done){
     // The load is now complete — enable the incremental fast path and record
@@ -3227,7 +3559,7 @@ function onGraphBatch(payload){
     // of an already-degraded load. (On success/truncated, BACKEND.n is final and
     // head_ancestor_flags honours the same cap, so the counts line up.)
     if(!payload.error) recomputeAncestorsAsync();
-    dlog("graph", "stream DONE gen", payload.generation, "—", BACKEND.n, "commits in", payload.elapsedMs.toFixed(0)+"ms", payload.truncated?"(truncated)":"", payload.error?("error: "+payload.error):"");
+    dlog("graph", "stream DONE gen", payload.generation, "—", BACKEND.n, "rows /", BACKEND.commits, "commits in", payload.elapsedMs.toFixed(0)+"ms", payload.truncated?"(truncated)":"", payload.error?("error: "+payload.error):"");
     // Establish the fast-refresh baseline (seed tips / HEAD oid / ref signature)
     // for THIS load, generation-guarded so a newer load's baseline can't be
     // clobbered by an older snapshot resolving late. Best-effort: if it never
@@ -3241,22 +3573,27 @@ function onGraphBatch(payload){
     // whole history" finish, silently hiding the fact that older commits
     // past this point aren't loaded (and won't be found by search/⌘K/jump-
     // to-commit either).
-    else if(payload.truncated){ Tama.set("curious"); Tama.warn(t("legacy.history_truncated",{count:BACKEND.n.toLocaleString()}),6500); }
-    else { Tama.set("curious"); Tama.say(t("legacy.history_loaded",{count:BACKEND.n.toLocaleString(),ms:payload.elapsedMs.toFixed(0)}),4200); }
-    if(pendingReselect){
-      if(pendingReselect.sha){
-        const row=BACKEND.rows.findIndex(r=>r.sha===pendingReselect.sha);
+    else if(payload.truncated){ Tama.set("curious"); Tama.warn(t("legacy.history_truncated",{count:BACKEND.commits.toLocaleString()}),6500); }
+    else { Tama.set("curious"); Tama.say(t("legacy.history_loaded",{count:BACKEND.commits.toLocaleString(),ms:payload.elapsedMs.toFixed(0)}),4200); }
+    // Never delivered (the commit is gone) — don't leak into the next load.
+    if(pendingAnchor && payload.generation>pendingAnchor.after) pendingAnchor=null;
+    if(pendingReselect && !(pendingReselect.oid && payload.generation<=pendingReselect.after)){
+      const target=resolveReselect(pendingReselect, BACKEND.oids, BACKEND.rows, BACKEND.foldIndex);
+      if(target.kind==="row"){
+        select(target.row);
         // Center within the scrollable viewport BELOW the pinned header
         // (view.cssH-bandH()), not the full canvas height — see bandH()'s comment.
-        if(row>=0){ select(row); state.scrollTarget=clampScroll(row*layout.rowH-(view.cssH-bandH())/2); dirty=true; }
-      } else if(pendingReselect.workdir){ selectWorkdir(); }
+        if(target.center) state.scrollTarget=clampScroll(target.row*layout.rowH-(view.cssH-bandH())/2);
+        dirty=true;
+      } else if(target.kind==="workdir"){ selectWorkdir(); }
       pendingReselect=null;
     }
+    dropStaleFoldSummary();
   } else if(BACKEND.n<=(payload.rows.length)){
     // First batch of a fresh stream — a lighter-weight "still going" hint
     // than the final toast above, so a big repo doesn't look hung between
     // "Loading…" and "Loaded" while the rest streams in.
-    Tama.set("thinking"); Tama.say(t("legacy.history_loading",{count:BACKEND.n.toLocaleString()}),4200);
+    Tama.set("thinking"); Tama.say(t("legacy.history_loading",{count:BACKEND.commits.toLocaleString()}),4200);
   }
 }
 // Last path segment of an absolute repo path, for display only (e.g. the
@@ -3314,7 +3651,7 @@ async function openRepo(path){
   graphGeneration = ++graphRequestSeq;
   // A held same-repo reload swap (and its reselect) is moot — this open replaces
   // the graph itself, and the old repo's selection means nothing in the new one.
-  dropHeldRows(); pendingReselect=null;
+  dropHeldRows(); pendingReselect=null; pendingAnchor=null;
   // An automated bisect run (bisect_run_start) is a real, long-lived blocking
   // Tauri call actually executing the user's command against THIS repo's
   // working tree. Switching repos out from under it would leave it running
@@ -3433,6 +3770,7 @@ async function openRepo(path){
     // failure (e.g. a read-only app config dir) must never block opening the
     // repo itself.
     tinvoke("track_repo_opened",{path}).catch(e=>console.error("track_repo_opened",e));
+    repoTabsCtrl.onRepoOpened(path);
     // Runs after loadGraph() (which resets the local bisect row-model) so a
     // recovered live bisect's canvas cues aren't immediately wiped out; and
     // after the "Loaded N commits" toast so a recovery notice (if any) is the
@@ -3541,7 +3879,7 @@ function recomputeAncestorsAsync(){
   const genAtCall=graphGeneration;
   const nAtCall=BACKEND?BACKEND.n:-1;
   const repo=CUR_REPO;
-  commands.headAncestorFlags(repo).then(res=>{
+  commands.headAncestorFlags(repo, loadedFold, loadedExpanded).then(res=>{
     if(res.status!=="ok") return;
     if(graphGeneration!==genAtCall || !BACKEND || BACKEND.n!==nAtCall || CUR_REPO!==repo) return;
     const af=res.data;
@@ -3592,6 +3930,16 @@ async function tryFastRefresh(){
     if(r.status!=="ok"){ dlog("reload", "FULL — graphFastRefresh failed:", r.error); return false; }
     cur=r.data;
   }catch(e){ dlog("reload", "FULL — graphFastRefresh threw:", String(e)); return false; }
+
+  // Focus-pinned mode: a fold other than the one the rows were streamed with
+  // (another window toggled Focus) is a full reload, and so, in focus mode, is
+  // ANY HEAD or ref change — row ORDER (and so the folds and the positional
+  // ancestor flags) depends on where they sit, and the n-guard can't catch a
+  // re-split with equal n. refSig is the backend's whole-ref-set signature,
+  // the same one the no-op check below compares.
+  if(mustFullReload({fold:loadedFold, head:loadedHeadOid??"", refSig:lastRefSig??""}, {fold:!!cur.fold, head:cur.headOid??"", refSig:cur.refSig??""})){
+    dlog("reload", "FULL — focus mode changed, or HEAD/refs moved in focus mode"); return false;
+  }
 
   // Pure working-tree change (staging, an external edit): the entire ref set
   // and HEAD are unchanged, so the graph needs no work at all — the caller's
@@ -3652,8 +4000,11 @@ async function reloadGraph(preserveRow, forceFull=false){
         // a ref/commit an edge case didn't classify.
         const handled = nextForceFull ? false : await tryFastRefresh();
         if(!handled){
-          const keepSha = nextPreserveRow && state.selectedRow>=0 && BACKEND && BACKEND.rows[state.selectedRow]
-            ? BACKEND.rows[state.selectedRow].sha : null;
+          const selRow = nextPreserveRow && state.selectedRow>=0 && BACKEND && BACKEND.rows[state.selectedRow] ? state.selectedRow : -1;
+          // A fold row has no sha (""): keep it by its row oid instead, found
+          // after the reload through the fold index (resolveReselect).
+          const keepFold = selRow>=0 && isFoldRow(selRow) ? BACKEND.oids[selRow] : null;
+          const keepSha = selRow>=0 && !keepFold ? BACKEND.rows[selRow].sha : null;
           // The pinned "Uncommitted changes" row has no sha to re-locate by — its own
           // sentinel (-2) IS the identity, so just remember it was open and reopen it
           // after loadGraph() (which unconditionally resets state.selectedRow to -1)
@@ -3672,8 +4023,13 @@ async function reloadGraph(preserveRow, forceFull=false){
           // startGraphStream()'s await returns. A coalesced second pass (Undo +
           // the file watcher both reloading) that finds the selection already
           // reset by the first pass's swap keeps that pass's pending reselect.
-          if(keepSha||keepWorkdir) pendingReselect = keepSha ? {sha:keepSha} : {workdir:true};
-          else if(!nextPreserveRow) pendingReselect = null;
+          // An {oid} reselect (goToOid into a fold / expandFold) is a
+          // deliberate target, not a stale selection: it wins over both.
+          if(!(pendingReselect && pendingReselect.oid)){
+            if(keepFold) pendingReselect = {oid:keepFold, after:graphRequestSeq, fold:true};
+            else if(keepSha||keepWorkdir) pendingReselect = keepSha ? {sha:keepSha} : {workdir:true};
+            else if(!nextPreserveRow) pendingReselect = null;
+          }
           await startGraphStream(CUR_REPO, true);
           await sidebarCtrl.refresh(CUR_REPO); await Safety.refresh();
         }
@@ -3721,6 +4077,7 @@ function updateBranchPill(cur,locals){
     else pillAb.textContent="";
   }
   if(pillWrap) pillWrap.setAttribute("data-tip",branchPillTip(cur,curB));
+  repoTabsCtrl.syncActiveBranch(CUR_REPO, cur, locals);
 }
 async function pickRepo(){
   if(!IN_TAURI||openRepoBusy) return;
@@ -3755,7 +4112,7 @@ function bootEmpty(){
   // match a real backend-issued generation (GraphLoadState's counter starts
   // at 1 and only ever increases).
   graphGeneration=-1;
-  pendingReselect=null;
+  pendingReselect=null; pendingAnchor=null;
   dropHeldRows();
   Safety.snaps=[]; Safety.updateBadge();
   if(IN_TAURI) tinvoke("unwatch_repo").catch(e=>console.error("unwatch_repo",e));
@@ -3787,12 +4144,14 @@ function bootEmpty(){
 // reset the submodule-nav strip that renders the breadcrumb).
 async function closeRepo(){
   if(!IN_TAURI||!CUR_REPO) return;
+  const closedPath=CUR_REPO;
   // #39: this window no longer shows a repo — drop its focus-registry entry so
   // `gitcat <that repo>` opens fresh rather than focusing an empty window.
   void commands.clearOpenRepo();
   await bisectCtrl.cancelIfRunning();
   bootEmpty();
   NAV_STACK.length=0;
+  await repoTabsCtrl.onRepoClosed(closedPath);
 }
 // Opens the same Repositories dashboard modal as the empty-hero's/sidebar's
 // own "Open a repository…" button (see Detail.svelte/Sidebar.svelte) rather
@@ -3872,12 +4231,28 @@ if(IN_TAURI){
     void detailCtrl.selectBySha(initialRepo, initialCommit);
     detailCtrl.expandDiff();
   }
-  else if(initialRepo){
-    openRepo(initialRepo).then(ok=>{ if(!ok) bootEmpty(); });
+  else {
+    const restored=repoTabsCtrl.restoreFromStorage();
+    if(initialRepo){
+      openRepo(initialRepo).then(ok=>{ if(!ok) bootEmpty(); });
+    }
+    else if(repoError){
+      bootEmpty(); Tama.warn(t("legacy.not_a_repo",{repo:repoError}), 6000);
+    }
+    else if(restored.dashboardActive){
+      bootEmpty();
+      repoTabsCtrl.selectDashboard();
+    }
+    else if(restored.activePath){
+      const savedPath=restored.activePath;
+      openRepo(savedPath).then(ok=>{
+        if(!ok){ repoTabsCtrl.dropTab(savedPath); bootEmpty(); repoTabsCtrl.selectDashboard(); }
+      });
+    }
+    else { bootEmpty(); }
   }
-  else { bootEmpty(); if(repoError) Tama.warn(t("legacy.not_a_repo",{repo:repoError}), 6000); }
 }
-else { loadGraph(10000); }          // plain browser (design mode): synthetic demo data
+else { repoTabsCtrl.restoreFromStorage(); loadGraph(10000); }          // plain browser (design mode): synthetic demo data
 requestAnimationFrame(tick);
 if(!IN_TAURI) setTimeout(()=>{Tama.event("snapshot.surfaced");Tama.say(t("legacy.safety_armed"),4200);},800);
 
@@ -3930,7 +4305,7 @@ function nativeMenuLabels(){
     "sub.patches":t("menu.patches"),
     "about":t("menu.about"), "open-repo":t("menu.open_repo"), "close-repo":t("menu.close_repo"),
     "new-branch":t("menu.new_branch"), "fetch":t("menu.fetch"), "pull":t("menu.pull"), "pull-from":t("menu.pull_from"),
-    "push":t("menu.push"), "refresh":t("menu.refresh"), "toggle-theme":t("menu.toggle_theme"),
+    "push":t("menu.push"), "push-to":t("menu.push_to"), "refresh":t("menu.refresh"), "toggle-theme":t("menu.toggle_theme"),
     "cmdk":t("menu.cmdk"), "code-search":t("menu.code_search"), "pickaxe-search":t("menu.pickaxe_search"),
     "bisect":t("menu.bisect"), "reflog":t("menu.reflog"), "rerere":t("menu.rerere"),
     "plumbing":t("menu.plumbing"), "repo-summary":t("menu.repo_summary"),
@@ -3964,9 +4339,9 @@ i18nEvents.addEventListener("change",()=>{
 
 function requestRedraw(){ dirty=true; }
 export { reloadGraph, cheer, highlight, resolveLang, registerPluginLanguages, Tama, TAMA_IMG, requestRedraw,
-  G, BACKEND, state, layout, view, cv, clampScroll, select, deselect, selectWorkdir, goToUncommitted, goToHead, goToOid, goToRefLabel, openHelpPage, toggleFocusMode, hhex, msgOf, AUTHORS,
+  G, BACKEND, state, layout, view, cv, clampScroll, select, deselect, selectWorkdir, goToUncommitted, goToHead, goToOid, goToRefLabel, openHelpPage, toggleFocusMode, toggleSidebar, toggleDetailPanel, hhex, msgOf, AUTHORS,
   fakeAgo, relTime, absTime, pickRepo, closeRepo, armDanger, updateBranchPill,
-  openRepo, doFetch, doPull, doPullFrom, doPush, bandH, applyThemeMode, setGraphShowAllTags, setGraphLabelPriority, setGraphLabelLayout, applyDetailPlacement, setTamaEnabled, onGraphBatch,
+  openRepo, doFetch, doPull, doPullFrom, doPush, doPushTo, bandH, applyThemeMode, setGraphShowAllTags, setGraphLabelPriority, setGraphLabelLayout, applyDetailPlacement, setTamaEnabled, onGraphBatch,
   // submodule navigation (see the "12a) SUBMODULE NAVIGATION STACK" section
   // above for the full design) — enterSubmodule/navigateToRepo are hoisted
   // `function` declarations, so no TDZ risk (same reasoning as
@@ -3975,4 +4350,6 @@ export { reloadGraph, cheer, highlight, resolveLang, registerPluginLanguages, Ta
   // re-listed here, that would be a duplicate export.
   enterSubmodule, navigateToRepo,
   // Keyboard openers for surfaces that were pointer-only (see #144).
-  openCommitMenuForSelectedRow, expandSidebar };
+  openCommitMenuForSelectedRow, expandSidebar,
+  // Fold rows (focus-pinned mode) — see folds.ts and the "Fold rows" block.
+  isFoldRow, foldAt, expandFold, collapseAllFolds };

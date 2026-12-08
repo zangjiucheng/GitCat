@@ -21,6 +21,8 @@ vi.mock("../../legacy/bridge", () => ({
   TAMA_IMG: { hero: "hero.png" },
   pickRepo: vi.fn(),
   tama: { warn: vi.fn() },
+  goToOid: vi.fn(() => true),
+  expandFold: vi.fn(),
 }));
 
 vi.mock("../blame/blame.svelte.ts", () => ({
@@ -62,6 +64,7 @@ vi.mock("../../ipc/bindings", () => ({
   commands: {
     commitDetail: vi.fn(),
     commitSignature: vi.fn(async () => ({ status: "ok", data: { sha: "", status: "none", code: "N", signer: "", key: "", fingerprint: "", detail: "" } })),
+    commitContainment: vi.fn(async () => ({ status: "ok", data: { onHead: true, head: "main", refs: [], totalRefs: 0, equivalent: null, scanCapped: false, patchSkipped: false } })),
     plumbingInspect: vi.fn(),
     revealPathInFileManager: vi.fn(async () => ({ status: "ok", data: null })),
   },
@@ -106,6 +109,7 @@ function resetDetail() {
   detailCtrl.diffHeader = "";
   detailCtrl.diffRows = [];
   detailCtrl.resolvingDeletedFileFor = null;
+  detailCtrl.fold = null;
   (bridge as any).G = null;
   (bridge as any).BACKEND = null;
   vi.clearAllMocks();
@@ -1003,5 +1007,147 @@ describe("signature badge", () => {
     expect(commands.commitSignature).not.toHaveBeenCalled();
     expect(["good", "bad", "none"]).toContain(detailCtrl.gpgBadge[0]);
     expect(detailCtrl.gpgBadge[2]).toMatch(/demo/i);
+  });
+});
+
+describe("containment", () => {
+  const LIVE_ROW = (sha: string) => ({ sha, subject: "s", an: { n: "Dev", e: "d@x.dev", t: 100 }, cm: { n: "Dev", e: "d@x.dev", t: 100 }, refs: [] });
+  const ANSWER = (extra: Record<string, unknown> = {}) =>
+    ok({ onHead: false, head: "main", refs: [{ name: "feature", kind: "local" }], totalRefs: 1, equivalent: null, scanCapped: false, patchSkipped: false, ...extra }) as any;
+
+  beforeEach(() => {
+    detailCtrl.contain = null;
+    vi.mocked(commands.commitDetail).mockReturnValue(new Promise(() => {}) as any); // the section must not need the diff
+  });
+
+  it("is pending until git answers, then shows the answer for the selected commit", async () => {
+    setBackendGraph([LIVE_ROW("aaa1111")]);
+    let resolve: (v: any) => void;
+    vi.mocked(commands.commitContainment).mockReturnValueOnce(new Promise((r) => (resolve = r)) as any);
+    detailCtrl.select(0);
+    expect(detailCtrl.containment).toBeNull();
+    await vi.waitFor(() => expect(commands.commitContainment).toHaveBeenCalledWith("/repo", "aaa1111"));
+    resolve!(ANSWER());
+    await vi.waitFor(() => expect(detailCtrl.containment?.data?.onHead).toBe(false));
+    expect(detailCtrl.containment?.data?.refs).toEqual([{ name: "feature", kind: "local" }]);
+  });
+
+  it("a slow answer for a previously selected commit never lands on the current one", async () => {
+    setBackendGraph([LIVE_ROW("aaa1111"), LIVE_ROW("bbb2222")]);
+    let resolveFirst: (v: any) => void;
+    vi.mocked(commands.commitContainment)
+      .mockReturnValueOnce(new Promise((r) => (resolveFirst = r)) as any)
+      .mockResolvedValueOnce(ANSWER({ onHead: true }));
+    detailCtrl.select(0);
+    await vi.waitFor(() => expect(commands.commitContainment).toHaveBeenCalledTimes(1));
+    detailCtrl.select(1);
+    await vi.waitFor(() => expect(detailCtrl.containment?.data?.onHead).toBe(true));
+    resolveFirst!(ANSWER({ onHead: false }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(detailCtrl.containment?.data?.onHead).toBe(true);
+  });
+
+  it("an error is shown, not mistaken for an answer", async () => {
+    setBackendGraph([LIVE_ROW("aaa1111")]);
+    vi.mocked(commands.commitContainment).mockResolvedValueOnce(err("boom") as any);
+    detailCtrl.select(0);
+    await vi.waitFor(() => expect(detailCtrl.containment?.error).toBe("boom"));
+    expect(detailCtrl.containment?.data).toBeNull();
+  });
+
+  it("jumps to the copy on HEAD, and says so when it isn't loaded", async () => {
+    setBackendGraph([LIVE_ROW("aaa1111")]);
+    const sha = "c".repeat(40);
+    vi.mocked(commands.commitContainment).mockResolvedValueOnce(ANSWER({ equivalent: { sha, subject: "x", how: "patch" } }));
+    detailCtrl.select(0);
+    await vi.waitFor(() => expect(detailCtrl.containment?.data?.equivalent?.sha).toBe(sha));
+
+    detailCtrl.goToEquivalent();
+    expect(bridge.goToOid).toHaveBeenCalledWith(sha);
+    expect(bridge.tama.warn).not.toHaveBeenCalled();
+
+    vi.mocked(bridge.goToOid).mockReturnValueOnce(false);
+    detailCtrl.goToEquivalent();
+    expect(bridge.tama.warn).toHaveBeenCalledWith(expect.stringContaining("ccccccc"));
+  });
+});
+
+// Focus mode folds a linear run of commits into ONE graph row (sha === "",
+// row oid === members[0]). It is not a commit: the panel shows a summary of
+// the run and never asks git about it.
+describe("fold rows", () => {
+  const FOLD = {
+    count: 3,
+    members: ["c".repeat(40), "d".repeat(40), "e".repeat(40)],
+    oldest: 1_700_000_000,
+    newest: 1_700_500_000,
+  };
+  const who = { n: "Dev", e: "dev@x.com", t: 0 };
+  function setFoldGraph() {
+    setBackendGraph([
+      { sha: "aaa1111", subject: "tip", an: who, cm: who, refs: [], fold: null },
+      { sha: "", subject: "", an: who, cm: who, refs: [], fold: FOLD },
+    ]);
+    (bridge as any).BACKEND.foldIndex = { rowOfMember: (oid: string) => (FOLD.members.includes(oid) ? 1 : undefined) };
+  }
+
+  it("showFold sets fold and clears commit", () => {
+    setDemoGraph();
+    detailCtrl.select(1);
+    expect(detailCtrl.commit).not.toBeNull();
+
+    detailCtrl.showFold(FOLD);
+
+    expect(detailCtrl.fold).toEqual(FOLD);
+    expect(detailCtrl.commit).toBeNull();
+    expect(detailCtrl.hero).toBeNull();
+  });
+
+  it("selecting a fold row (keyboard move onto it) shows the fold without loading commit detail", () => {
+    mockInTauri = true;
+    setFoldGraph();
+
+    detailCtrl.select(1);
+
+    expect(detailCtrl.fold).toEqual(FOLD);
+    expect(detailCtrl.commit).toBeNull();
+    expect(commands.commitDetail).not.toHaveBeenCalled();
+    expect(commands.commitSignature).not.toHaveBeenCalled();
+    expect(commands.commitContainment).not.toHaveBeenCalled();
+    mockInTauri = false;
+  });
+
+  it("selecting a commit after a fold clears the fold", () => {
+    setFoldGraph();
+    vi.mocked(commands.commitDetail).mockResolvedValue(ok({ fileTree: [], body: "", additions: 0, deletions: 0, filesChanged: 0, truncated: false } as any));
+    detailCtrl.select(1);
+
+    detailCtrl.select(0);
+
+    expect(detailCtrl.fold).toBeNull();
+    expect(detailCtrl.commit?.sha).toBe("aaa1111");
+  });
+
+  it("a streamed batch's showHero does not replace a fold summary", () => {
+    detailCtrl.showFold(FOLD);
+    detailCtrl.showHero(10, 5);
+    expect(detailCtrl.fold).toEqual(FOLD);
+    expect(detailCtrl.hero).toBeNull();
+  });
+
+  it("deselect and showEmpty clear the fold", () => {
+    detailCtrl.showFold(FOLD);
+    detailCtrl.deselect();
+    expect(detailCtrl.fold).toBeNull();
+    detailCtrl.showFold(FOLD);
+    detailCtrl.showEmpty();
+    expect(detailCtrl.fold).toBeNull();
+  });
+
+  it("Expand expands the fold's own row", () => {
+    setFoldGraph();
+    detailCtrl.showFold(FOLD);
+    detailCtrl.expandShownFold();
+    expect(bridge.expandFold).toHaveBeenCalledWith(1);
   });
 });

@@ -38,6 +38,19 @@ pub struct CommitMeta {
     // The frontend dims these so un-merged work (not yet on the current branch)
     // stands out. Only the streaming graph load sets it; other paths leave false.
     pub ancestor: bool,
+    /// Set on a fold row only (focus mode): the linear run of commits this one
+    /// row stands for. A fold row's own `sha`/`subject` are empty.
+    pub fold: Option<FoldInfo>,
+}
+
+/// A fold row's run (see `layout::FoldingLayout`): `members` are full oids,
+/// newest first; `oldest`/`newest` bound the members' committer times.
+#[derive(Serialize, Clone, specta::Type)]
+pub struct FoldInfo {
+    pub count: u32,
+    pub members: Vec<String>,
+    pub oldest: i64,
+    pub newest: i64,
 }
 
 /// One line inside a diff hunk. `old_no`/`new_no` are the 1-based line numbers
@@ -172,6 +185,11 @@ pub struct GraphBatch {
     /// rather than letting a truncated load quietly look identical to a
     /// complete one.
     pub truncated: bool,
+    /// Whether this walk ran in focus mode (folded) — the graph scope it read
+    /// when it started, on every batch. The frontend keeps the done batch's
+    /// value as the fold its rows were laid out with, since another window can
+    /// toggle Focus for the same repo at any time.
+    pub fold: bool,
 }
 
 /// Cheap snapshot for the frontend's incremental-refresh decision — everything
@@ -197,6 +215,10 @@ pub struct FastRefresh {
     /// `collect_refs` + `filter_hidden_chips` the streaming load uses — so a
     /// fast-path chip remap is byte-for-byte identical to a full reload's chips.
     pub ref_chips: Vec<(String, Vec<RefChip>)>,
+    /// The repo's current graph-scope fold (focus mode), read from the shared
+    /// registry. Differs from the fold the loaded rows were streamed with when
+    /// another window toggled Focus: the frontend then must full-reload.
+    pub fold: bool,
 }
 
 /// Result of `commands::head_ancestor_flags` — a positional recompute of the

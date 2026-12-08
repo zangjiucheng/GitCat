@@ -84,11 +84,10 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
 /* ============================== APP GRID ============================== */
 .app{height:100vh;display:grid;
   grid-template-columns:var(--sidebar-w) minmax(0,1fr) var(--detail-w);
-  /* Row 2 (subnav) is `auto`: it collapses to 0 when the submodule-nav strip
-     renders nothing (SubmoduleNav.svelte's own {#if visible}) — a plain repo
-     with no submodules shows no strip and loses no vertical space. */
-  grid-template-rows:var(--topbar-h) auto minmax(0,1fr);
-  grid-template-areas:"topbar topbar topbar" "subnav subnav subnav" "sidebar graph detail"}
+  /* Row 1 (repotabs) is the slim multi-repo tab strip; row 3 (subnav) is `auto`
+     so it collapses to 0 unless the current repo is in a submodule hierarchy. */
+  grid-template-rows:auto var(--topbar-h) auto minmax(0,1fr);
+  grid-template-areas:"repotabs repotabs repotabs" "topbar topbar topbar" "subnav subnav subnav" "sidebar graph detail"}
 /* graceful degradation for narrower windows so the graph keeps room */
 @media (max-width:1180px){:root{--sidebar-w:224px;--detail-w:300px}}
 @media (max-width:980px){:root{--sidebar-w:200px;--detail-w:264px}}
@@ -103,8 +102,8 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
    across a switch. */
 [data-detail-placement="bottom"] .app{
   grid-template-columns:var(--sidebar-w) minmax(0,1fr);
-  grid-template-rows:var(--topbar-h) auto minmax(0,1fr) var(--detail-h);
-  grid-template-areas:"topbar topbar" "subnav subnav" "sidebar graph" "detail detail"}
+  grid-template-rows:auto var(--topbar-h) auto minmax(0,1fr) var(--detail-h);
+  grid-template-areas:"repotabs repotabs" "topbar topbar" "subnav subnav" "sidebar graph" "detail detail"}
 [data-detail-placement="bottom"] .detail{border-left:none;border-top:1px solid var(--border)}
 
 /* A bottom panel's competitor for space is the graph's height, so this keys
@@ -112,6 +111,54 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
    narrow window. */
 @media (max-height:900px){:root{--detail-h:280px}}
 @media (max-height:720px){:root{--detail-h:220px}}
+
+/* ======================= REPOSITORY TAB BAR ========================
+   Top multi-repo tab strip + pinned Dashboard overview tab (src/islands/repotabs). */
+.repotabs{grid-area:repotabs;position:relative;z-index:45}
+.rt-bar{display:flex;align-items:stretch;height:34px;background:var(--bg);
+  border-bottom:1px solid var(--border);padding:0 8px;gap:2px;user-select:none}
+.rt-scroll{display:flex;align-items:stretch;gap:2px;flex:1;min-width:0;overflow-x:auto;overflow-y:hidden}
+.rt-scroll::-webkit-scrollbar{height:0}
+.rt-tab{display:inline-flex;align-items:center;gap:6px;padding:0 10px;margin-top:4px;
+  background:transparent;border:1px solid transparent;border-bottom:none;
+  border-radius:7px 7px 0 0;color:var(--muted);font-size:12px;font-weight:500;
+  white-space:nowrap;cursor:pointer;flex:none;max-width:240px;position:relative;
+  transition:background-color .12s,color .12s,border-color .12s}
+.rt-tab:hover{background:color-mix(in srgb,var(--panel) 65%,transparent);color:var(--text)}
+.rt-tab.active{background:var(--panel);color:var(--text);font-weight:600;
+  border-color:var(--border);margin-bottom:-1px;padding-bottom:1px}
+.rt-tab.drag-over{box-shadow:inset 2px 0 0 var(--accent)}
+.rt-dash{padding:0 11px;margin-right:4px}
+.rt-ic{flex:none;opacity:.85}
+.rt-tab .rt-name{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.rt-branch{font-size:11px;color:var(--muted);max-width:92px;overflow:hidden;text-overflow:ellipsis}
+.rt-tab.active .rt-branch{color:color-mix(in srgb,var(--text) 70%,var(--muted))}
+.rt-ab{font-size:10.5px;color:var(--accent);font-weight:600}
+.rt-dot{width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none}
+.rt-conflict{font-size:11px;color:var(--danger);flex:none}
+.rt-dirty-count{font-family:var(--mono);font-size:10px;font-weight:700;padding:0 5px;
+  border-radius:var(--r-pill);background:color-mix(in srgb,var(--accent) 18%,transparent);
+  color:var(--accent)}
+.rt-close{display:grid;place-items:center;width:16px;height:16px;padding:0;margin-left:2px;
+  border:none;border-radius:4px;background:transparent;color:var(--muted);opacity:0;
+  transition:opacity .1s,background-color .1s,color .1s}
+.rt-tab:hover .rt-close,.rt-tab.active .rt-close,.rt-close:focus-visible{opacity:1}
+.rt-close:hover{background:var(--elevated);color:var(--text)}
+.rt-add,.rt-search{display:grid;place-items:center;width:26px;height:26px;margin:auto 0 auto 4px;padding:0;
+  border:1px solid transparent;border-radius:6px;background:transparent;color:var(--muted);flex:none}
+.rt-add:hover,.rt-search:hover{background:var(--elevated);border-color:var(--border);color:var(--text)}
+.rt-dash-pane{position:fixed;top:34px;left:0;right:0;bottom:0;z-index:50;
+  background:var(--bg);overflow:auto;padding:24px 28px}
+.rt-dash-inner{max-width:1040px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.rt-dash-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.rt-dash-head h2{margin:0;font-family:var(--display);font-size:20px;font-weight:700}
+.rt-dash-head p{margin:4px 0 0;font-size:12.5px}
+.rt-dash-actions{display:flex;align-items:center;gap:8px}
+.rt-dash-search{width:100%;max-width:420px}
+.rt-dash-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:10px}
+.rt-dash-card{background:var(--panel);border:1px solid var(--border);border-radius:var(--r-control)}
+.rt-dash-card.in-tab{border-color:color-mix(in srgb,var(--accent) 45%,var(--border))}
+.rt-open-chip{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent);border-color:color-mix(in srgb,var(--accent) 35%,transparent)}
 
 /* ============================== TOP BAR ==============================
    Three zones, left to right: [brand + repo IDENTITY: repo-pick, branch
@@ -195,7 +242,7 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
    negotiates the actual leftover space, not this. min-width keeps it usable
    if the window is narrow enough that .tb-left/.tb-right can't both fit
    their content at full size. */
-.cmd-hint{display:flex;align-items:center;gap:8px;width:320px;min-width:148px;
+.cmd-hint{display:flex;align-items:center;gap:8px;width:320px;min-width:128px;
   padding:6px 10px;background:var(--bg);border:1px solid var(--border);border-radius:var(--r-control);color:var(--muted);cursor:text}
 /* The hint is ONE line, always. Without these the label wrapped as soon as the
    bar squeezed it (from a ~1000px window down), and a two-line hint is 52px
@@ -213,6 +260,11 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
    before either side does, and 200px was yielding less than it could. */
 .cmd-hint>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .cmd-hint kbd{flex:none}
+/* The running-jobs chip (src/islands/jobs) renders only while a job runs, and
+   it costs ~45px the 960px bar doesn't have on every platform: Linux's wider
+   fonts overflowed by 18px. Search yields that space while the chip is up,
+   by the same rule as above; the ⌘K and a few letters of the label stay. */
+.topbar:has(.jobs) .cmd-hint{min-width:104px}
 .cmd-hint kbd{margin-left:auto;font-family:var(--mono);font-size:11px;padding:1px 6px;border-radius:5px;
   background:var(--elevated);border:1px solid var(--border);color:var(--muted)}
 /* Fetch/Pull/Push as ONE segmented control (shared frame, internal
@@ -225,7 +277,7 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
 .sync-actions .tb-btn{border:none;border-radius:0;background:transparent;padding:6px 8px;gap:5px}
 .sync-actions .tb-btn:not(:last-child){border-right:1px solid var(--border)}
 .sync-actions .tb-btn:hover{background:var(--panel)}
-.sync-actions #pullBtn{padding-right:5px;border-right:none}
+.sync-actions #pullBtn,.sync-actions #pushBtn{padding-right:5px;border-right:none}
 .sync-actions .tb-btn.tb-caret{padding:6px 4px 6px 3px;gap:0;color:var(--muted)}
 .sync-actions .tb-btn.tb-caret:hover{color:var(--text)}
 .sync-actions .tb-btn.tb-caret .tb-ic{width:11px;height:11px}
@@ -411,6 +463,24 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
 .ref-item.current .ref-menu{opacity:.65}
 .ref-item .rname.nb{color:var(--accent);font-weight:600}
 .ref-item .rname.mut{color:var(--muted)}
+/* Pinned section (Sidebar.svelte). Its header carries two small pills beside
+   the count — Collapse all (only while focused with expanded folds) and the
+   Focus toggle — in the .auto-toggle look, since Focus is the same kind of
+   "narrow what the graph shows" switch as Auto. A pin whose branch is gone is
+   greyed and keeps its Unpin button visible, because that's all it can do. */
+.ref-group>summary .pin-btn{margin-left:4px;flex:none;border:1px solid var(--border);background:transparent;color:var(--muted);
+  font-size:10px;padding:1px 7px;border-radius:var(--r-pill);cursor:pointer}
+.ref-group>summary .pin-btn:hover:not(:disabled){background:var(--panel);color:var(--text);border-color:var(--muted)}
+.ref-group>summary .pin-btn.active{background:color-mix(in srgb,var(--accent) 16%,transparent);border-color:var(--accent);color:var(--accent);font-weight:600}
+.ref-group>summary .pin-btn:disabled{opacity:.45;cursor:default}
+.pinned-item .ico{flex:none;color:var(--muted)}
+.pinned-item.gone{cursor:default}
+.pinned-item.gone .rname{color:var(--muted);text-decoration:line-through}
+.pinned-item .unpin{margin-left:auto;opacity:0;border:none;background:transparent;color:var(--muted);cursor:pointer;line-height:1;padding:2px 4px;border-radius:4px;flex:none;display:flex;align-items:center}
+.pinned-item:hover .unpin,.pinned-item:focus-within .unpin,.pinned-item.gone .unpin{opacity:1}
+.pinned-item .unpin:hover{background:var(--elevated);color:var(--text)}
+.pinned-empty{cursor:default;font-size:11px}
+.pinned-empty:hover{background:none}
 /* Branch-visibility checkbox — sits before .rname in local/remote rows,
    toggling whether this branch feeds the commit graph's revwalk (see
    sidebarCtrl.toggleBranchVisible). Disabled+always-checked for the current
@@ -603,6 +673,8 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
 .rs-dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--accent)}
 .rs-commit .sha{flex:none;color:var(--muted)}
 .rs-subject{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rs-mode{display:flex;gap:4px;flex:none;align-self:center}
+.rs-mode .btn.on{background:color-mix(in srgb,var(--accent) 18%,transparent);border-color:var(--accent);color:var(--accent)}
 /* cherryPick/merge/revert's loading row — .nb-row's own flex/gap styling is
    scoped to `.nb-form .nb-row` (it always sits under an input in the New
    Branch/Tag forms); this one sits directly in the popover with no input
@@ -1020,6 +1092,14 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
   background:color-mix(in srgb,var(--accent) 8%,var(--bg));font-size:11.5px;display:flex;gap:9px;align-items:flex-start;margin-top:10px}
 .covered .ck{width:8px;height:8px;border-radius:2px;background:var(--accent);margin-top:3px;flex:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)}
 .covered b{color:var(--accent)}
+.contain-head{font-size:12px;font-weight:600;color:var(--warn,#d29922)}
+.contain-head.on{color:var(--ok,#3fb950)}
+.contain-copy{font-size:12px;margin-top:4px;display:flex;align-items:baseline;gap:6px;min-width:0}
+.contain-copy .linkish{background:none;border:0;padding:0;color:var(--accent);cursor:pointer;font-size:11.5px}
+.contain-copy .linkish:hover{text-decoration:underline}
+.contain-subj{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.contain-note{font-size:11px;margin-top:4px}
+.contain-refs{margin-top:6px}
 .diffstat{display:flex;align-items:center;gap:10px;margin-top:2px}
 .diffstat .nums{font-family:var(--mono);font-size:11px}
 .diffstat .nums .add{color:var(--success)} .diffstat .nums .del{color:var(--danger)}
@@ -1171,6 +1251,7 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
    nothing back there to dim) rather than reusing its normal floating-overlay
    look, so the window reads as a dedicated diff viewer, not a modal stranded
    in an otherwise-empty app shell. */
+body.diff-only .repotabs,
 body.diff-only .topbar,
 body.diff-only .subnav,
 body.diff-only .sidebar,
@@ -1256,6 +1337,66 @@ body.diff-only .modal-foot{display:none}
 .wd-commit-row{display:flex;align-items:center;gap:10px;margin-top:8px}
 .wd-amend{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);flex:1;min-width:0}
 .wd-commit-row .btn{margin-left:auto;flex:none}
+/* Gitui-style review popup: unified header (title + branch + status + tabs),
+   recessed file-tree column beside a flush diff pane, and a spacious commit
+   composer docked along the bottom. */
+.modal.wd-review-modal{width:min(1220px,96vw);height:min(860px,92vh);display:flex;flex-direction:column;overflow:hidden}
+.modal.wd-review-modal .modal-head.wd-review-topbar{background:var(--panel);flex:none;display:flex;align-items:center;
+  justify-content:space-between;gap:14px;padding:10px 14px;border-bottom:1px solid var(--border)}
+.wd-review-head-main{flex:1;min-width:0}
+.wd-review-title-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.wd-review-head-main h3{margin:0;font-size:14.5px;font-weight:700;white-space:nowrap}
+.wd-branch-pill{font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:var(--r-pill);
+  background:color-mix(in srgb,var(--accent) 14%,transparent);
+  border:1px solid color-mix(in srgb,var(--accent) 34%,transparent);
+  color:var(--text);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wd-head-status{display:inline-flex;align-items:center;gap:6px;margin:0;font-size:11px}
+.wd-review-head-right{display:flex;align-items:center;gap:10px;flex:none}
+.wd-review-topbar .d-tabs{position:static;background:var(--bg);border:1px solid var(--border);
+  border-radius:var(--r-control);padding:2px;gap:2px}
+.wd-review-topbar .d-tab{border:none;border-radius:5px;padding:4px 11px;font-size:12px;font-weight:600;color:var(--muted)}
+.wd-review-topbar .d-tab.on{background:var(--elevated);color:var(--text)}
+.wd-review-body{flex:1;min-height:0;padding:0;display:flex;flex-direction:column;overflow:hidden}
+.wd-review-body .d-view{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column}
+.modal.wd-review-modal .d-split{flex-direction:row;flex:1;min-height:0}
+.modal.wd-review-modal .d-split-files{height:auto!important;background:color-mix(in srgb,var(--bg) 55%,var(--panel));
+  border-right:1px solid var(--border)}
+.modal.wd-review-modal .d-split-files>section{padding:10px 10px 12px}
+.modal.wd-review-modal .d-split-diff{background:var(--bg)}
+.modal.wd-review-modal .wd-diff-section{padding:0!important;border-bottom:none!important}
+.wd-diff-bar{display:flex;align-items:center;gap:8px;padding:7px 12px;background:var(--panel);
+  border-bottom:1px solid var(--border);flex:none;min-height:36px}
+.wd-diff-badge{flex:none;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;
+  padding:2px 7px;border-radius:var(--r-pill);
+  color:var(--warning);background:color-mix(in srgb,var(--warning) 14%,transparent);
+  border:1px solid color-mix(in srgb,var(--warning) 35%,transparent)}
+.wd-diff-badge.staged{color:var(--success);background:color-mix(in srgb,var(--success) 14%,transparent);
+  border-color:color-mix(in srgb,var(--success) 35%,transparent)}
+.wd-diff-bar-path{flex:1;min-width:0;padding:0!important;background:transparent!important;border:none!important;
+  font-size:12px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wd-diff-bar-right{display:flex;align-items:center;gap:6px;flex:none}
+.wd-diff-section .diffview{border:none;border-radius:0;background:var(--bg)}
+.wd-conflict-banner{margin:8px 12px 0;flex:none}
+.wd-stash-pane{max-width:740px;width:100%;margin:0 auto;padding:18px 20px!important;border-bottom:none!important}
+.d-view.wd-reviewing{overflow:hidden}
+.wd-commit-dock{flex:none;padding:10px 14px 9px;border-top:1px solid var(--border);background:var(--panel)}
+.wd-commit-dock .wd-msg{height:56px;min-height:44px;max-height:180px;resize:vertical;line-height:1.45}
+.wd-commit-btn{background:var(--accent);color:var(--on-accent);border-color:transparent;font-weight:600;padding:5px 14px}
+.wd-commit-btn:hover:not([disabled]){filter:brightness(1.06)}
+.wd-commit-btn[disabled]{opacity:.45;cursor:default}
+.wd-review-keys{margin-top:7px;padding-top:6px;border-top:1px solid color-mix(in srgb,var(--border) 60%,transparent);
+  font-size:10.5px;color:var(--muted);line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wd-gen{display:grid;place-items:center;width:28px;height:28px;flex:none;border:1px solid var(--border);border-radius:6px;background:var(--elevated);color:var(--text);cursor:pointer}
+.wd-gen:hover{border-color:var(--accent)}
+.wd-gen:disabled{opacity:.5;cursor:default}
+/* The dedicated review modal is always full-size, never cramped by the side
+   panel's bottom-placement setting. Keep bottom-placement overrides scoped
+   away from .wd-review-modal. */
+[data-detail-placement="bottom"] .wd-review-modal .wd-commit-dock{display:block;padding:10px 14px 9px}
+[data-detail-placement="bottom"] .wd-review-modal .wd-commit-dock .wd-msg{height:56px;min-height:44px;padding:8px 10px;resize:vertical}
+[data-detail-placement="bottom"] .wd-review-modal .wd-commit-dock .wd-commit-row{margin-top:8px;gap:10px}
+[data-detail-placement="bottom"] .wd-review-modal .wd-review-keys{display:block}
+.diff-line.hunk:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .wd-sec-head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
 /* Right-aligned per-section controls (Collapse/Expand-all folder buttons, plus
    the unstaged "Stage all"): one flex group pinned right, so a single
@@ -1276,8 +1417,8 @@ body.diff-only .modal-foot{display:none}
    repo chip grew menus too — see contextmenu.svelte.ts's header. The popover
    is positioned by the component, which flips it away from the viewport edge
    rather than letting a long menu run off the bottom. */
-.ctxmenu-backdrop{position:fixed;inset:0;z-index:60}
-.ctxmenu{position:fixed;z-index:61;min-width:150px;background:var(--panel);border:1px solid var(--border);
+.ctxmenu-backdrop{position:fixed;inset:0;z-index:400}
+.ctxmenu{position:fixed;z-index:401;min-width:150px;background:var(--panel);border:1px solid var(--border);
   border-radius:var(--r-panel);box-shadow:0 10px 30px rgba(0,0,0,.35);padding:4px;display:flex;flex-direction:column}
 .ctxmenu-item{text-align:left;background:transparent;border:0;border-radius:6px;padding:7px 10px;font-size:12.5px;color:var(--text);cursor:pointer;white-space:nowrap}
 .ctxmenu-item:hover:not([disabled]){background:color-mix(in srgb,var(--text) 8%,transparent)}
@@ -1286,9 +1427,21 @@ body.diff-only .modal-foot{display:none}
 .ctxmenu-item[disabled]{opacity:.5;cursor:default}
 .ctxmenu-sep{height:1px;margin:4px 6px;background:var(--border)}
 .wd-files{display:flex;flex-direction:column;gap:1px}
-.wd-file{display:flex;align-items:center;gap:7px;padding:4px 5px;border-radius:6px;cursor:pointer;font-size:12px}
+.wd-file{position:relative;display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:6px;cursor:pointer;font-size:12px}
 .wd-file:hover{background:var(--elevated)}
 .wd-file.active{background:color-mix(in srgb,var(--accent) 15%,transparent)}
+.wd-file:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;background:color-mix(in srgb,var(--accent) 12%,transparent)}
+/* Reveal secondary per-file icons (Blame / History / Discard / External diff)
+   only on hover, selection, or focus-within so filenames keep full readable
+   width at rest. Positioned as a right-edge overlay with opacity (never
+   display:none) so keyboard tabbing and automated clicks still reach them. */
+.wd-row-acts{position:absolute;right:28px;top:50%;transform:translateY(-50%);display:flex;align-items:center;gap:1px;
+  padding-left:14px;border-radius:6px;opacity:0;pointer-events:none;transition:opacity .1s;
+  background:linear-gradient(90deg,transparent,var(--elevated) 14px)}
+.wd-file.active .wd-row-acts{background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--accent) 15%,var(--panel)) 14px)}
+.wd-file:hover .wd-row-acts,.wd-file.active .wd-row-acts,.wd-file:focus-within .wd-row-acts{opacity:1;pointer-events:auto}
+.wd-act-primary{margin-left:auto;font-weight:700}
+.wd-empty{padding:18px 14px;font-size:12px;line-height:1.5}
 .wd-file .st{width:14px;text-align:center;font-family:var(--mono);font-weight:700;font-size:11px;flex:none}
 .wd-file .st[data-status="M"]{color:var(--warning)}
 .wd-file .st[data-status="A"]{color:var(--success)}
@@ -1653,8 +1806,9 @@ body.diff-only .modal-foot{display:none}
    .scrim at 300 and the cmdk/dev-badge at 500), so an error or result Tama
    surfaces while a full-screen scrim covers her nook (bottom of the sidebar)
    is still visible. Shown only while a scrim is actually up (see _topToast).
-   aria-hidden: the nook itself is an aria-live region, so this visual mirror
-   must not double-announce to screen readers. */
+   role=status: while a scrim is up the nook is hidden from assistive tech
+   behind the aria-modal dialog, so this is the live region that speaks; the
+   nook goes aria-live=off meanwhile so nothing is said twice (#139). */
 .top-toast{position:fixed;top:14px;right:16px;z-index:600;max-width:340px;
   padding:10px 14px;border-radius:10px;background:var(--panel);border:1px solid var(--border);
   border-left:3px solid var(--muted);box-shadow:var(--shadow);color:var(--text);
@@ -1861,6 +2015,10 @@ body.diff-only .modal-foot{display:none}
 .cf-edit-textarea{width:100%;min-height:64px;resize:vertical;font-family:var(--mono);font-size:11px;line-height:1.5;
   padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:var(--r-control);color:var(--text)}
 .cf-edit-textarea:focus{outline:none;border-color:var(--accent)}
+/* LLM Resolver: the model's one-line explanation under a suggested hunk. */
+.cf-ai-note{display:flex;align-items:flex-start;gap:8px;margin-top:4px;font-size:11px;line-height:1.45}
+.cf-ai-note .mut{flex:1}
+.cf-ai-note .btn{padding:2px 8px;font-size:11px;flex:none}
 /* font-family explicit (not inherited from .perf's monospace, which fits
    the fps/ms debug readout next to it but reads as leftover code/debug
    chrome for an ordinary user-facing setting label like this one). */
@@ -1980,11 +2138,38 @@ body.diff-only .modal-foot{display:none}
 .cmdk-row .ttl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cmdk-row .sub{margin-top:1px;font-size:11px;color:var(--muted);font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cmdk-row .sha{flex:none;font-family:var(--mono);font-size:11px;color:var(--muted)}
+.cmdk-row .cmdk-kbd{flex:none;font-family:var(--mono);font-size:11px;font-weight:600;letter-spacing:.25px;
+  padding:2px 7px;border-radius:5px;white-space:nowrap;
+  color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--bg));
+  border:1px solid color-mix(in srgb,var(--accent) 38%,var(--border));
+  box-shadow:0 1px 0 color-mix(in srgb,var(--accent) 22%,var(--border))}
+.cmdk-row.on .cmdk-kbd{color:var(--text);background:color-mix(in srgb,var(--accent) 28%,var(--bg));
+  border-color:color-mix(in srgb,var(--accent) 65%,var(--border))}
 .cmdk-row mark{background:color-mix(in srgb,var(--accent) 32%,transparent);color:inherit;border-radius:2px;padding:0 1px}
 .cmdk-empty{padding:28px 14px;text-align:center;color:var(--muted);font-size:12px}
 .cmdk-foot{display:flex;align-items:center;gap:14px;padding:8px 14px;background:var(--elevated);border-top:1px solid var(--border);color:var(--muted);font-size:11px}
 .cmdk-foot kbd{font-family:var(--mono);font-size:10px;padding:1px 5px;border-radius:4px;background:var(--bg);border:1px solid var(--border);margin-right:2px}
 .cmdk-foot .sp{margin-left:auto}
+/* Quick Project Switcher (⌘P / Ctrl+P) — extends .cmdk chrome */
+.ps-row .kind.ps-open{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 48%,var(--border));background:color-mix(in srgb,var(--ok) 9%,transparent)}
+.ps-row .kind.ps-repo{color:var(--muted);border-color:var(--border)}
+.ps-ttl{display:flex;align-items:center;gap:6px;min-width:0}
+.ps-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.ps-branch{flex:none;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;
+  padding:1px 6px;border-radius:var(--r-chip);color:var(--accent);
+  background:color-mix(in srgb,var(--accent) 11%,var(--bg));border:1px solid color-mix(in srgb,var(--accent) 30%,var(--border))}
+.ps-ab{flex:none;font-size:10px;color:var(--muted)}
+.ps-dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--warning)}
+.ps-conflict{flex:none;font-size:11px;color:var(--danger)}
+.ps-active-badge{flex:none;font-family:var(--mono);font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.3px;
+  padding:2px 7px;border-radius:var(--r-chip);color:var(--ok);
+  background:color-mix(in srgb,var(--ok) 12%,var(--bg));border:1px solid color-mix(in srgb,var(--ok) 40%,var(--border))}
+.ps-foot{flex-wrap:wrap;gap:10px}
+.ps-foot-acts{display:flex;align-items:center;gap:6px}
+.ps-foot-btn{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:var(--r-control);
+  border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:11px;font-family:var(--ui);cursor:pointer;
+  transition:border-color .1s,background-color .1s}
+.ps-foot-btn:hover{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--bg))}
 
 /* ============================== INTERACTIVE REBASE PLANNER (M6) ==============================
    RebasePlan.svelte's drag-to-reorder todo-list editor for `git rebase -i`.
@@ -2271,6 +2456,8 @@ body.diff-only .modal-foot{display:none}
 
 <div class="app" id="app">
 
+  <nav class="repotabs" id="repoTabsMount" aria-label="Repositories"></nav>
+
   <!-- ============================ TOP BAR ============================ -->
   <header class="topbar">
     <!-- .tb-left/.tb-right share the SAME flex:1 so the search bar between
@@ -2347,6 +2534,10 @@ body.diff-only .modal-foot{display:none}
            branch-pill cluster on the left (repo IDENTITY) — grouped with
            Undo/theme (also actions) per direct feedback that this is the
            clearer split, not "everything about the current repo together". -->
+      <!-- Running-jobs chip (src/islands/jobs): empty while idle.
+           display:contents so the empty mount is not a flex item, and so
+           costs no .tb-right gap at the minimum window width. -->
+      <span id="jobsMount" style="display:contents"></span>
       <div class="sync-actions">
         <button class="tb-btn" id="fetchBtn" data-i18n-title="topbar.fetch_tip" title="Fetch — update remote-tracking refs">
           <svg class="tb-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13 2.6v3h-3"/></svg>
@@ -2362,6 +2553,9 @@ body.diff-only .modal-foot{display:none}
         <button class="tb-btn" id="pushBtn" data-i18n-title="topbar.push_tip" title="Push">
           <svg class="tb-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 12.8V5.5"/><path d="M4.8 7.8 8 4.6l3.2 3.2"/><path d="M3.2 13h9.6"/></svg>
           <span data-i18n="topbar.push">Push</span>
+        </button>
+        <button class="tb-btn tb-caret" id="pushMenuBtn" data-i18n-title="topbar.push_to_tip" data-i18n-aria="topbar.push_to_aria" title="Push to another remote or branch…" aria-label="Push to another remote or branch" aria-haspopup="menu">
+          <svg class="tb-ic" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
         </button>
       </div>
       <!-- Manual refresh: forces the same full resync the live file-watcher
@@ -2505,7 +2699,7 @@ body.diff-only .modal-foot{display:none}
 </div>
 <!-- Tama's top-of-everything message toast — surfaces errors/results when a
      modal is covering her nook (see .top-toast CSS + main.ts's _topToast). -->
-<div class="top-toast" id="topToast" aria-hidden="true"></div>
+<div class="top-toast" id="topToast" role="status" aria-live="polite"></div>
 <!-- Full branch/tag name shown when hovering a (possibly truncated) ref label in
      the graph — the left column's cell in column layout, a chip or its "+N"
      pill inline — driven from legacy/main.ts's pointermove. -->

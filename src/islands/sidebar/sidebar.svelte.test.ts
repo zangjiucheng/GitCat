@@ -14,6 +14,7 @@ vi.mock("../../legacy/bridge", () => ({
   // outright whenever a real repo is loaded) — default false so every test that
   // isn't about it keeps falling through to the message-selection ladder.
   goToRefLabel: vi.fn(() => false),
+  collapseAllFolds: vi.fn(),
   get graphStreamComplete() {
     return mockStreamComplete;
   },
@@ -51,6 +52,7 @@ vi.mock("../../ipc/bindings", () => ({
     deleteTag: vi.fn(),
     pushTag: vi.fn(),
     pushBranch: vi.fn(),
+    deleteRemoteBranch: vi.fn(),
     stashSave: vi.fn(),
     stashList: vi.fn(),
     stashApply: vi.fn(),
@@ -65,6 +67,9 @@ vi.mock("../../ipc/bindings", () => ({
     getVisibleBranches: vi.fn(),
     setVisibleBranches: vi.fn(),
     branchMergeStatus: vi.fn(),
+    getPinned: vi.fn(),
+    setPinned: vi.fn(),
+    setFocusPinned: vi.fn(),
   },
 }));
 
@@ -78,10 +83,18 @@ vi.mock("../resolver/resolver.svelte.ts", () => ({
   },
 }));
 
+vi.mock("../rangesummary/rangesummary.svelte.ts", () => ({
+  rangeSummaryCtrl: { openAt: vi.fn(async () => {}) },
+}));
+
 import * as bridge from "../../legacy/bridge";
 import { commands } from "../../ipc/bindings";
+import { t } from "@/i18n/i18n.svelte.ts";
 import { resolver } from "../resolver/resolver.svelte.ts";
+import { rangeSummaryCtrl } from "../rangesummary/rangesummary.svelte.ts";
+import { addExpanded, clearExpanded, expandedFor } from "@/legacy/folds";
 import {
+  pinnedRows,
   sidebarCtrl,
   submoduleAction,
   submoduleNeedsForceConfirm,
@@ -132,6 +145,10 @@ function resetAll() {
   sidebarCtrl.newSubmoduleUrl = "";
   sidebarCtrl.newSubmodulePath = "";
   sidebarCtrl.newSubmoduleBranch = "";
+  sidebarCtrl.pinned = [];
+  sidebarCtrl.focusPinned = false;
+  sidebarCtrl.expandedCount = 0;
+  clearExpanded("/repo");
   mockInTauri = false;
   mockStreamComplete = true;
   mockGraphIncomplete = false;
@@ -152,6 +169,10 @@ function resetAll() {
   // skips the graph reload when it failed, so without a default every test that
   // changes visibility would take the failure path instead.
   vi.mocked(commands.setVisibleBranches).mockResolvedValue(ok(null));
+  // Default: nothing pinned, focus off, and every pin/focus write succeeds.
+  vi.mocked(commands.getPinned).mockResolvedValue(ok({ refs: [], focus: false }));
+  vi.mocked(commands.setPinned).mockResolvedValue(ok(null));
+  vi.mocked(commands.setFocusPinned).mockResolvedValue(ok(null));
 }
 
 beforeEach(() => {
@@ -1050,7 +1071,7 @@ describe("initAndUpdateSubmodule (per-row 'Init + update', not-initialized rows)
 
   it("real mode: calls submodule_update with init:true, recursive:false and refreshes on success", async () => {
     mockInTauri = true;
-    vi.mocked(commands.submoduleUpdate).mockResolvedValueOnce({ ok: true, message: "initialized", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.submoduleUpdate).mockResolvedValueOnce({ ok: true, message: "initialized", backupRef: null, conflictingFiles: [], cancelled: false });
     vi.mocked(commands.submoduleStatus).mockResolvedValueOnce(
       ok([{ name: "docs/theme", path: "docs/theme", absolutePath: "/repo/docs/theme", url: "https://example.com/theme.git", status: "clean", headSha: "a", workdirSha: "a" }]),
     );
@@ -1063,7 +1084,7 @@ describe("initAndUpdateSubmodule (per-row 'Init + update', not-initialized rows)
 
   it("real mode: a refusal surfaces via tama.warn and does not refresh (not a silent no-op)", async () => {
     mockInTauri = true;
-    vi.mocked(commands.submoduleUpdate).mockResolvedValueOnce({ ok: false, message: "submodule has local changes, update refused", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.submoduleUpdate).mockResolvedValueOnce({ ok: false, message: "submodule has local changes, update refused", backupRef: null, conflictingFiles: [], cancelled: false });
     await sidebarCtrl.initAndUpdateSubmodule("docs/theme");
     expect(bridge.tama.warn).toHaveBeenCalledWith(expect.stringContaining("update refused"));
     expect(commands.submoduleStatus).not.toHaveBeenCalled();
@@ -1078,13 +1099,13 @@ describe("initAndUpdateSubmodule (per-row 'Init + update', not-initialized rows)
 
   it("scopes busy/busyTarget to just the acted-on row (not the whole Submodules section) while in flight", async () => {
     mockInTauri = true;
-    let resolveFn!: (v: { ok: boolean; message: string; backupRef: string | null; conflictingFiles: string[] }) => void;
+    let resolveFn!: (v: { ok: boolean; message: string; backupRef: string | null; conflictingFiles: string[]; cancelled: boolean }) => void;
     vi.mocked(commands.submoduleUpdate).mockImplementationOnce(() => new Promise((resolve) => (resolveFn = resolve)));
     vi.mocked(commands.submoduleStatus).mockResolvedValueOnce(ok([]));
     const pending = sidebarCtrl.initAndUpdateSubmodule("docs/theme");
     expect(sidebarCtrl.busy).toBe(true);
     expect(sidebarCtrl.busyTarget).toBe("docs/theme");
-    resolveFn({ ok: true, message: "initialized", backupRef: null, conflictingFiles: [] });
+    resolveFn({ ok: true, message: "initialized", backupRef: null, conflictingFiles: [], cancelled: false });
     await pending;
     expect(sidebarCtrl.busy).toBe(false);
     expect(sidebarCtrl.busyTarget).toBeNull();
@@ -1101,7 +1122,7 @@ describe("updateSubmodule (per-row 'Update', out-of-date rows)", () => {
 
   it("real mode: calls submodule_update with init:false (already registered+cloned) and refreshes on success", async () => {
     mockInTauri = true;
-    vi.mocked(commands.submoduleUpdate).mockResolvedValueOnce({ ok: true, message: "updated", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.submoduleUpdate).mockResolvedValueOnce({ ok: true, message: "updated", backupRef: null, conflictingFiles: [], cancelled: false });
     vi.mocked(commands.submoduleStatus).mockResolvedValueOnce(
       ok([{ name: "third_party/tool", path: "third_party/tool", absolutePath: "/repo/third_party/tool", url: null, status: "clean", headSha: "a", workdirSha: "a" }]),
     );
@@ -1113,7 +1134,7 @@ describe("updateSubmodule (per-row 'Update', out-of-date rows)", () => {
 
   it("real mode: a refusal (dirty submodule) surfaces via tama.warn and does not refresh", async () => {
     mockInTauri = true;
-    vi.mocked(commands.submoduleUpdate).mockResolvedValueOnce({ ok: false, message: "submodule has local changes, update refused", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.submoduleUpdate).mockResolvedValueOnce({ ok: false, message: "submodule has local changes, update refused", backupRef: null, conflictingFiles: [], cancelled: false });
     await sidebarCtrl.updateSubmodule("third_party/tool");
     expect(bridge.tama.warn).toHaveBeenCalledWith(expect.stringContaining("update refused"));
     expect(commands.submoduleStatus).not.toHaveBeenCalled();
@@ -1138,7 +1159,7 @@ describe("updateAllSubmodules (bulk 'Update all')", () => {
 
   it("real mode: calls submodule_update with submodulePath:null and init:true, passing the recursive flag through", async () => {
     mockInTauri = true;
-    vi.mocked(commands.submoduleUpdate).mockResolvedValueOnce({ ok: true, message: "updated", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.submoduleUpdate).mockResolvedValueOnce({ ok: true, message: "updated", backupRef: null, conflictingFiles: [], cancelled: false });
     vi.mocked(commands.submoduleStatus).mockResolvedValueOnce(ok([]));
     await sidebarCtrl.updateAllSubmodules(true);
     expect(commands.submoduleUpdate).toHaveBeenCalledWith("/repo", null, true, true);
@@ -1146,7 +1167,7 @@ describe("updateAllSubmodules (bulk 'Update all')", () => {
 
   it("real mode: recursive:false is passed through unchanged when the toggle is off", async () => {
     mockInTauri = true;
-    vi.mocked(commands.submoduleUpdate).mockResolvedValueOnce({ ok: true, message: "updated", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.submoduleUpdate).mockResolvedValueOnce({ ok: true, message: "updated", backupRef: null, conflictingFiles: [], cancelled: false });
     vi.mocked(commands.submoduleStatus).mockResolvedValueOnce(ok([]));
     await sidebarCtrl.updateAllSubmodules(false);
     expect(commands.submoduleUpdate).toHaveBeenCalledWith("/repo", null, false, true);
@@ -1154,7 +1175,7 @@ describe("updateAllSubmodules (bulk 'Update all')", () => {
 
   it("real mode: a refusal surfaces via tama.warn and does not refresh", async () => {
     mockInTauri = true;
-    vi.mocked(commands.submoduleUpdate).mockResolvedValueOnce({ ok: false, message: "submodule has local changes, update refused", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.submoduleUpdate).mockResolvedValueOnce({ ok: false, message: "submodule has local changes, update refused", backupRef: null, conflictingFiles: [], cancelled: false });
     await sidebarCtrl.updateAllSubmodules(false);
     expect(bridge.tama.warn).toHaveBeenCalledWith(expect.stringContaining("update refused"));
     expect(commands.submoduleStatus).not.toHaveBeenCalled();
@@ -1169,13 +1190,13 @@ describe("updateAllSubmodules (bulk 'Update all')", () => {
 
   it("uses the SUBMODULES_ALL sentinel as busyTarget while in flight (distinct from any row's path)", async () => {
     mockInTauri = true;
-    let resolveFn!: (v: { ok: boolean; message: string; backupRef: string | null; conflictingFiles: string[] }) => void;
+    let resolveFn!: (v: { ok: boolean; message: string; backupRef: string | null; conflictingFiles: string[]; cancelled: boolean }) => void;
     vi.mocked(commands.submoduleUpdate).mockImplementationOnce(() => new Promise((resolve) => (resolveFn = resolve)));
     vi.mocked(commands.submoduleStatus).mockResolvedValueOnce(ok([]));
     const pending = sidebarCtrl.updateAllSubmodules(false);
     expect(sidebarCtrl.busy).toBe(true);
     expect(sidebarCtrl.busyTarget).toBe(SUBMODULES_ALL);
-    resolveFn({ ok: true, message: "updated", backupRef: null, conflictingFiles: [] });
+    resolveFn({ ok: true, message: "updated", backupRef: null, conflictingFiles: [], cancelled: false });
     await pending;
     expect(sidebarCtrl.busyTarget).toBeNull();
   });
@@ -1191,7 +1212,7 @@ describe("syncSubmodule (per-row 'Sync', any status)", () => {
 
   it("real mode: calls submodule_sync with recursive:false and cheers on success", async () => {
     mockInTauri = true;
-    vi.mocked(commands.submoduleSync).mockResolvedValueOnce({ ok: true, message: "synced", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.submoduleSync).mockResolvedValueOnce({ ok: true, message: "synced", backupRef: null, conflictingFiles: [], cancelled: false });
     await sidebarCtrl.syncSubmodule("vendor/a");
     expect(commands.submoduleSync).toHaveBeenCalledWith("/repo", "vendor/a", false);
     expect(bridge.tama.set).toHaveBeenCalledWith("celebrate");
@@ -1199,7 +1220,7 @@ describe("syncSubmodule (per-row 'Sync', any status)", () => {
 
   it("real mode: a failure surfaces via tama.warn", async () => {
     mockInTauri = true;
-    vi.mocked(commands.submoduleSync).mockResolvedValueOnce({ ok: false, message: "no url found for submodule path", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.submoduleSync).mockResolvedValueOnce({ ok: false, message: "no url found for submodule path", backupRef: null, conflictingFiles: [], cancelled: false });
     await sidebarCtrl.syncSubmodule("vendor/a");
     expect(bridge.tama.warn).toHaveBeenCalledWith(expect.stringContaining("no url found"));
   });
@@ -1213,12 +1234,12 @@ describe("syncSubmodule (per-row 'Sync', any status)", () => {
 
   it("scopes busy/busyTarget to just the acted-on row (not the whole Submodules section) while in flight", async () => {
     mockInTauri = true;
-    let resolveFn!: (v: { ok: boolean; message: string; backupRef: string | null; conflictingFiles: string[] }) => void;
+    let resolveFn!: (v: { ok: boolean; message: string; backupRef: string | null; conflictingFiles: string[]; cancelled: boolean }) => void;
     vi.mocked(commands.submoduleSync).mockImplementationOnce(() => new Promise((resolve) => (resolveFn = resolve)));
     const pending = sidebarCtrl.syncSubmodule("vendor/a");
     expect(sidebarCtrl.busy).toBe(true);
     expect(sidebarCtrl.busyTarget).toBe("vendor/a");
-    resolveFn({ ok: true, message: "synced", backupRef: null, conflictingFiles: [] });
+    resolveFn({ ok: true, message: "synced", backupRef: null, conflictingFiles: [], cancelled: false });
     await pending;
     expect(sidebarCtrl.busy).toBe(false);
     expect(sidebarCtrl.busyTarget).toBeNull();
@@ -1235,21 +1256,21 @@ describe("syncAllSubmodules (bulk 'Sync all')", () => {
 
   it("real mode: calls submodule_sync with submodulePath:null, passing the recursive flag through", async () => {
     mockInTauri = true;
-    vi.mocked(commands.submoduleSync).mockResolvedValueOnce({ ok: true, message: "synced", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.submoduleSync).mockResolvedValueOnce({ ok: true, message: "synced", backupRef: null, conflictingFiles: [], cancelled: false });
     await sidebarCtrl.syncAllSubmodules(true);
     expect(commands.submoduleSync).toHaveBeenCalledWith("/repo", null, true);
   });
 
   it("real mode: recursive:false is passed through unchanged when the toggle is off", async () => {
     mockInTauri = true;
-    vi.mocked(commands.submoduleSync).mockResolvedValueOnce({ ok: true, message: "synced", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.submoduleSync).mockResolvedValueOnce({ ok: true, message: "synced", backupRef: null, conflictingFiles: [], cancelled: false });
     await sidebarCtrl.syncAllSubmodules(false);
     expect(commands.submoduleSync).toHaveBeenCalledWith("/repo", null, false);
   });
 
   it("real mode: a failure surfaces via tama.warn", async () => {
     mockInTauri = true;
-    vi.mocked(commands.submoduleSync).mockResolvedValueOnce({ ok: false, message: "no url found for submodule path", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.submoduleSync).mockResolvedValueOnce({ ok: false, message: "no url found for submodule path", backupRef: null, conflictingFiles: [], cancelled: false });
     await sidebarCtrl.syncAllSubmodules(false);
     expect(bridge.tama.warn).toHaveBeenCalledWith(expect.stringContaining("no url found"));
   });
@@ -1263,13 +1284,13 @@ describe("syncAllSubmodules (bulk 'Sync all')", () => {
 
   it("uses the SUBMODULES_SYNC_ALL sentinel as busyTarget while in flight (distinct from SUBMODULES_ALL and any row's path)", async () => {
     mockInTauri = true;
-    let resolveFn!: (v: { ok: boolean; message: string; backupRef: string | null; conflictingFiles: string[] }) => void;
+    let resolveFn!: (v: { ok: boolean; message: string; backupRef: string | null; conflictingFiles: string[]; cancelled: boolean }) => void;
     vi.mocked(commands.submoduleSync).mockImplementationOnce(() => new Promise((resolve) => (resolveFn = resolve)));
     const pending = sidebarCtrl.syncAllSubmodules(false);
     expect(sidebarCtrl.busy).toBe(true);
     expect(sidebarCtrl.busyTarget).toBe(SUBMODULES_SYNC_ALL);
     expect(sidebarCtrl.busyTarget).not.toBe(SUBMODULES_ALL);
-    resolveFn({ ok: true, message: "synced", backupRef: null, conflictingFiles: [] });
+    resolveFn({ ok: true, message: "synced", backupRef: null, conflictingFiles: [], cancelled: false });
     await pending;
     expect(sidebarCtrl.busyTarget).toBeNull();
   });
@@ -1285,7 +1306,7 @@ describe("checkout", () => {
 
   it("real mode: reloads the graph and cheers on success", async () => {
     mockInTauri = true;
-    vi.mocked(commands.checkout).mockResolvedValueOnce({ ok: true, message: "", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.checkout).mockResolvedValueOnce({ ok: true, message: "", backupRef: null, conflictingFiles: [], cancelled: false });
     await sidebarCtrl.checkout("feature");
     expect(bridge.reloadGraph).toHaveBeenCalledWith(true);
     expect(bridge.tama.set).toHaveBeenCalledWith("celebrate");
@@ -1293,7 +1314,7 @@ describe("checkout", () => {
 
   it("real mode: warns on failure without reloading", async () => {
     mockInTauri = true;
-    vi.mocked(commands.checkout).mockResolvedValueOnce({ ok: false, message: "dirty tree", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.checkout).mockResolvedValueOnce({ ok: false, message: "dirty tree", backupRef: null, conflictingFiles: [], cancelled: false });
     await sidebarCtrl.checkout("feature");
     expect(bridge.tama.warn).toHaveBeenCalledWith(expect.stringContaining("dirty tree"));
     expect(bridge.reloadGraph).not.toHaveBeenCalled();
@@ -1312,7 +1333,7 @@ describe("checkout", () => {
   // plain toast unchanged (regression-checked in its own test below).
   it("a dirty-tree collision opens the resolution chooser (not a toast), carrying the colliding files and position", async () => {
     mockInTauri = true;
-    vi.mocked(commands.checkout).mockResolvedValueOnce({ ok: false, message: "would be overwritten", backupRef: null, conflictingFiles: ["a.txt", "b.txt"] });
+    vi.mocked(commands.checkout).mockResolvedValueOnce({ ok: false, message: "would be overwritten", backupRef: null, conflictingFiles: ["a.txt", "b.txt"], cancelled: false });
     await sidebarCtrl.checkout("feature", { x: 10, y: 40 });
     expect(sidebarCtrl.dirtyCheckoutMenu).toEqual({ name: "feature", startPoint: null, files: ["a.txt", "b.txt"], x: 10, y: 40 });
     expect(bridge.tama.warn).not.toHaveBeenCalled();
@@ -1321,7 +1342,7 @@ describe("checkout", () => {
 
   it("a dirty-tree collision with no position given falls back to a default", async () => {
     mockInTauri = true;
-    vi.mocked(commands.checkout).mockResolvedValueOnce({ ok: false, message: "would be overwritten", backupRef: null, conflictingFiles: ["a.txt"] });
+    vi.mocked(commands.checkout).mockResolvedValueOnce({ ok: false, message: "would be overwritten", backupRef: null, conflictingFiles: ["a.txt"], cancelled: false });
     await sidebarCtrl.checkout("feature");
     expect(sidebarCtrl.dirtyCheckoutMenu).toEqual({ name: "feature", startPoint: null, files: ["a.txt"], x: 24, y: 80 });
   });
@@ -1330,7 +1351,7 @@ describe("checkout", () => {
   // OTHER kind of refusal) must stay completely unaffected by this feature.
   it("a failure with no conflictingFiles still just toasts the plain error, unaffected by this feature", async () => {
     mockInTauri = true;
-    vi.mocked(commands.checkout).mockResolvedValueOnce({ ok: false, message: "not a valid branch name", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.checkout).mockResolvedValueOnce({ ok: false, message: "not a valid branch name", backupRef: null, conflictingFiles: [], cancelled: false });
     await sidebarCtrl.checkout("feature");
     expect(bridge.tama.warn).toHaveBeenCalledWith(expect.stringContaining("not a valid branch name"));
     expect(sidebarCtrl.dirtyCheckoutMenu).toBeNull();
@@ -1340,7 +1361,7 @@ describe("checkout", () => {
 describe("checkoutRemote", () => {
   it("with no matching local branch: creates one tracking the remote ref", async () => {
     mockInTauri = true;
-    vi.mocked(commands.createBranch).mockResolvedValueOnce({ ok: true, message: "", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.createBranch).mockResolvedValueOnce({ ok: true, message: "", backupRef: null, conflictingFiles: [], cancelled: false });
     await sidebarCtrl.checkoutRemote("origin/feature-x");
     expect(commands.createBranch).toHaveBeenCalledWith("/repo", "feature-x", "origin/feature-x", true);
     expect(commands.checkout).not.toHaveBeenCalled();
@@ -1350,7 +1371,7 @@ describe("checkoutRemote", () => {
   it("with an existing local branch of the same short name: switches to it instead of creating a duplicate", async () => {
     mockInTauri = true;
     sidebarCtrl.locals = [{ name: "feature-x", sha: "a1", ahead: null, behind: null, upstream: null, lastCommitTime: NOW }];
-    vi.mocked(commands.checkout).mockResolvedValueOnce({ ok: true, message: "", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.checkout).mockResolvedValueOnce({ ok: true, message: "", backupRef: null, conflictingFiles: [], cancelled: false });
     await sidebarCtrl.checkoutRemote("origin/feature-x");
     expect(commands.checkout).toHaveBeenCalledWith("/repo", "feature-x");
     expect(commands.createBranch).not.toHaveBeenCalled();
@@ -1377,7 +1398,7 @@ describe("checkoutRemote", () => {
   // switch to an already-existing local branch.
   it("a dirty-tree collision creating the new branch opens the chooser with startPoint = the remote ref", async () => {
     mockInTauri = true;
-    vi.mocked(commands.createBranch).mockResolvedValueOnce({ ok: false, message: "would be overwritten", backupRef: null, conflictingFiles: ["a.txt"] });
+    vi.mocked(commands.createBranch).mockResolvedValueOnce({ ok: false, message: "would be overwritten", backupRef: null, conflictingFiles: ["a.txt"], cancelled: false });
     await sidebarCtrl.checkoutRemote("origin/feature-x", { x: 5, y: 6 });
     expect(sidebarCtrl.dirtyCheckoutMenu).toEqual({ name: "feature-x", startPoint: "origin/feature-x", files: ["a.txt"], x: 5, y: 6 });
     expect(bridge.tama.warn).not.toHaveBeenCalled();
@@ -1386,7 +1407,7 @@ describe("checkoutRemote", () => {
   it("forwards the position through to checkout() when delegating to an existing local branch of the same short name", async () => {
     mockInTauri = true;
     sidebarCtrl.locals = [{ name: "feature-x", sha: "a1", ahead: null, behind: null, upstream: null, lastCommitTime: NOW }];
-    vi.mocked(commands.checkout).mockResolvedValueOnce({ ok: false, message: "would be overwritten", backupRef: null, conflictingFiles: ["a.txt"] });
+    vi.mocked(commands.checkout).mockResolvedValueOnce({ ok: false, message: "would be overwritten", backupRef: null, conflictingFiles: ["a.txt"], cancelled: false });
     await sidebarCtrl.checkoutRemote("origin/feature-x", { x: 5, y: 6 });
     expect(sidebarCtrl.dirtyCheckoutMenu).toEqual({ name: "feature-x", startPoint: null, files: ["a.txt"], x: 5, y: 6 });
   });
@@ -1521,8 +1542,8 @@ describe("stashSwitchReapply / stashSwitchLeaveStashed (#34 modes 1 & 2)", () =>
 
   it("stashSwitchLeaveStashed: stashes everything (incl. untracked), switches, and never reapplies", async () => {
     mockInTauri = true;
-    vi.mocked(commands.stashSave).mockResolvedValueOnce({ ok: true, message: "stashed", backupRef: null, conflictedFiles: [], backupPatch: null, droppedStashRef: null });
-    vi.mocked(commands.checkout).mockResolvedValueOnce({ ok: true, message: "", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.stashSave).mockResolvedValueOnce({ ok: true, message: "stashed", backupRef: null, conflictedFiles: [], backupPatch: null, droppedStashRef: null, cancelled: false });
+    vi.mocked(commands.checkout).mockResolvedValueOnce({ ok: true, message: "", backupRef: null, conflictingFiles: [], cancelled: false });
     await sidebarCtrl.stashSwitchLeaveStashed("feature", null);
     expect(commands.stashSave).toHaveBeenCalledWith("/repo", expect.stringContaining("feature"), true);
     expect(commands.checkout).toHaveBeenCalledWith("/repo", "feature");
@@ -1534,8 +1555,8 @@ describe("stashSwitchReapply / stashSwitchLeaveStashed (#34 modes 1 & 2)", () =>
 
   it("with a startPoint, switches via create_branch (not plain checkout) — the checkoutRemote 'new branch' shape", async () => {
     mockInTauri = true;
-    vi.mocked(commands.stashSave).mockResolvedValueOnce({ ok: true, message: "stashed", backupRef: null, conflictedFiles: [], backupPatch: null, droppedStashRef: null });
-    vi.mocked(commands.createBranch).mockResolvedValueOnce({ ok: true, message: "", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.stashSave).mockResolvedValueOnce({ ok: true, message: "stashed", backupRef: null, conflictedFiles: [], backupPatch: null, droppedStashRef: null, cancelled: false });
+    vi.mocked(commands.createBranch).mockResolvedValueOnce({ ok: true, message: "", backupRef: null, conflictingFiles: [], cancelled: false });
     await sidebarCtrl.stashSwitchLeaveStashed("feature-x", "origin/feature-x");
     expect(commands.createBranch).toHaveBeenCalledWith("/repo", "feature-x", "origin/feature-x", true);
     expect(commands.checkout).not.toHaveBeenCalled();
@@ -1543,10 +1564,10 @@ describe("stashSwitchReapply / stashSwitchLeaveStashed (#34 modes 1 & 2)", () =>
 
   it("stashSwitchReapply: pops stash@{0} back after a clean switch, using the freshly-stashed entry's own sha", async () => {
     mockInTauri = true;
-    vi.mocked(commands.stashSave).mockResolvedValueOnce({ ok: true, message: "stashed", backupRef: null, conflictedFiles: [], backupPatch: null, droppedStashRef: null });
-    vi.mocked(commands.checkout).mockResolvedValueOnce({ ok: true, message: "", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.stashSave).mockResolvedValueOnce({ ok: true, message: "stashed", backupRef: null, conflictedFiles: [], backupPatch: null, droppedStashRef: null, cancelled: false });
+    vi.mocked(commands.checkout).mockResolvedValueOnce({ ok: true, message: "", backupRef: null, conflictingFiles: [], cancelled: false });
     vi.mocked(commands.stashList).mockResolvedValueOnce(ok([{ index: 0, sha: "abc1234", branch: null, message: "auto" }]));
-    vi.mocked(commands.stashPop).mockResolvedValueOnce({ ok: true, message: "popped", conflictedFiles: [], backupRef: null, backupPatch: null, droppedStashRef: null });
+    vi.mocked(commands.stashPop).mockResolvedValueOnce({ ok: true, message: "popped", conflictedFiles: [], backupRef: null, backupPatch: null, droppedStashRef: null, cancelled: false });
     await sidebarCtrl.stashSwitchReapply("feature", null);
     expect(commands.stashPop).toHaveBeenCalledWith("/repo", 0, "abc1234");
     expect(bridge.tama.set).toHaveBeenCalledWith("celebrate");
@@ -1554,10 +1575,10 @@ describe("stashSwitchReapply / stashSwitchLeaveStashed (#34 modes 1 & 2)", () =>
 
   it("stashSwitchReapply: a reapply conflict opens the SAME shared Resolver a stash-pop conflict already uses, not a new flow", async () => {
     mockInTauri = true;
-    vi.mocked(commands.stashSave).mockResolvedValueOnce({ ok: true, message: "stashed", backupRef: null, conflictedFiles: [], backupPatch: null, droppedStashRef: null });
-    vi.mocked(commands.checkout).mockResolvedValueOnce({ ok: true, message: "", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.stashSave).mockResolvedValueOnce({ ok: true, message: "stashed", backupRef: null, conflictedFiles: [], backupPatch: null, droppedStashRef: null, cancelled: false });
+    vi.mocked(commands.checkout).mockResolvedValueOnce({ ok: true, message: "", backupRef: null, conflictingFiles: [], cancelled: false });
     vi.mocked(commands.stashList).mockResolvedValueOnce(ok([{ index: 0, sha: "abc1234", branch: null, message: "auto" }]));
-    const conflictRes = { ok: false, message: "conflict", conflictedFiles: ["a.txt"], backupRef: "refs/gitgui/backup/1", backupPatch: null, droppedStashRef: null };
+    const conflictRes = { ok: false, message: "conflict", conflictedFiles: ["a.txt"], backupRef: "refs/gitgui/backup/1", backupPatch: null, droppedStashRef: null, cancelled: false };
     vi.mocked(commands.stashPop).mockResolvedValueOnce(conflictRes);
     await sidebarCtrl.stashSwitchReapply("feature", null);
     expect(resolver.openStashConflict).toHaveBeenCalledWith("/repo", conflictRes);
@@ -1566,7 +1587,7 @@ describe("stashSwitchReapply / stashSwitchLeaveStashed (#34 modes 1 & 2)", () =>
 
   it("aborts without switching if stash_save itself fails", async () => {
     mockInTauri = true;
-    vi.mocked(commands.stashSave).mockResolvedValueOnce({ ok: false, message: "nothing to stash", backupRef: null, conflictedFiles: [], backupPatch: null, droppedStashRef: null });
+    vi.mocked(commands.stashSave).mockResolvedValueOnce({ ok: false, message: "nothing to stash", backupRef: null, conflictedFiles: [], backupPatch: null, droppedStashRef: null, cancelled: false });
     await sidebarCtrl.stashSwitchReapply("feature", null);
     expect(commands.checkout).not.toHaveBeenCalled();
     expect(commands.createBranch).not.toHaveBeenCalled();
@@ -1575,8 +1596,8 @@ describe("stashSwitchReapply / stashSwitchLeaveStashed (#34 modes 1 & 2)", () =>
 
   it("if the switch fails after a successful stash, warns that the changes are safely stashed and never attempts to reapply", async () => {
     mockInTauri = true;
-    vi.mocked(commands.stashSave).mockResolvedValueOnce({ ok: true, message: "stashed", backupRef: null, conflictedFiles: [], backupPatch: null, droppedStashRef: null });
-    vi.mocked(commands.checkout).mockResolvedValueOnce({ ok: false, message: "not a valid branch name", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.stashSave).mockResolvedValueOnce({ ok: true, message: "stashed", backupRef: null, conflictedFiles: [], backupPatch: null, droppedStashRef: null, cancelled: false });
+    vi.mocked(commands.checkout).mockResolvedValueOnce({ ok: false, message: "not a valid branch name", backupRef: null, conflictingFiles: [], cancelled: false });
     await sidebarCtrl.stashSwitchReapply("bad name", null);
     expect(commands.stashPop).not.toHaveBeenCalled();
     expect(commands.stashApply).not.toHaveBeenCalled();
@@ -1595,7 +1616,7 @@ describe("forceDiscardCheckout (#34 mode 3 — armDanger-gated, never fires with
 
   it("onConfirm calls checkout_discard with the branch name + startPoint and reloads on success", async () => {
     mockInTauri = true;
-    vi.mocked(commands.checkoutDiscard).mockResolvedValueOnce({ ok: true, message: "force-switched", backupRef: "refs/gitgui/backup/1", conflictingFiles: [] });
+    vi.mocked(commands.checkoutDiscard).mockResolvedValueOnce({ ok: true, message: "force-switched", backupRef: "refs/gitgui/backup/1", conflictingFiles: [], cancelled: false });
     sidebarCtrl.forceDiscardCheckout("feature-x", "origin/feature-x", 2);
     const ctx = vi.mocked(bridge.armDanger).mock.calls[0][0] as any;
     await ctx.onConfirm();
@@ -1606,7 +1627,7 @@ describe("forceDiscardCheckout (#34 mode 3 — armDanger-gated, never fires with
 
   it("onConfirm warns and does not reload on failure", async () => {
     mockInTauri = true;
-    vi.mocked(commands.checkoutDiscard).mockResolvedValueOnce({ ok: false, message: "bad ref", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.checkoutDiscard).mockResolvedValueOnce({ ok: false, message: "bad ref", backupRef: null, conflictingFiles: [], cancelled: false });
     sidebarCtrl.forceDiscardCheckout("feature", null, 1);
     const ctx = vi.mocked(bridge.armDanger).mock.calls[0][0] as any;
     await ctx.onConfirm();
@@ -1635,7 +1656,7 @@ describe("newBranch", () => {
 
   it("real mode: creates the branch from HEAD (no from selected) and reloads on success", async () => {
     mockInTauri = true;
-    vi.mocked(commands.createBranch).mockResolvedValueOnce({ ok: true, message: "created", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.createBranch).mockResolvedValueOnce({ ok: true, message: "created", backupRef: null, conflictingFiles: [], cancelled: false });
     sidebarCtrl.startNewBranch();
     sidebarCtrl.newBranchInput = "feature/new";
     await sidebarCtrl.confirmNewBranch();
@@ -1646,7 +1667,7 @@ describe("newBranch", () => {
 
   it("real mode: passes the selected start point through as create_branch's start_point", async () => {
     mockInTauri = true;
-    vi.mocked(commands.createBranch).mockResolvedValueOnce({ ok: true, message: "created", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.createBranch).mockResolvedValueOnce({ ok: true, message: "created", backupRef: null, conflictingFiles: [], cancelled: false });
     sidebarCtrl.startNewBranch();
     sidebarCtrl.newBranchInput = "feature/new";
     sidebarCtrl.newBranchFrom = "origin/main";
@@ -1659,7 +1680,7 @@ describe("newBranch", () => {
     mockInTauri = true;
     sidebarCtrl.visibleLocal = ["main"];
     sidebarCtrl.visibleRemote = [];
-    vi.mocked(commands.createBranch).mockResolvedValueOnce({ ok: true, message: "created", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.createBranch).mockResolvedValueOnce({ ok: true, message: "created", backupRef: null, conflictingFiles: [], cancelled: false });
     sidebarCtrl.startNewBranch();
     sidebarCtrl.newBranchInput = "feature/new";
     await sidebarCtrl.confirmNewBranch();
@@ -1669,7 +1690,7 @@ describe("newBranch", () => {
 
   it("with no filter active, creating a branch never touches setVisibleBranches", async () => {
     mockInTauri = true;
-    vi.mocked(commands.createBranch).mockResolvedValueOnce({ ok: true, message: "created", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.createBranch).mockResolvedValueOnce({ ok: true, message: "created", backupRef: null, conflictingFiles: [], cancelled: false });
     sidebarCtrl.startNewBranch();
     sidebarCtrl.newBranchInput = "feature/new";
     await sidebarCtrl.confirmNewBranch();
@@ -1690,7 +1711,7 @@ describe("rename branch (openRenameMenu / confirmRenameMenu)", () => {
 
   it("real mode: renames from -> to and reloads on success", async () => {
     mockInTauri = true;
-    vi.mocked(commands.renameBranch).mockResolvedValueOnce({ ok: true, message: "renamed", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.renameBranch).mockResolvedValueOnce({ ok: true, message: "renamed", backupRef: null, conflictingFiles: [], cancelled: false });
     sidebarCtrl.openRenameMenu("old-name", 0, 0);
     sidebarCtrl.renameInput = "new-name";
     await sidebarCtrl.confirmRenameMenu();
@@ -1717,7 +1738,7 @@ describe("rename branch (openRenameMenu / confirmRenameMenu)", () => {
     mockInTauri = true;
     sidebarCtrl.visibleLocal = ["main", "old-name"];
     sidebarCtrl.visibleRemote = [];
-    vi.mocked(commands.renameBranch).mockResolvedValueOnce({ ok: true, message: "renamed", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.renameBranch).mockResolvedValueOnce({ ok: true, message: "renamed", backupRef: null, conflictingFiles: [], cancelled: false });
     sidebarCtrl.openRenameMenu("old-name", 0, 0);
     sidebarCtrl.renameInput = "new-name";
     await sidebarCtrl.confirmRenameMenu();
@@ -1727,7 +1748,7 @@ describe("rename branch (openRenameMenu / confirmRenameMenu)", () => {
 
   it("keeps the popover open on failure so it can be retried", async () => {
     mockInTauri = true;
-    vi.mocked(commands.renameBranch).mockResolvedValueOnce({ ok: false, message: "already exists", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.renameBranch).mockResolvedValueOnce({ ok: false, message: "already exists", backupRef: null, conflictingFiles: [], cancelled: false });
     sidebarCtrl.openRenameMenu("old-name", 0, 0);
     sidebarCtrl.renameInput = "taken";
     await sidebarCtrl.confirmRenameMenu();
@@ -1746,7 +1767,7 @@ describe("deleteBranch", () => {
 
   it("onConfirm calls delete_branch and reloads on success", async () => {
     mockInTauri = true;
-    vi.mocked(commands.deleteBranch).mockResolvedValueOnce({ ok: true, message: "deleted", backupRef: "refs/gitgui/deleted/x", conflictingFiles: [] });
+    vi.mocked(commands.deleteBranch).mockResolvedValueOnce({ ok: true, message: "deleted", backupRef: "refs/gitgui/deleted/x", conflictingFiles: [], cancelled: false });
     sidebarCtrl.deleteBranch("old-feature");
     const ctx = vi.mocked(bridge.armDanger).mock.calls[0][0] as any;
     await ctx.onConfirm();
@@ -1757,8 +1778,8 @@ describe("deleteBranch", () => {
   it("onConfirm retries with force when not-fully-merged and the user confirms", async () => {
     mockInTauri = true;
     vi.mocked(commands.deleteBranch)
-      .mockResolvedValueOnce({ ok: false, message: "branch is not fully merged", backupRef: null, conflictingFiles: [] })
-      .mockResolvedValueOnce({ ok: true, message: "force deleted", backupRef: null, conflictingFiles: [] });
+      .mockResolvedValueOnce({ ok: false, message: "branch is not fully merged", backupRef: null, conflictingFiles: [], cancelled: false })
+      .mockResolvedValueOnce({ ok: true, message: "force deleted", backupRef: null, conflictingFiles: [], cancelled: false });
     vi.spyOn(window, "confirm").mockReturnValueOnce(true);
     sidebarCtrl.deleteBranch("old-feature");
     const ctx = vi.mocked(bridge.armDanger).mock.calls[0][0] as any;
@@ -1768,13 +1789,58 @@ describe("deleteBranch", () => {
 
   it("onConfirm keeps the branch when the user declines the force-delete confirm", async () => {
     mockInTauri = true;
-    vi.mocked(commands.deleteBranch).mockResolvedValueOnce({ ok: false, message: "branch is not fully merged", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.deleteBranch).mockResolvedValueOnce({ ok: false, message: "branch is not fully merged", backupRef: null, conflictingFiles: [], cancelled: false });
     vi.spyOn(window, "confirm").mockReturnValueOnce(false);
     sidebarCtrl.deleteBranch("old-feature");
     const ctx = vi.mocked(bridge.armDanger).mock.calls[0][0] as any;
     await ctx.onConfirm();
     expect(commands.deleteBranch).toHaveBeenCalledTimes(1);
     expect(bridge.tama.warn).toHaveBeenCalledWith(expect.stringContaining("cancelled"));
+  });
+});
+
+describe("deleteRemoteBranch", () => {
+  it("arms the shared danger scrim with the remote branch name", () => {
+    sidebarCtrl.deleteRemoteBranch("origin", "feat/old");
+    expect(bridge.armDanger).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "origin/feat/old",
+        phrase: "origin/feat/old",
+        confirmLabel: "Delete remote branch",
+        onConfirm: expect.any(Function),
+      }),
+    );
+  });
+
+  it("onConfirm calls delete_remote_branch and reloads the graph on success", async () => {
+    mockInTauri = true;
+    vi.mocked(commands.deleteRemoteBranch).mockResolvedValueOnce({
+      ok: true,
+      message: "Deleted origin/feat/old.",
+      backupRef: null,
+      cancelled: false,
+    });
+    sidebarCtrl.deleteRemoteBranch("origin", "feat/old");
+    const ctx = vi.mocked(bridge.armDanger).mock.calls[0][0] as any;
+    await ctx.onConfirm();
+    expect(commands.deleteRemoteBranch).toHaveBeenCalledWith("/repo", "origin", "feat/old");
+    expect(bridge.reloadGraph).toHaveBeenCalledWith(true);
+    expect(bridge.tama.set).toHaveBeenCalledWith("celebrate");
+  });
+
+  it("onConfirm warns via Tama when remote deletion fails", async () => {
+    mockInTauri = true;
+    vi.mocked(commands.deleteRemoteBranch).mockResolvedValueOnce({
+      ok: false,
+      message: "remote rejected (protected branch)",
+      backupRef: null,
+      cancelled: false,
+    });
+    sidebarCtrl.deleteRemoteBranch("origin", "main");
+    const ctx = vi.mocked(bridge.armDanger).mock.calls[0][0] as any;
+    await ctx.onConfirm();
+    expect(bridge.reloadGraph).not.toHaveBeenCalled();
+    expect(bridge.tama.warn).toHaveBeenCalledWith("remote rejected (protected branch)");
   });
 });
 
@@ -1786,9 +1852,19 @@ describe("resetToUpstream", () => {
     );
   });
 
+  it("takes the dialog copy from the sidebar locale strings, with the checked-out variant for HEAD (#90)", () => {
+    sidebarCtrl.head = "feature";
+    sidebarCtrl.resetToUpstream("feature", "origin/feature");
+    const ctx = vi.mocked(bridge.armDanger).mock.calls[0][0] as any;
+    expect(ctx.title).toBe(t("sidebar.reset_title", { name: "feature", upstream: "origin/feature" }));
+    expect(ctx.lose).toBe(t("sidebar.reset_lose_head", { name: "feature", upstream: "origin/feature" }));
+    expect(ctx.lose).toContain("uncommitted working-tree changes");
+    expect(ctx.confirmLabel).toBe(t("sidebar.reset_confirm"));
+  });
+
   it("onConfirm calls reset_branch_to_upstream and reloads on success", async () => {
     mockInTauri = true;
-    vi.mocked(commands.resetBranchToUpstream).mockResolvedValueOnce({ ok: true, message: "reset", backupRef: "refs/gitgui/backup/x" });
+    vi.mocked(commands.resetBranchToUpstream).mockResolvedValueOnce({ ok: true, message: "reset", backupRef: "refs/gitgui/backup/x", cancelled: false });
     sidebarCtrl.resetToUpstream("feature", "origin/feature");
     const ctx = vi.mocked(bridge.armDanger).mock.calls[0][0] as any;
     await ctx.onConfirm();
@@ -1799,7 +1875,7 @@ describe("resetToUpstream", () => {
 
   it("onConfirm warns and does not reload when the backend refuses", async () => {
     mockInTauri = true;
-    vi.mocked(commands.resetBranchToUpstream).mockResolvedValueOnce({ ok: false, message: "feature has no configured upstream to reset to.", backupRef: null });
+    vi.mocked(commands.resetBranchToUpstream).mockResolvedValueOnce({ ok: false, message: "feature has no configured upstream to reset to.", backupRef: null, cancelled: false });
     sidebarCtrl.resetToUpstream("feature", "origin/feature");
     const ctx = vi.mocked(bridge.armDanger).mock.calls[0][0] as any;
     await ctx.onConfirm();
@@ -2016,7 +2092,7 @@ describe("newTag", () => {
 
   it("real mode: creates a lightweight tag at HEAD (no message, no from) and reloads on success", async () => {
     mockInTauri = true;
-    vi.mocked(commands.createTag).mockResolvedValueOnce({ ok: true, message: "created", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.createTag).mockResolvedValueOnce({ ok: true, message: "created", backupRef: null, conflictingFiles: [], cancelled: false });
     sidebarCtrl.startNewTag();
     sidebarCtrl.newTagName = "v1.0.0";
     await sidebarCtrl.confirmNewTag();
@@ -2027,7 +2103,7 @@ describe("newTag", () => {
 
   it("real mode: passes a non-empty message through as an annotated tag, and the selected target", async () => {
     mockInTauri = true;
-    vi.mocked(commands.createTag).mockResolvedValueOnce({ ok: true, message: "created", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.createTag).mockResolvedValueOnce({ ok: true, message: "created", backupRef: null, conflictingFiles: [], cancelled: false });
     sidebarCtrl.startNewTag();
     sidebarCtrl.newTagName = "v1.0.0";
     sidebarCtrl.newTagMessage = "release notes";
@@ -2039,7 +2115,7 @@ describe("newTag", () => {
 
   it("real mode: warns and does not reload on failure", async () => {
     mockInTauri = true;
-    vi.mocked(commands.createTag).mockResolvedValueOnce({ ok: false, message: "tag already exists", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.createTag).mockResolvedValueOnce({ ok: false, message: "tag already exists", backupRef: null, conflictingFiles: [], cancelled: false });
     sidebarCtrl.startNewTag();
     sidebarCtrl.newTagName = "v1.0.0";
     await sidebarCtrl.confirmNewTag();
@@ -2059,7 +2135,7 @@ describe("deleteTag", () => {
 
   it("onConfirm calls delete_tag and reloads on success", async () => {
     mockInTauri = true;
-    vi.mocked(commands.deleteTag).mockResolvedValueOnce({ ok: true, message: "deleted", backupRef: "refs/gitgui/deleted-tag/x", conflictingFiles: [] });
+    vi.mocked(commands.deleteTag).mockResolvedValueOnce({ ok: true, message: "deleted", backupRef: "refs/gitgui/deleted-tag/x", conflictingFiles: [], cancelled: false });
     sidebarCtrl.deleteTag("v1.0.0");
     const ctx = vi.mocked(bridge.armDanger).mock.calls[0][0] as any;
     await ctx.onConfirm();
@@ -2069,7 +2145,7 @@ describe("deleteTag", () => {
 
   it("onConfirm warns and does not reload on failure", async () => {
     mockInTauri = true;
-    vi.mocked(commands.deleteTag).mockResolvedValueOnce({ ok: false, message: "tag does not exist", backupRef: null, conflictingFiles: [] });
+    vi.mocked(commands.deleteTag).mockResolvedValueOnce({ ok: false, message: "tag does not exist", backupRef: null, conflictingFiles: [], cancelled: false });
     sidebarCtrl.deleteTag("v1.0.0");
     const ctx = vi.mocked(bridge.armDanger).mock.calls[0][0] as any;
     await ctx.onConfirm();
@@ -2088,7 +2164,7 @@ describe("pushTag", () => {
 
   it("real mode: pushes the tag to origin (default remote) and cheers on success", async () => {
     mockInTauri = true;
-    vi.mocked(commands.pushTag).mockResolvedValueOnce({ ok: true, message: "pushed", backupRef: null });
+    vi.mocked(commands.pushTag).mockResolvedValueOnce({ ok: true, message: "pushed", backupRef: null, cancelled: false });
     await sidebarCtrl.pushTag("v1.0.0");
     expect(commands.pushTag).toHaveBeenCalledWith("/repo", null, "v1.0.0");
     expect(bridge.tama.set).toHaveBeenCalledWith("celebrate");
@@ -2096,7 +2172,7 @@ describe("pushTag", () => {
 
   it("real mode: warns on failure", async () => {
     mockInTauri = true;
-    vi.mocked(commands.pushTag).mockResolvedValueOnce({ ok: false, message: "rejected", backupRef: null });
+    vi.mocked(commands.pushTag).mockResolvedValueOnce({ ok: false, message: "rejected", backupRef: null, cancelled: false });
     await sidebarCtrl.pushTag("v1.0.0");
     expect(bridge.tama.warn).toHaveBeenCalledWith(expect.stringContaining("rejected"));
   });
@@ -2120,7 +2196,7 @@ describe("pushBranch", () => {
 
   it("real mode: pushes the named branch (not necessarily current) and cheers on success", async () => {
     mockInTauri = true;
-    vi.mocked(commands.pushBranch).mockResolvedValueOnce({ ok: true, message: "pushed", backupRef: null });
+    vi.mocked(commands.pushBranch).mockResolvedValueOnce({ ok: true, message: "pushed", backupRef: null, cancelled: false });
     const ok = await sidebarCtrl.pushBranch("feature", null);
     expect(ok).toBe(true);
     expect(commands.pushBranch).toHaveBeenCalledWith("/repo", "feature", null, null);
@@ -2131,14 +2207,14 @@ describe("pushBranch", () => {
 
   it("real mode: passes a differently-named remote branch through", async () => {
     mockInTauri = true;
-    vi.mocked(commands.pushBranch).mockResolvedValueOnce({ ok: true, message: "pushed", backupRef: null });
+    vi.mocked(commands.pushBranch).mockResolvedValueOnce({ ok: true, message: "pushed", backupRef: null, cancelled: false });
     await sidebarCtrl.pushBranch("feature", "feature-review");
     expect(commands.pushBranch).toHaveBeenCalledWith("/repo", "feature", null, "feature-review");
   });
 
   it("real mode: warns and returns false on failure", async () => {
     mockInTauri = true;
-    vi.mocked(commands.pushBranch).mockResolvedValueOnce({ ok: false, message: "rejected", backupRef: null });
+    vi.mocked(commands.pushBranch).mockResolvedValueOnce({ ok: false, message: "rejected", backupRef: null, cancelled: false });
     const ok = await sidebarCtrl.pushBranch("feature", null);
     expect(ok).toBe(false);
     expect(bridge.tama.warn).toHaveBeenCalledWith(expect.stringContaining("rejected"));
@@ -2174,7 +2250,7 @@ describe("push-to popover (openPushMenu / confirmPushMenu / cancelPushMenu)", ()
 
   it("confirmPushMenu with an empty input pushes under the SAME name and closes on success", async () => {
     mockInTauri = true;
-    vi.mocked(commands.pushBranch).mockResolvedValueOnce({ ok: true, message: "pushed", backupRef: null });
+    vi.mocked(commands.pushBranch).mockResolvedValueOnce({ ok: true, message: "pushed", backupRef: null, cancelled: false });
     sidebarCtrl.openPushMenu("feature", 10, 20);
     await sidebarCtrl.confirmPushMenu();
     expect(commands.pushBranch).toHaveBeenCalledWith("/repo", "feature", null, null);
@@ -2183,7 +2259,7 @@ describe("push-to popover (openPushMenu / confirmPushMenu / cancelPushMenu)", ()
 
   it("confirmPushMenu with typed text pushes under that remote branch name", async () => {
     mockInTauri = true;
-    vi.mocked(commands.pushBranch).mockResolvedValueOnce({ ok: true, message: "pushed", backupRef: null });
+    vi.mocked(commands.pushBranch).mockResolvedValueOnce({ ok: true, message: "pushed", backupRef: null, cancelled: false });
     sidebarCtrl.openPushMenu("feature", 10, 20);
     sidebarCtrl.pushBranchInput = "  feature-review  ";
     await sidebarCtrl.confirmPushMenu();
@@ -2192,7 +2268,7 @@ describe("push-to popover (openPushMenu / confirmPushMenu / cancelPushMenu)", ()
 
   it("confirmPushMenu keeps the popover OPEN on failure so it can be retried", async () => {
     mockInTauri = true;
-    vi.mocked(commands.pushBranch).mockResolvedValueOnce({ ok: false, message: "rejected", backupRef: null });
+    vi.mocked(commands.pushBranch).mockResolvedValueOnce({ ok: false, message: "rejected", backupRef: null, cancelled: false });
     sidebarCtrl.openPushMenu("feature", 10, 20);
     sidebarCtrl.pushBranchInput = "feature-review";
     await sidebarCtrl.confirmPushMenu();
@@ -2200,10 +2276,43 @@ describe("push-to popover (openPushMenu / confirmPushMenu / cancelPushMenu)", ()
     expect(bridge.tama.warn).toHaveBeenCalledWith(expect.stringContaining("rejected"));
   });
 
+  it("confirmPushMenu passes the selected remote to commands.pushBranch", async () => {
+    mockInTauri = true;
+    sidebarCtrl.remotes = [
+      { name: "origin/main", sha: "aaa" },
+      { name: "gitea/main", sha: "bbb" },
+    ];
+    vi.mocked(commands.pushBranch).mockResolvedValueOnce({ ok: true, message: "pushed", backupRef: null, cancelled: false });
+    sidebarCtrl.openPushMenu("feature", 10, 20);
+    expect(sidebarCtrl.pushRemotes).toEqual(["gitea", "origin"]);
+    expect(sidebarCtrl.pushRemote).toBe("origin");
+    sidebarCtrl.pushRemote = "gitea";
+    sidebarCtrl.pushBranchInput = "release";
+    await sidebarCtrl.confirmPushMenu();
+    expect(commands.pushBranch).toHaveBeenCalledWith("/repo", "feature", "gitea", "release");
+    expect(sidebarCtrl.pushMenu).toBeNull();
+  });
+
   it("confirmPushMenu is a no-op with nothing open", async () => {
     sidebarCtrl.pushMenu = null;
     await sidebarCtrl.confirmPushMenu();
     expect(commands.pushBranch).not.toHaveBeenCalled();
+  });
+});
+
+describe("compareWithHead", () => {
+  it("compares HEAD with the fully qualified ref, labelled by name", () => {
+    sidebarCtrl.head = "main";
+    sidebarCtrl.compareWithHead("branch", "feat/x", 10, 20);
+    expect(rangeSummaryCtrl.openAt).toHaveBeenLastCalledWith("/repo", "HEAD", "refs/heads/feat/x", 10, 20, { a: "main", b: "feat/x" });
+    sidebarCtrl.compareWithHead("tag", "v1.0", 1, 2);
+    expect(rangeSummaryCtrl.openAt).toHaveBeenLastCalledWith("/repo", "HEAD", "refs/tags/v1.0", 1, 2, { a: "main", b: "v1.0" });
+  });
+
+  it("labels a detached HEAD as HEAD", () => {
+    sidebarCtrl.head = null;
+    sidebarCtrl.compareWithHead("tag", "v1.0", 0, 0);
+    expect(rangeSummaryCtrl.openAt).toHaveBeenLastCalledWith("/repo", "HEAD", "refs/tags/v1.0", 0, 0, { a: "HEAD", b: "v1.0" });
   });
 });
 
@@ -2847,5 +2956,211 @@ describe("jumpToRef (click a sidebar ref -> select its tip commit)", () => {
     sidebarCtrl.jumpToRef("local", "main", "a".repeat(40));
     expect(bridge.goToOid).toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("pinned branches + focus", () => {
+  it("refresh loads the pinned refs, the focus flag and the expanded-fold count", async () => {
+    mockInTauri = true;
+    vi.mocked(commands.listRefs).mockResolvedValueOnce(ok({ head: "main", locals: [], remotes: [], tags: [] }));
+    vi.mocked(commands.getPinned).mockResolvedValueOnce(ok({ refs: ["refs/heads/main"], focus: true }));
+    addExpanded("/repo", ["a1", "a2"]);
+    await sidebarCtrl.refresh("/repo");
+    expect(commands.getPinned).toHaveBeenCalledWith("/repo");
+    expect(sidebarCtrl.pinned).toEqual(["refs/heads/main"]);
+    expect(sidebarCtrl.focusPinned).toBe(true);
+    expect(sidebarCtrl.expandedCount).toBe(2);
+  });
+
+  it("a repo switch whose pin read fails never writes the old repo's pins into the new one", async () => {
+    mockInTauri = true;
+    vi.mocked(commands.listRefs).mockResolvedValue(ok({ head: "main", locals: [], remotes: [], tags: [] }));
+    vi.mocked(commands.getPinned).mockResolvedValueOnce(ok({ refs: ["refs/heads/old-only"], focus: true }));
+    await sidebarCtrl.refresh("/old");
+    expect(sidebarCtrl.pinned).toEqual(["refs/heads/old-only"]);
+
+    vi.mocked(commands.getPinned).mockResolvedValueOnce(err("registry unreadable"));
+    await sidebarCtrl.refresh("/repo");
+    expect(sidebarCtrl.pinned).toEqual([]);
+    expect(sidebarCtrl.focusPinned).toBe(false);
+
+    await sidebarCtrl.togglePin("refs/heads/new");
+    expect(commands.setPinned).toHaveBeenLastCalledWith("/repo", ["refs/heads/new"]);
+  });
+
+  it("a repo switch clears the old repo's pins before the new read lands", async () => {
+    mockInTauri = true;
+    vi.mocked(commands.listRefs).mockResolvedValue(ok({ head: "main", locals: [], remotes: [], tags: [] }));
+    vi.mocked(commands.getPinned).mockResolvedValueOnce(ok({ refs: ["refs/heads/old-only"], focus: true }));
+    await sidebarCtrl.refresh("/old");
+    let land!: (v: Awaited<ReturnType<typeof commands.getPinned>>) => void;
+    vi.mocked(commands.getPinned).mockReturnValueOnce(new Promise((r) => (land = r)));
+    const pending = sidebarCtrl.refresh("/repo");
+    expect(sidebarCtrl.pinned).toEqual([]);
+    expect(sidebarCtrl.focusPinned).toBe(false);
+    land(ok({ refs: ["refs/heads/main"], focus: false }));
+    await pending;
+    expect(sidebarCtrl.pinned).toEqual(["refs/heads/main"]);
+  });
+
+  it("a pin read that throws clears too", async () => {
+    mockInTauri = true;
+    vi.mocked(commands.listRefs).mockResolvedValue(ok({ head: "main", locals: [], remotes: [], tags: [] }));
+    vi.mocked(commands.getPinned).mockResolvedValueOnce(ok({ refs: ["refs/heads/old-only"], focus: true }));
+    await sidebarCtrl.refresh("/old");
+    vi.mocked(commands.getPinned).mockRejectedValueOnce(new Error("ipc down"));
+    await sidebarCtrl.refresh("/repo");
+    expect(sidebarCtrl.pinned).toEqual([]);
+    expect(sidebarCtrl.focusPinned).toBe(false);
+  });
+
+  it("a slow pin read for the previous repo can't land on the new one", async () => {
+    mockInTauri = true;
+    vi.mocked(commands.listRefs).mockResolvedValue(ok({ head: "main", locals: [], remotes: [], tags: [] }));
+    let landOld!: (v: Awaited<ReturnType<typeof commands.getPinned>>) => void;
+    vi.mocked(commands.getPinned).mockReturnValueOnce(new Promise((r) => (landOld = r)));
+    const old = sidebarCtrl.refresh("/old");
+    vi.mocked(commands.getPinned).mockResolvedValueOnce(ok({ refs: ["refs/heads/main"], focus: false }));
+    await sidebarCtrl.refresh("/repo");
+    landOld(ok({ refs: ["refs/heads/old-only"], focus: true }));
+    await old;
+    expect(sidebarCtrl.pinned).toEqual(["refs/heads/main"]);
+    expect(sidebarCtrl.focusPinned).toBe(false);
+  });
+
+  it("reset() forgets the pins, the focus flag and the expanded count", () => {
+    sidebarCtrl.pinned = ["refs/heads/main"];
+    sidebarCtrl.focusPinned = true;
+    sidebarCtrl.expandedCount = 4;
+    sidebarCtrl.reset();
+    expect(sidebarCtrl.pinned).toEqual([]);
+    expect(sidebarCtrl.focusPinned).toBe(false);
+    expect(sidebarCtrl.expandedCount).toBe(0);
+  });
+
+  it("togglePin adds then removes a ref, persisting full ref names via setPinned", async () => {
+    mockInTauri = true;
+    await sidebarCtrl.togglePin("refs/heads/feature");
+    expect(sidebarCtrl.pinned).toEqual(["refs/heads/feature"]);
+    expect(commands.setPinned).toHaveBeenLastCalledWith("/repo", ["refs/heads/feature"]);
+    expect(sidebarCtrl.isPinned("refs/heads/feature")).toBe(true);
+
+    await sidebarCtrl.togglePin("refs/remotes/origin/main");
+    expect(commands.setPinned).toHaveBeenLastCalledWith("/repo", ["refs/heads/feature", "refs/remotes/origin/main"]);
+
+    await sidebarCtrl.togglePin("refs/heads/feature");
+    expect(sidebarCtrl.pinned).toEqual(["refs/remotes/origin/main"]);
+    expect(commands.setPinned).toHaveBeenLastCalledWith("/repo", ["refs/remotes/origin/main"]);
+    expect(sidebarCtrl.isPinned("refs/heads/feature")).toBe(false);
+  });
+
+  it("togglePin outside focus leaves the graph alone; inside focus it reloads in full", async () => {
+    mockInTauri = true;
+    await sidebarCtrl.togglePin("refs/heads/feature");
+    expect(bridge.reloadGraph).not.toHaveBeenCalled();
+
+    sidebarCtrl.focusPinned = true;
+    await sidebarCtrl.togglePin("refs/heads/other");
+    expect(bridge.reloadGraph).toHaveBeenCalledWith(true, true);
+  });
+
+  it("a rejected setPinned keeps the old pins and warns with the backend's message", async () => {
+    mockInTauri = true;
+    sidebarCtrl.pinned = ["refs/heads/main"];
+    vi.mocked(commands.setPinned).mockResolvedValueOnce(err("i18n:err_repo.pin_not_a_branch\u001fref\u001frefs/tags/v1"));
+    await sidebarCtrl.togglePin("refs/tags/v1");
+    expect(sidebarCtrl.pinned).toEqual(["refs/heads/main"]);
+    expect(bridge.tama.warn).toHaveBeenCalledWith("Only branches can be pinned: refs/tags/v1");
+    expect(bridge.reloadGraph).not.toHaveBeenCalled();
+  });
+
+  it("setFocus(true) persists, then reloads in full — never touching branch visibility", async () => {
+    mockInTauri = true;
+    sidebarCtrl.pinned = ["refs/heads/main"];
+    const order: string[] = [];
+    vi.mocked(commands.setFocusPinned).mockImplementationOnce(async () => (order.push("persist"), ok(null)));
+    vi.mocked(bridge.reloadGraph).mockImplementationOnce(async () => void order.push("reload"));
+    await sidebarCtrl.setFocus(true);
+    expect(commands.setFocusPinned).toHaveBeenCalledWith("/repo", true);
+    expect(bridge.reloadGraph).toHaveBeenCalledWith(true, true);
+    expect(order).toEqual(["persist", "reload"]);
+    expect(sidebarCtrl.focusPinned).toBe(true);
+    expect(commands.setVisibleBranches).not.toHaveBeenCalled();
+  });
+
+  it("leaving focus clears this repo's expanded folds", async () => {
+    mockInTauri = true;
+    sidebarCtrl.pinned = ["refs/heads/main"];
+    sidebarCtrl.focusPinned = true;
+    addExpanded("/repo", ["a1"]);
+    await sidebarCtrl.setFocus(false);
+    expect(commands.setFocusPinned).toHaveBeenCalledWith("/repo", false);
+    expect(expandedFor("/repo")).toEqual([]);
+    expect(sidebarCtrl.expandedCount).toBe(0);
+    expect(bridge.reloadGraph).toHaveBeenCalledWith(true, true);
+    expect(commands.setVisibleBranches).not.toHaveBeenCalled();
+  });
+
+  it("setFocus(true) with nothing pinned warns and changes nothing", async () => {
+    mockInTauri = true;
+    await sidebarCtrl.setFocus(true);
+    expect(commands.setFocusPinned).not.toHaveBeenCalled();
+    expect(bridge.reloadGraph).not.toHaveBeenCalled();
+    expect(sidebarCtrl.focusPinned).toBe(false);
+    expect(bridge.tama.warn).toHaveBeenCalled();
+  });
+
+  it("a failed focus write leaves the graph and the flag as they were", async () => {
+    mockInTauri = true;
+    sidebarCtrl.pinned = ["refs/heads/main"];
+    vi.mocked(commands.setFocusPinned).mockResolvedValueOnce(err("disk full"));
+    await sidebarCtrl.setFocus(true);
+    expect(sidebarCtrl.focusPinned).toBe(false);
+    expect(bridge.reloadGraph).not.toHaveBeenCalled();
+    expect(bridge.tama.warn).toHaveBeenCalled();
+  });
+
+  it("collapseFolds re-folds through the canvas and hides Collapse all at once", () => {
+    sidebarCtrl.focusPinned = true;
+    sidebarCtrl.expandedCount = 3;
+    sidebarCtrl.collapseFolds();
+    expect(bridge.collapseAllFolds).toHaveBeenCalledTimes(1);
+    expect(sidebarCtrl.expandedCount).toBe(0);
+  });
+
+  it("a successful rename moves the pin to the new name and persists it before the reload", async () => {
+    mockInTauri = true;
+    sidebarCtrl.pinned = ["refs/heads/old-name", "refs/remotes/origin/x"];
+    const order: string[] = [];
+    vi.mocked(commands.setPinned).mockImplementationOnce(async () => (order.push("persist"), ok(null)));
+    vi.mocked(bridge.reloadGraph).mockImplementationOnce(async () => void order.push("reload"));
+    vi.mocked(commands.renameBranch).mockResolvedValueOnce({ ok: true, message: "renamed", backupRef: null, conflictingFiles: [], cancelled: false });
+    sidebarCtrl.openRenameMenu("old-name", 0, 0);
+    sidebarCtrl.renameInput = "new-name";
+    await sidebarCtrl.confirmRenameMenu();
+    expect(sidebarCtrl.pinned).toEqual(["refs/heads/new-name", "refs/remotes/origin/x"]);
+    expect(commands.setPinned).toHaveBeenCalledWith("/repo", ["refs/heads/new-name", "refs/remotes/origin/x"]);
+    expect(order).toEqual(["persist", "reload"]);
+  });
+
+  it("a rename of an unpinned branch writes no pins", async () => {
+    mockInTauri = true;
+    sidebarCtrl.pinned = ["refs/heads/main"];
+    vi.mocked(commands.renameBranch).mockResolvedValueOnce({ ok: true, message: "renamed", backupRef: null, conflictingFiles: [], cancelled: false });
+    sidebarCtrl.openRenameMenu("old-name", 0, 0);
+    sidebarCtrl.renameInput = "new-name";
+    await sidebarCtrl.confirmRenameMenu();
+    expect(commands.setPinned).not.toHaveBeenCalled();
+    expect(sidebarCtrl.pinned).toEqual(["refs/heads/main"]);
+  });
+
+  it("pinnedRows resolves each pin against the ref lists and reports a missing one as gone", () => {
+    const locals = [{ name: "main", sha: "aaa", ahead: 0, behind: 0, upstream: null, lastCommitTime: NOW }];
+    const remotes = [{ name: "origin/feat", sha: "bbb" }];
+    expect(pinnedRows(["refs/heads/main", "refs/remotes/origin/feat", "refs/heads/deleted"], locals, remotes)).toEqual([
+      { ref: "refs/heads/main", name: "main", section: "local", sha: "aaa", gone: false },
+      { ref: "refs/remotes/origin/feat", name: "origin/feat", section: "remote", sha: "bbb", gone: false },
+      { ref: "refs/heads/deleted", name: "deleted", section: "local", sha: "", gone: true },
+    ]);
   });
 });

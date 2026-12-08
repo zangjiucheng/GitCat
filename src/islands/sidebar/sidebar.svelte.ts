@@ -87,13 +87,14 @@
 
 import { commands } from "../../ipc/bindings";
 import { be, t } from "@/i18n/i18n.svelte.ts";
-import { shortcutLabel } from "@/keymap/label.ts";
 import * as bridge from "../../legacy/bridge";
 import { resolver } from "../resolver/resolver.svelte.ts";
 import { rebasePlanCtrl } from "../rebaseplan/rebaseplan.svelte.ts";
+import { rangeSummaryCtrl } from "../rangesummary/rangesummary.svelte.ts";
 import { IN_TAURI } from "../../ipc/env";
 import { ICON_BACKUP, ICON_WARNING } from "../../legacy/icons";
 import { copyToClipboard } from "../../legacy/clipboard.ts";
+import { clearExpanded, expandedFor } from "@/legacy/folds";
 import type { LocalBranch, SimpleRef, Snapshot, SubmoduleInfo } from "../../ipc/bindings";
 
 // A branch older than this (its own tip's last_commit_time) is hidden by
@@ -206,6 +207,9 @@ export type BranchMenu = { name: string; isCurrent: boolean; upstream: string | 
 // app — see sidebarCtrl.deleteTag's own doc comment), so this is intentionally
 // a separate, smaller shape rather than reusing BranchMenu with a dummy field.
 export type TagMenu = { name: string; x: number; y: number };
+// A remote-tracking branch's menu (origin/main, …): what the branch menu offers
+// minus everything that writes to the ref itself, which belongs to the remote.
+export type RemoteMenu = { name: string; x: number; y: number };
 // A submodule row used to render up to 5 always-visible inline buttons
 // (Open/Sync/Init+update-or-Update/Deinit/Remove) plus its status chip and
 // path — at the sidebar's normal width these simply don't fit and got
@@ -508,6 +512,31 @@ export function remoteHead(name: string): string | null {
   return slash === -1 ? null : name.slice(0, slash);
 }
 
+// Pins are stored as FULL ref names (`refs/heads/x`, `refs/remotes/origin/x`)
+// so a local `x` and a remote `origin/x` can never be confused; the ref lists
+// carry short names. These two map a row to the ref it would pin.
+export const localRef = (name: string) => `refs/heads/${name}`;
+export const remoteRef = (name: string) => `refs/remotes/${name}`;
+
+/** One row of the Pinned section. `gone` = the pin names a branch that no
+ *  longer exists (deleted, or a remote branch pruned by a fetch). */
+export type PinnedRow = { ref: string; name: string; section: "local" | "remote"; sha: string; gone: boolean };
+
+/**
+ * Resolve each pin against the current ref lists, in pin order. A pin whose
+ * branch is missing stays listed (greyed, with an Unpin button) rather than
+ * being dropped: a pruned remote branch can come back on the next fetch, and
+ * silently forgetting the pin would be worse than showing it's dangling.
+ */
+export function pinnedRows(pinned: string[], locals: LocalBranch[], remotes: SimpleRef[]): PinnedRow[] {
+  return pinned.map((ref) => {
+    const local = ref.startsWith("refs/heads/");
+    const name = ref.slice(local ? "refs/heads/".length : "refs/remotes/".length);
+    const hit = (local ? locals : remotes).find((r) => r.name === name);
+    return { ref, name, section: local ? "local" : "remote", sha: hit?.sha ?? "", gone: !hit };
+  });
+}
+
 /**
  * Every folder path in `items`, at every nesting level (`feature`,
  * `feature/win`, …) — what "collapse all" needs in order to fold the whole
@@ -555,6 +584,20 @@ class SidebarState {
   // Only ever curates LOCAL branches; visibleRemote stays untouched/null in
   // auto mode (remotes are read-only mirrors, not "my own" work to declutter).
   autoMode = $state(false);
+  // Pinned branches (full ref names, see localRef/remoteRef) and whether the
+  // graph is in focus mode — only pins + HEAD, linear runs folded. Persisted
+  // per repo by the backend (get_pinned/set_pinned/set_focus_pinned), which
+  // keeps them apart from visibleLocal/visibleRemote/autoMode above: focus
+  // never rewrites the eye toggles, so leaving it restores that graph as is.
+  pinned = $state<string[]>([]);
+  focusPinned = $state(false);
+  // How many commits sit in expanded folds (legacy/folds.ts's expandedFor),
+  // mirrored here because that set is a plain module Map the view can't
+  // subscribe to. It only changes around a graph reload (expandFold and
+  // collapseAllFolds both reload, and every reload ends in refresh() ->
+  // refreshPinned()), so re-reading it there keeps Collapse all's visibility
+  // current; collapseFolds/setFocus zero it at once for a snappy header.
+  expandedCount = $state(0);
   snapshots = $state<Snapshot[]>([]);
   filter = $state("");
   // EXPLICIT folder open/closed choices in the ref tree (see buildRefRows),
@@ -675,6 +718,8 @@ class SidebarState {
   // `menu`/`tagMenu` is ever non-null at a time — opening either closes the
   // other (see openMenu/openTagMenu).
   tagMenu = $state<TagMenu | null>(null);
+  // Remote-tracking branch menu — same one-popover-at-a-time rule.
+  remoteMenu = $state<RemoteMenu | null>(null);
   // Submodule row "⋮" popover — same "only one of menu/tagMenu/submoduleMenu
   // is ever non-null at a time" rule as tagMenu above (see openMenu/
   // openTagMenu/openSubmoduleMenu, which each null the other two).
@@ -693,6 +738,9 @@ class SidebarState {
   // (see pushBranch's own doc comment), not yet typed into.
   pushMenu = $state<PushMenu | null>(null);
   pushBranchInput = $state("");
+  pushRemote = $state("");
+  pushRemotes = $state<string[]>([]);
+  private pushRemotesSeq = 0;
   // "Rename branch" popover — a second-level popover opened from the branch
   // menu, same one-at-a-time / (x,y)-reuse shape as pushMenu above. `renameInput`
   // is PRE-FILLED with the current name (a rename edits an existing name, unlike
@@ -764,10 +812,10 @@ class SidebarState {
     }
     if (!repo) return;
     this.hasRepo = true;
-    // Three independent reads, fired concurrently rather than one awaiting
+    // Independent reads, fired concurrently rather than one awaiting
     // another — none needs another's result, and a slow/failing one
     // shouldn't hold up the rest.
-    await Promise.all([this.refreshRefs(repo), this.refreshSubmodules(repo), this.refreshVisibleBranches(repo)]);
+    await Promise.all([this.refreshRefs(repo), this.refreshSubmodules(repo), this.refreshVisibleBranches(repo), this.refreshPinned(repo)]);
     // Auto mode recomputes AFTER the barrier above, never inside it — it
     // needs refreshRefs's own fresh ahead/behind data (this.locals), which
     // refreshVisibleBranches (just loading the persisted `auto` flag) can't
@@ -812,6 +860,119 @@ class SidebarState {
     } catch (e) {
       console.error("get_visible_branches", e);
     }
+  }
+
+  // The repo `pinned`/`focusPinned` were last read for. Pins are per repo and
+  // togglePin writes `[...pinned, ref]`, so the old repo's list must never
+  // outlive a switch: cleared before the new read, and on a failed read.
+  private pinnedRepo: string | null = null;
+
+  async refreshPinned(repo: string): Promise<void> {
+    this.expandedCount = expandedFor(repo).length;
+    if (this.pinnedRepo !== repo) this.clearPinned();
+    this.pinnedRepo = repo;
+    try {
+      const r = await commands.getPinned(repo);
+      if (this.pinnedRepo !== repo) return; // switched away while reading
+      if (r.status !== "ok") {
+        console.error("get_pinned", r.error);
+        this.clearPinned();
+        return;
+      }
+      this.pinned = r.data.refs;
+      this.focusPinned = r.data.focus;
+    } catch (e) {
+      console.error("get_pinned", e);
+      if (this.pinnedRepo === repo) this.clearPinned();
+    }
+  }
+
+  private clearPinned(): void {
+    this.pinned = [];
+    this.focusPinned = false;
+  }
+
+  // ── pinned branches + focus (repo-scoped, persisted) ─────────────────────
+
+  isPinned(fullRef: string): boolean {
+    return this.pinned.includes(fullRef);
+  }
+
+  // Pin or unpin one branch by full ref name. In focus mode the pins ARE the
+  // graph's seeds, so the change adds or removes rows and needs a full reload;
+  // outside it nothing on the graph depends on them.
+  async togglePin(fullRef: string): Promise<void> {
+    const next = this.isPinned(fullRef) ? this.pinned.filter((r) => r !== fullRef) : [...this.pinned, fullRef];
+    if (!(await this.persistPinned(next))) return;
+    if (IN_TAURI && this.focusPinned) await bridge.reloadGraph(true, true);
+  }
+
+  // Store `next` as the pin list. Only a successful write updates `pinned`, so
+  // the section never shows a pin the backend didn't keep (it rejects any
+  // non-branch ref with err_repo.pin_not_a_branch).
+  private async persistPinned(next: string[]): Promise<boolean> {
+    const repo = bridge.CUR_REPO as unknown as string;
+    if (!IN_TAURI || !repo) {
+      this.pinned = next; // design mode: in memory only
+      return true;
+    }
+    try {
+      const res = await commands.setPinned(repo, next);
+      if (res.status !== "ok") {
+        bridge.tama.warn(be(res.error) || t("sidebar.couldnt_save_pins"));
+        return false;
+      }
+    } catch (e) {
+      bridge.tama.warn(t("sidebar.couldnt_save_pins"));
+      console.error("set_pinned", e);
+      return false;
+    }
+    this.pinned = next;
+    return true;
+  }
+
+  // Turn focus mode on or off: persist first (the reload's walk reads the new
+  // scope from the registry, and the stream tells the canvas which fold it
+  // used), then a FORCED full reload — focus changes which rows exist, which
+  // the refs-only fast path can't express. Never touches setVisibleBranches:
+  // the eye-toggle filter is still stored untouched, so leaving focus brings
+  // that graph straight back. Leaving also forgets this repo's expanded folds,
+  // so the next focus session starts folded.
+  async setFocus(on: boolean): Promise<void> {
+    if (on && this.pinned.length === 0) {
+      bridge.tama.warn(t("sidebar.focus_needs_pin"));
+      return;
+    }
+    const repo = bridge.CUR_REPO as unknown as string;
+    if (!IN_TAURI || !repo) {
+      this.focusPinned = on; // design mode: the synthetic graph has nothing to fold
+      return;
+    }
+    try {
+      const res = await commands.setFocusPinned(repo, on);
+      if (res.status !== "ok") {
+        bridge.tama.warn(be(res.error) || t("sidebar.couldnt_save_focus"));
+        return;
+      }
+    } catch (e) {
+      bridge.tama.warn(t("sidebar.couldnt_save_focus"));
+      console.error("set_focus_pinned", e);
+      return;
+    }
+    this.focusPinned = on;
+    if (!on) {
+      clearExpanded(repo);
+      this.expandedCount = 0;
+    }
+    await bridge.reloadGraph(true, true);
+  }
+
+  // Collapse all: re-fold every expanded run (the canvas clears the set and
+  // reloads). Only meaningful in focus mode — outside it there are no folds.
+  collapseFolds(): void {
+    if (!this.focusPinned) return;
+    bridge.collapseAllFolds();
+    this.expandedCount = 0;
   }
 
   // ── branch-visibility filter (repo-scoped, persisted) ───────────────────
@@ -1195,6 +1356,9 @@ class SidebarState {
         await this.refreshSubmodules(bridge.CUR_REPO as unknown as string);
         bridge.tama.set("celebrate");
         bridge.tama.say(be(res.message) || t("sidebar.initialized", { path }), 3200);
+      } else if (res?.cancelled) {
+        await this.refreshSubmodules(bridge.CUR_REPO as unknown as string);
+        bridge.relayCancelled(res.message);
       } else {
         bridge.tama.warn(be(res && res.message) || t("sidebar.couldnt_initialize", { path }));
       }
@@ -1230,6 +1394,9 @@ class SidebarState {
         await this.refreshSubmodules(bridge.CUR_REPO as unknown as string);
         bridge.tama.set("celebrate");
         bridge.tama.say(be(res.message) || t("sidebar.updated", { path }), 3200);
+      } else if (res?.cancelled) {
+        await this.refreshSubmodules(bridge.CUR_REPO as unknown as string);
+        bridge.relayCancelled(res.message);
       } else {
         bridge.tama.warn(be(res && res.message) || t("sidebar.couldnt_update", { path }));
       }
@@ -1268,6 +1435,9 @@ class SidebarState {
         await this.refreshSubmodules(bridge.CUR_REPO as unknown as string);
         bridge.tama.set("celebrate");
         bridge.tama.say(be(res.message) || t("sidebar.submodules_updated"), 3200);
+      } else if (res?.cancelled) {
+        await this.refreshSubmodules(bridge.CUR_REPO as unknown as string);
+        bridge.relayCancelled(res.message);
       } else {
         bridge.tama.warn(be(res && res.message) || t("sidebar.couldnt_update_submodules"));
       }
@@ -1337,6 +1507,9 @@ class SidebarState {
         await this.refreshSubmodules(bridge.CUR_REPO as unknown as string);
         bridge.tama.set("celebrate");
         bridge.tama.say(be(res.message) || t("sidebar.added_submodule", { path }), 3200);
+      } else if (res?.cancelled) {
+        await this.refreshSubmodules(bridge.CUR_REPO as unknown as string);
+        bridge.relayCancelled(res.message);
       } else {
         bridge.tama.warn(be(res && res.message) || t("sidebar.couldnt_add_submodule", { path }));
       }
@@ -1438,23 +1611,13 @@ class SidebarState {
     bridge.tama.set("danger");
     bridge.tama.say(t("sidebar.deinit_arm", { path }), 6000);
     bridge.armDanger({
-      title: "Deinit submodule — " + path,
+      title: t("sidebar.deinit_title", { path }),
       steps: false,
-      desc:
-        "This clears the submodule's own checked-out files and unregisters it locally. Its committed history is NOT deleted — it stays in .git/modules and can be restored instantly (no re-clone) with Init + update. Only its UNCOMMITTED changes are at risk.",
-      lose:
-        "<h5>What happens</h5><ul><li>Clears <code>" +
-        esc(path) +
-        "</code>'s working tree</li><li>Unregisters it from this repo's local config</li><li>Its own uncommitted changes are backed up first, under <code>gitgui/submodule-backup/&#8230;</code></li></ul>",
-      note:
-        ICON_BACKUP +
-        " I back up " +
-        esc(path) +
-        "'s own uncommitted changes before clearing it — its committed history is untouched and restorable via Init + update. This is NOT the global Undo (" +
-        shortcutLabel("undo") +
-        ") — that only ever rewinds THIS repo's own branches/HEAD.",
+      desc: t("sidebar.deinit_desc"),
+      lose: t("sidebar.deinit_lose", { path: esc(path) }),
+      note: ICON_BACKUP + " " + t("sidebar.deinit_note", { path: esc(path) }),
       name: path,
-      confirmLabel: "Deinit submodule",
+      confirmLabel: t("sidebar.deinit_confirm"),
       onConfirm: async () => {
         await this.doDeinitSubmodule(path, true);
       },
@@ -1518,25 +1681,13 @@ class SidebarState {
     bridge.tama.set("danger");
     bridge.tama.say(t("sidebar.remove_arm", { path }), 6000);
     bridge.armDanger({
-      title: "Remove submodule — " + path,
+      title: t("sidebar.remove_title", { path }),
       steps: false,
-      desc:
-        "This removes " +
-        path +
-        " from this repository entirely: its checked-out files, its .gitmodules entry, and its tracked reference. This is staged, not committed — you'll still need to commit it. Its committed history is NOT deleted (it stays in .git/modules), and any of its own uncommitted changes are backed up first.",
-      lose:
-        "<h5>What happens</h5><ul><li>Clears and unregisters <code>" +
-        esc(path) +
-        "</code> (same as Deinit)</li><li>Stages its removal from the index (<code>git rm</code>)</li><li>Removes and stages its <code>[submodule]</code> entry from <code>.gitmodules</code></li><li>Nothing is committed — review and commit when ready</li></ul>",
-      note:
-        ICON_BACKUP +
-        " If " +
-        esc(path) +
-        " had uncommitted changes, they're backed up first. This only STAGES the removal — Undo/discard the staged .gitmodules + " +
-        esc(path) +
-        " changes the normal way if you change your mind before committing.",
+      desc: t("sidebar.remove_desc", { path }),
+      lose: t("sidebar.remove_lose", { path: esc(path) }),
+      note: ICON_BACKUP + " " + t("sidebar.remove_note", { path: esc(path) }),
       name: path,
-      confirmLabel: "Remove submodule",
+      confirmLabel: t("sidebar.remove_confirm"),
       onConfirm: async () => {
         await this.doRemoveSubmodule(path);
       },
@@ -1616,8 +1767,12 @@ class SidebarState {
     this.mergeMenu = null;
     this.dirtyCheckoutMenu = null;
     this.checkoutConfirm = null;
+    this.remoteMenu = null;
     this.pushMenu = null;
     this.hasRepo = false;
+    this.clearPinned();
+    this.pinnedRepo = null;
+    this.expandedCount = 0;
     // A held jump warning names a ref by name (see warnJumpFailed) — firing it
     // after the repo is closed would have Tama scolding about a branch of a
     // repo that is no longer open. Same "drop anything still pending" reasoning
@@ -1844,31 +1999,17 @@ class SidebarState {
   // `fileCount` files; it names them for context, then separately and
   // unconditionally warns about the whole tree.
   forceDiscardCheckout(name: string, startPoint: string | null, fileCount: number) {
-    const n = fileCount + " file" + (fileCount === 1 ? "" : "s");
+    const n = t(fileCount === 1 ? "sidebar.force_switch_files_one" : "sidebar.force_switch_files_other", { n: fileCount });
     bridge.tama.set("danger");
     bridge.tama.say(t("sidebar.force_switch_arm", { name, n }), 6000);
     bridge.armDanger({
-      title: "Force switch — discard changes — " + name,
+      title: t("sidebar.force_switch_title", { name }),
       steps: false,
-      desc:
-        "This discards ALL of your uncommitted tracked changes — not just the " +
-        n +
-        " blocking this switch, but anywhere else in the working tree too — and switches to " +
-        name +
-        ", no matter what. Prefer Stash, switch, then reapply (or leave stashed) unless you're certain you don't need any of these changes.",
-      lose:
-        "<h5>What happens</h5><ul><li>Permanently discards ALL of your uncommitted tracked/staged changes across the whole working tree — not just the " +
-        n +
-        " that blocked this switch</li><li>Switches to <code>" +
-        esc(name) +
-        "</code></li></ul>",
-      note:
-        ICON_WARNING +
-        " This is NOT recoverable, and it is NOT limited to the " +
-        n +
-        " named above — every uncommitted tracked/staged change in the repository is gone the instant you confirm. Safety Manager/Undo only ever protects committed history, never uncommitted content.",
+      desc: t("sidebar.force_switch_desc", { name, n }),
+      lose: t("sidebar.force_switch_lose", { name: esc(name), n }),
+      note: ICON_WARNING + " " + t("sidebar.force_switch_note", { n }),
       name,
-      confirmLabel: "Discard & switch",
+      confirmLabel: t("sidebar.force_switch_confirm"),
       onConfirm: async () => {
         await this.doForceDiscardCheckout(name, startPoint);
       },
@@ -1986,16 +2127,13 @@ class SidebarState {
     bridge.tama.set("danger");
     bridge.tama.say(t("sidebar.delete_branch_arm", { name }), 6000);
     bridge.armDanger({
-      title: "Delete branch — " + name,
+      title: t("sidebar.delete_branch_title", { name }),
       steps: false,
-      desc: "This removes the local branch ref. Its tip is pinned to a backup first, so the commits stay recoverable by sha.",
-      lose:
-        '<h5>What happens</h5><ul><li>Removes local branch <code>' +
-        esc(name) +
-        "</code></li><li>Its tip is pinned under <code>refs/gitgui/deleted/…</code> — recover with ＋ New branch → the printed sha</li></ul>",
-      note: ICON_BACKUP + " I pin the branch tip before deleting; " + shortcutLabel("undo") + " restores your CURRENT branch position (not the deleted branch).",
+      desc: t("sidebar.delete_branch_desc"),
+      lose: t("sidebar.delete_branch_lose", { name: esc(name) }),
+      note: ICON_BACKUP + " " + t("sidebar.delete_branch_note"),
       name,
-      confirmLabel: "Delete branch",
+      confirmLabel: t("sidebar.delete_branch_confirm"),
       onConfirm: async () => {
         await this.doDeleteBranch(name, false);
       },
@@ -2039,34 +2177,68 @@ class SidebarState {
     }
   }
 
+  deleteRemoteBranch(remote: string, branch: string) {
+    const target = `${remote}/${branch}`;
+    bridge.tama.set("danger");
+    bridge.tama.say(t("sidebar.delete_remote_branch_arm", { target }), 6000);
+    bridge.armDanger({
+      title: t("sidebar.delete_remote_branch_title", { target }),
+      steps: false,
+      desc: t("sidebar.delete_remote_branch_desc", { remote, branch }),
+      lose: t("sidebar.delete_remote_branch_lose", { remote: esc(remote), branch: esc(branch), target: esc(target) }),
+      note: ICON_WARNING + " " + t("sidebar.delete_remote_branch_note"),
+      name: target,
+      phrase: target,
+      typeNoun: t("sidebar.delete_remote_type_noun"),
+      typeVerb: t("sidebar.delete_remote_type_verb"),
+      confirmLabel: t("sidebar.delete_remote_branch_confirm"),
+      onConfirm: async () => {
+        await this.doDeleteRemoteBranch(remote, branch);
+      },
+    });
+  }
+
+  private async doDeleteRemoteBranch(remote: string, branch: string) {
+    const target = `${remote}/${branch}`;
+    if (!IN_TAURI) {
+      bridge.tama.set("celebrate");
+      bridge.tama.say(t("sidebar.deleted_demo", { name: target }));
+      return;
+    }
+    if (this.busy) return;
+    this.busy = true;
+    this.busyTarget = target;
+    bridge.tama.set("thinking");
+    bridge.tama.say(t("sidebar.deleting", { name: target }));
+    try {
+      const res = await commands.deleteRemoteBranch(bridge.CUR_REPO as unknown as string, remote, branch);
+      if (res && res.ok) {
+        await bridge.reloadGraph(true);
+        bridge.tama.set("celebrate");
+        bridge.tama.say(be(res.message) || t("sidebar.deleted", { name: target }), 4200);
+      } else {
+        bridge.tama.warn(be(res && res.message) || t("sidebar.couldnt_delete", { name: target }));
+      }
+    } catch (e) {
+      bridge.tama.warn(t("sidebar.delete_failed", { error: be(String(e)) }));
+      console.error(e);
+    } finally {
+      this.busy = false;
+      this.busyTarget = null;
+    }
+  }
+
   resetToUpstream(name: string, upstream: string) {
     bridge.tama.set("danger");
     bridge.tama.say(t("sidebar.reset_arm", { name, upstream }), 6000);
     bridge.armDanger({
-      title: "Reset " + name + " to " + upstream,
+      title: t("sidebar.reset_title", { name, upstream }),
       steps: false,
-      desc: "This hard-resets the branch to match its upstream — any local commits or uncommitted changes on it are discarded. Its tip is pinned to a backup first, so the commits stay recoverable.",
-      lose:
-        "<h5>What happens</h5><ul><li>Moves local branch <code>" +
-        esc(name) +
-        "</code> to match <code>" +
-        esc(upstream) +
-        "</code></li><li>Discards any local-only commits" +
-        (name === this.head ? " AND uncommitted working-tree changes" : "") +
-        " on <code>" +
-        esc(name) +
-        "</code></li></ul>",
-      note:
-        ICON_BACKUP +
-        " I pin " +
-        name +
-        "'s current tip before resetting; " +
-        shortcutLabel("undo") +
-        " restores it" +
-        (name === this.head ? "" : " (checking " + name + " back out first, since it may no longer be the current branch)") +
-        ".",
+      desc: t("sidebar.reset_desc"),
+      lose: t(name === this.head ? "sidebar.reset_lose_head" : "sidebar.reset_lose", { name: esc(name), upstream: esc(upstream) }),
+      note: ICON_BACKUP + " " + t(name === this.head ? "sidebar.reset_note_head" : "sidebar.reset_note", { name: esc(name) }),
       name,
-      confirmLabel: "Reset branch",
+      confirmLabel: t("sidebar.reset_confirm"),
       onConfirm: async () => {
         await this.doResetToUpstream(name, upstream);
       },
@@ -2090,6 +2262,10 @@ class SidebarState {
         await bridge.reloadGraph(true);
         bridge.tama.set("celebrate");
         bridge.tama.say(be(res.message) || t("sidebar.reset_done", { name, upstream }), 4200);
+      } else if (res?.cancelled) {
+        // A cancelled reset --hard may have rewritten part of the tree.
+        await bridge.reloadGraph(true);
+        bridge.relayCancelled(res.message);
       } else {
         bridge.tama.warn(be(res && res.message) || t("sidebar.couldnt_reset", { name }));
       }
@@ -2116,6 +2292,7 @@ class SidebarState {
     this.mergeMenu = null;
     this.dirtyCheckoutMenu = null;
     this.checkoutConfirm = null;
+    this.remoteMenu = null;
     this.pushMenu = null;
     this.renameMenu = null;
     this.menu = { name, isCurrent, upstream, x: Math.min(x, window.innerWidth - 168), y };
@@ -2140,8 +2317,67 @@ class SidebarState {
     this.mergeMenu = null;
     this.dirtyCheckoutMenu = null;
     this.checkoutConfirm = null;
+    this.remoteMenu = null;
     this.pushBranchInput = "";
+    const initial = this.knownRemoteNames([]);
+    this.pushRemotes = initial;
+    this.pushRemote = this.defaultPushRemote(name, initial);
     this.pushMenu = { name, x: Math.min(x, window.innerWidth - 220), y };
+    void this.loadPushRemotes(name);
+  }
+
+  private knownRemoteNames(configured: readonly string[]): string[] {
+    const set = new Set<string>(configured);
+    for (const r of this.remotes) {
+      let matched = "";
+      for (const c of configured) {
+        if (c.length > matched.length && r.name.startsWith(c + "/")) matched = c;
+      }
+      if (matched) {
+        set.add(matched);
+      } else {
+        const slash = r.name.indexOf("/");
+        if (slash > 0) set.add(r.name.slice(0, slash));
+      }
+    }
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }
+
+  private defaultPushRemote(branchName: string, names: readonly string[]): string {
+    const upstream = this.locals.find((b) => b.name === branchName)?.upstream ?? null;
+    if (upstream) {
+      let best = "";
+      for (const r of names) {
+        if (r.length > best.length && upstream.startsWith(r + "/")) best = r;
+      }
+      if (best) return best;
+      const slash = upstream.indexOf("/");
+      if (slash > 0) {
+        const candidate = upstream.slice(0, slash);
+        if (names.includes(candidate)) return candidate;
+      }
+    }
+    if (names.includes("origin")) return "origin";
+    return names[0] ?? "";
+  }
+
+  private async loadPushRemotes(branchName: string): Promise<void> {
+    const repo = bridge.CUR_REPO as unknown as string | null;
+    if (!IN_TAURI || !repo || typeof commands.listRemotes !== "function") return;
+    const seq = ++this.pushRemotesSeq;
+    try {
+      const res = await commands.listRemotes(repo);
+      if (seq !== this.pushRemotesSeq || !this.pushMenu || this.pushMenu.name !== branchName) return;
+      if (res && res.status === "ok") {
+        const names = this.knownRemoteNames(res.data.map((r) => r.name));
+        this.pushRemotes = names;
+        if (!this.pushRemote || !names.includes(this.pushRemote)) {
+          this.pushRemote = this.defaultPushRemote(branchName, names);
+        }
+      }
+    } catch {
+      // Non-fatal: remote prefixes from sidebar refs stay available.
+    }
   }
 
   // Cancel — no push attempted. Same name as cancelNewBranch/cancelNewTag,
@@ -2151,20 +2387,29 @@ class SidebarState {
   cancelPushMenu() {
     this.pushMenu = null;
     this.pushBranchInput = "";
+    this.pushRemote = "";
   }
 
   // Pushes `name` — NOT necessarily the checked-out branch, and never
-  // switches to it — optionally under a different name on the remote side
-  // (`remoteBranch`; the plain one-click "Push" button passes `null`, i.e.
-  // same name). Mirrors pushTag's own shape (busy/busyTarget, Tama
-  // messaging), not plain push() in legacy/main.ts — that one always targets
-  // whatever branch is currently checked out and has no notion of a
-  // differently-named remote branch. Returns whether it succeeded so
-  // confirmPushMenu (below) can decide whether to close its own popover —
-  // shared by both the simple one-click "Push" button (Sidebar.svelte calls
-  // this directly) and the "Push to…" form (via confirmPushMenu).
-  async pushBranch(name: string, remoteBranch: string | null): Promise<boolean> {
-    const target = remoteBranch && remoteBranch !== name ? `${name} to ${remoteBranch}` : name;
+  // switches to it — optionally to an explicit `remote` and/or under a
+  // different name on the remote side (`remoteBranch`; the plain one-click
+  // "Push" button passes `null`, i.e. same name on upstream/origin). Mirrors
+  // pushTag's own shape (busy/busyTarget, Tama messaging), not plain push() in
+  // legacy/main.ts — that one always targets whatever branch is currently
+  // checked out and has no notion of a differently-named remote branch.
+  // Returns whether it succeeded so confirmPushMenu (below) can decide whether
+  // to close its own popover — shared by both the simple one-click "Push"
+  // button (Sidebar.svelte calls this directly) and the "Push to…" form (via
+  // confirmPushMenu).
+  async pushBranch(name: string, remoteBranch: string | null, remote: string | null = null): Promise<boolean> {
+    const destBranch = remoteBranch && remoteBranch !== name ? remoteBranch : name;
+    const target = remote
+      ? destBranch !== name
+        ? `${name} to ${remote}/${destBranch}`
+        : `${name} to ${remote}`
+      : destBranch !== name
+        ? `${name} to ${destBranch}`
+        : name;
     if (!IN_TAURI) {
       bridge.tama.set("celebrate");
       bridge.tama.say(t("sidebar.pushed_demo", { target }));
@@ -2176,7 +2421,7 @@ class SidebarState {
     bridge.tama.set("thinking");
     bridge.tama.say(t("sidebar.pushing", { target }));
     try {
-      const res = await commands.pushBranch(bridge.CUR_REPO as unknown as string, name, null, remoteBranch);
+      const res = await commands.pushBranch(bridge.CUR_REPO as unknown as string, name, remote, remoteBranch);
       if (res && res.ok) {
         // Push moves the remote-tracking ref (origin/<branch>) forward and
         // resets ahead/behind, but never touches local HEAD — so neither the
@@ -2188,6 +2433,10 @@ class SidebarState {
         bridge.tama.set("celebrate");
         bridge.tama.say(be(res.message) || t("sidebar.pushed", { target }), 3200);
         return true;
+      }
+      if (res?.cancelled) {
+        bridge.relayCancelled(res.message);
+        return false;
       }
       bridge.tama.warn(be(res && res.message) || t("sidebar.couldnt_push", { target }));
       return false;
@@ -2212,10 +2461,12 @@ class SidebarState {
     if (!this.pushMenu || this.busy) return;
     const name = this.pushMenu.name;
     const remoteBranch = this.pushBranchInput.trim() || null;
-    const ok = await this.pushBranch(name, remoteBranch);
+    const remote = this.pushRemote.trim() || null;
+    const ok = await this.pushBranch(name, remoteBranch, remote);
     if (ok) {
       this.pushMenu = null;
       this.pushBranchInput = "";
+      this.pushRemote = "";
     }
   }
 
@@ -2231,6 +2482,7 @@ class SidebarState {
     this.pushMenu = null;
     this.dirtyCheckoutMenu = null;
     this.checkoutConfirm = null;
+    this.remoteMenu = null;
     this.renameInput = name;
     this.renameMenu = { name, x: Math.min(x, window.innerWidth - 240), y };
   }
@@ -2282,6 +2534,12 @@ class SidebarState {
             console.error("set_visible_branches", e);
           }
         }
+        // Same for a pin: it names the branch by ref, so without this the pin
+        // would dangle (shown as gone) and, in focus mode, the renamed branch
+        // would drop off the graph. Persisted before the reload below, which
+        // in focus mode re-walks from the pins.
+        const fromRef = localRef(from);
+        if (this.isPinned(fromRef)) await this.persistPinned(this.pinned.map((r) => (r === fromRef ? localRef(to) : r)));
         this.renameMenu = null;
         this.renameInput = "";
         await bridge.reloadGraph(true);
@@ -2310,6 +2568,7 @@ class SidebarState {
     this.submoduleMenu = null;
     this.dirtyCheckoutMenu = null;
     this.checkoutConfirm = null;
+    this.remoteMenu = null;
     this.pushMenu = null;
     this.mergeMenu = { name, x: Math.min(x, window.innerWidth - 220), y };
   }
@@ -2332,6 +2591,7 @@ class SidebarState {
     this.submoduleMenu = null;
     this.mergeMenu = null;
     this.checkoutConfirm = null;
+    this.remoteMenu = null;
     this.pushMenu = null;
     this.dirtyCheckoutMenu = { name, startPoint, files, x: Math.min(x, window.innerWidth - 260), y };
   }
@@ -2353,6 +2613,7 @@ class SidebarState {
     this.mergeMenu = null;
     this.dirtyCheckoutMenu = null;
     this.pushMenu = null;
+    this.remoteMenu = null;
     this.checkoutConfirm = { name, remote, x: Math.min(x, window.innerWidth - 200), y };
   }
 
@@ -2453,18 +2714,13 @@ class SidebarState {
     bridge.tama.set("danger");
     bridge.tama.say(t("sidebar.delete_tag_arm", { name }), 6000);
     bridge.armDanger({
-      title: "Delete tag — " + name,
+      title: t("sidebar.delete_tag_title", { name }),
       steps: false,
-      desc: "This removes the tag ref. Its target is pinned to a backup first, so it stays recoverable.",
-      lose:
-        "<h5>What happens</h5><ul><li>Removes tag <code>" +
-        esc(name) +
-        "</code></li><li>Its target is pinned under <code>refs/gitgui/deleted-tag/…</code> — recover with <code>git tag " +
-        esc(name) +
-        " &lt;pinned ref&gt;</code></li></ul>",
-      note: ICON_BACKUP + " I pin the tag's target before deleting; this is NOT restorable via the global Undo (" + shortcutLabel("undo") + ") — that only rewinds branches, never tags.",
+      desc: t("sidebar.delete_tag_desc"),
+      lose: t("sidebar.delete_tag_lose", { name: esc(name) }),
+      note: ICON_BACKUP + " " + t("sidebar.delete_tag_note"),
       name,
-      confirmLabel: "Delete tag",
+      confirmLabel: t("sidebar.delete_tag_confirm"),
       onConfirm: async () => {
         await this.doDeleteTag(name);
       },
@@ -2516,6 +2772,8 @@ class SidebarState {
       if (res && res.ok) {
         bridge.tama.set("celebrate");
         bridge.tama.say(be(res.message) || t("sidebar.pushed_tag", { name }), 3200);
+      } else if (res?.cancelled) {
+        bridge.relayCancelled(res.message);
       } else {
         bridge.tama.warn(be(res && res.message) || t("sidebar.couldnt_push_tag", { name }));
       }
@@ -2529,18 +2787,56 @@ class SidebarState {
   }
 
   openTagMenu(name: string, anchor: HTMLElement) {
+    const r = anchor.getBoundingClientRect();
+    this.openTagMenuAt(name, r.left, r.bottom + 4);
+  }
+  // At a point, for the graph's right-click on a tag chip (see openMenuAt).
+  openTagMenuAt(name: string, x: number, y: number) {
     this.menu = null; // only one popover open at a time
     this.submoduleMenu = null;
     this.mergeMenu = null;
     this.dirtyCheckoutMenu = null;
     this.checkoutConfirm = null;
+    this.remoteMenu = null;
     this.pushMenu = null;
-    const r = anchor.getBoundingClientRect();
-    this.tagMenu = { name, x: Math.min(r.left, window.innerWidth - 168), y: r.bottom + 4 };
+    this.renameMenu = null;
+    this.tagMenu = { name, x: Math.min(x, window.innerWidth - 168), y };
   }
 
   closeTagMenu() {
     this.tagMenu = null;
+  }
+
+  // A remote-tracking branch's own menu, from its sidebar row (right-click/⋮)
+  // or its chip on the graph. It used to have only the checkout confirm.
+  openRemoteMenu(name: string, anchor: HTMLElement) {
+    const r = anchor.getBoundingClientRect();
+    this.openRemoteMenuAt(name, r.left, r.bottom + 4);
+  }
+  openRemoteMenuAt(name: string, x: number, y: number) {
+    this.menu = null; // only one popover open at a time
+    this.tagMenu = null;
+    this.submoduleMenu = null;
+    this.mergeMenu = null;
+    this.dirtyCheckoutMenu = null;
+    this.checkoutConfirm = null;
+    this.pushMenu = null;
+    this.renameMenu = null;
+    this.remoteMenu = { name, x: Math.min(x, window.innerWidth - 168), y };
+  }
+
+  closeRemoteMenu() {
+    this.remoteMenu = null;
+  }
+
+  // "Compare with current branch" from a branch or tag menu: the same popover
+  // as comparing two commits on the graph, anchored at HEAD. Fully qualified
+  // refs, so a name that looks like a sha prefix can't be misread as one.
+  // Read-only, so no `busy` guard.
+  compareWithHead(kind: "branch" | "remote" | "tag", name: string, x: number, y: number) {
+    const repo = bridge.CUR_REPO as unknown as string;
+    const ref = { branch: "refs/heads/", remote: "refs/remotes/", tag: "refs/tags/" }[kind] + name;
+    void rangeSummaryCtrl.openAt(repo, "HEAD", ref, x, y, { a: this.head ?? "HEAD", b: name });
   }
 
   openSubmoduleMenu(path: string, status: string, absolutePath: string, anchor: HTMLElement) {
@@ -2549,6 +2845,7 @@ class SidebarState {
     this.mergeMenu = null;
     this.dirtyCheckoutMenu = null;
     this.checkoutConfirm = null;
+    this.remoteMenu = null;
     this.pushMenu = null;
     const r = anchor.getBoundingClientRect();
     this.submoduleMenu = { path, status, absolutePath, x: Math.min(r.left, window.innerWidth - 168), y: r.bottom + 4 };

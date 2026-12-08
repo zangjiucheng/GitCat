@@ -32,6 +32,20 @@
 //! configured upstream is published to "origin" (`--set-upstream`) — the
 //! overwhelmingly common case for a repo with a single remote.
 //!
+//! Timeouts, stalls and cancel (#133). No network op here has a hard timeout:
+//! a big clone or a slow remote is legitimately slow, and killing it on a
+//! clock would turn "slow" into "broken". Instead `fetch`/`pull`/`push` (and
+//! their `*_stream` twins) run as registered jobs (see jobs.rs): a job whose
+//! git has printed nothing for `jobs::NETWORK_STALL` is REPORTED as stalled
+//! ("looks stuck — cancel?"), never killed automatically, and the user can
+//! cancel it. A cancel kills git's whole process tree (`git-remote-https`,
+//! `ssh`, hooks — on a WSL repo inside the distro too; see
+//! `procutil::run_with`), then cancel_cleanup.rs removes only lock files that
+//! killed git created and, for a pull only, `--abort`s a merge/rebase it left
+//! behind (only if the repo was clean before). A cancelled pull points the user at its
+//! pre-pull snapshot, which Undo restores. force_push/push_tag/push_branch/
+//! reset_branch_to_upstream are not registered yet (follow-up).
+//!
 //! `force_push` is this module's ONE deliberate, sanctioned exception to the
 //! "never force" rule above — added so a branch that's been rebased/amended
 //! AFTER already being pushed (a routine result of this app's own
@@ -64,7 +78,10 @@ use git2::{BranchType, Repository};
 use serde::Serialize;
 use tauri::{AppHandle, Wry};
 
+use crate::cancel_cleanup::{self, CleanupReport, PreOp};
 use crate::i18n_err::{ierr, ierrp};
+use crate::jobs::{self, JobKind, JobOutcome, JobResult, NETWORK_STALL};
+use crate::procutil::{run_with, CancelToken, LineSink, RunError, RunOptions, StallHook};
 
 #[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -73,14 +90,32 @@ pub struct RemoteResult {
     pub message: String,
     /// Pre-op safety snapshot ref — only ever `Some` for `pull` (see module doc).
     pub backup_ref: Option<String>,
+    /// The user cancelled the op (`ok` is then false). The frontend shows it as
+    /// a neutral outcome, not an error.
+    pub cancelled: bool,
 }
 
 impl RemoteResult {
     fn ok(message: impl Into<String>, backup_ref: Option<String>) -> Self {
-        Self { ok: true, message: message.into(), backup_ref }
+        Self { ok: true, message: message.into(), backup_ref, cancelled: false }
     }
     fn err(message: impl Into<String>) -> Self {
-        Self { ok: false, message: message.into(), backup_ref: None }
+        Self { ok: false, message: message.into(), backup_ref: None, cancelled: false }
+    }
+    pub(crate) fn cancelled(message: String, backup_ref: Option<String>) -> Self {
+        Self { ok: false, message, backup_ref, cancelled: true }
+    }
+}
+
+impl JobResult for RemoteResult {
+    fn outcome(&self) -> JobOutcome {
+        if self.cancelled {
+            JobOutcome::Cancelled
+        } else if self.ok {
+            JobOutcome::Ok
+        } else {
+            JobOutcome::Failed
+        }
     }
 }
 
@@ -91,111 +126,87 @@ struct GitOut {
     stderr: String,
 }
 
+impl GitOut {
+    fn from_output(output: &std::process::Output) -> Self {
+        GitOut {
+            ok: output.status.success(),
+            code: output.status.code(),
+            stdout: String::from_utf8_lossy(&output.stdout).trim().to_string(),
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        }
+    }
+}
+
 /// One live progress segment emitted to the frontend during a streaming
-/// fetch/pull (see `fetch_stream`/`pull_stream`). Emitted as the `"sync-progress"`
-/// event, never taken as a command parameter — exported to TS via `specta_builder`
-/// exactly like `GraphBatch`.
+/// fetch/pull/push (see `fetch_stream`/`pull_stream`/`push_stream`). Emitted as
+/// the `"sync-progress"` event, never taken as a command parameter — exported
+/// to TS via `specta_builder` exactly like `GraphBatch`.
 #[derive(Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncProgress {
-    /// Operation kind — "fetch" | "pull". The frontend uses it as a cheap
-    /// discriminator so a late event from one op can't leak into another's modal.
+    /// Operation kind — "fetch" | "pull" | "push". The frontend uses it as a
+    /// cheap discriminator so a late event from one op can't leak into
+    /// another's modal.
     pub phase: String,
-    /// One raw git progress segment (see `feed_progress`'s `\r`/`\n` split).
+    /// One raw git progress segment (see `procutil::feed_progress`'s `\r`/`\n` split).
     pub line: String,
 }
 
-/// Every command in this module talks to a remote (even
-/// `reset_branch_to_upstream`, which only ever moves a branch to a ref
-/// `fetch` already learned about) — see `crate::wsl` for why that means
-/// EVERY call here goes through its WSL-aware routing, not just the ones
-/// that fetch/push over the network directly.
-fn run_git(path: &str, args: &[&str]) -> Result<GitOut, String> {
-    let output = crate::wsl::git_command(path, args)
-        .output()
-        .map_err(|e| ierrp("err_remote.run_git_failed", &[("detail", &e.to_string())]))?;
-    Ok(GitOut {
-        ok: output.status.success(),
-        code: output.status.code(),
-        stdout: String::from_utf8_lossy(&output.stdout).trim().to_string(),
-        stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
-    })
+/// How a cancellable op in this module runs: its cancel token, a live stderr
+/// progress sink, the stall hook, and whether a cancel may clean up locks.
+#[derive(Default)]
+pub struct OpCtx<'a> {
+    pub cancel: Option<CancelToken>,
+    /// Receives each stderr progress segment (see `procutil::feed_progress`).
+    pub on_line: Option<LineSink<'a>>,
+    pub stall: Option<StallHook<'a>>,
+    /// Asked only after a cancel: `true` skips the whole cleanup (locks and
+    /// pull's `--abort`), because another live job on the same repo may own
+    /// that lock or state (see
+    /// `JobRegistry::others_on_repo`). A callback rather than a bool so it is
+    /// answered at cancel time — a job that started meanwhile still counts.
+    /// `None` never skips.
+    pub skip_lock_cleanup: Option<&'a dyn Fn() -> bool>,
 }
 
-/// Feed one chunk of raw progress bytes through the segmenter, invoking
-/// `on_line` once per completed segment. git rewrites its current progress line
-/// with a bare `\r` (carriage return) between updates and only ends a phase with
-/// `\n`, so a `\n`-only reader would see nothing until the whole op finished —
-/// we split on BOTH. `seg` carries the partial trailing segment across chunk
-/// boundaries; because a completed segment is UTF-8-decoded only once it's whole,
-/// a multi-byte char split across two reads is handled correctly. Pure + no I/O,
-/// so it's unit-tested directly (see tests below).
-fn feed_progress(chunk: &[u8], seg: &mut Vec<u8>, on_line: &mut impl FnMut(&str)) {
-    for &b in chunk {
-        if b == b'\r' || b == b'\n' {
-            if !seg.is_empty() {
-                on_line(String::from_utf8_lossy(seg).trim_end());
-                seg.clear();
-            }
-        } else {
-            seg.push(b);
-        }
-    }
+/// Run one git op of this module: the tagged WSL-aware command (even
+/// `reset_branch_to_upstream`, which only moves a branch to a ref `fetch`
+/// already learned about, so every call here is WSL-routed), NO hard timeout,
+/// stderr streamed to `on_line`, stall reported through `stall`, and on cancel
+/// the whole process tree killed (the WSL in-distro sweep included) before
+/// this returns `Err(Cancelled)`.
+fn run_git_op(path: &str, args: &[&str], ctx: OpCtx<'_>) -> Result<GitOut, RunError> {
+    let (cmd, tag) = crate::wsl::git_command_tagged(path, args, &[]);
+    let output = run_with(
+        cmd,
+        RunOptions {
+            timeout: None,
+            cancel: ctx.cancel,
+            on_stderr_line: ctx.on_line,
+            stall: ctx.stall,
+            wsl: tag,
+            ..Default::default()
+        },
+    )?;
+    Ok(GitOut::from_output(&output))
 }
 
-/// Streaming sibling of `run_git`: spawns the SAME WSL-aware `git_command` (so
-/// `GIT_TERMINAL_PROMPT=0` / null stdin / `no_console_window` / `SSH_ASKPASS` are
-/// all inherited unchanged), but pipes stderr and reads it live, calling `on_line`
-/// once per progress segment (see `feed_progress`). stdout is drained
-/// concurrently on its own thread: a child blocked writing to a full, unread
-/// stdout pipe would deadlock (the same hazard `procutil::output_with_timeout`
-/// documents). Deliberately NO timeout — a live-progress remote op is expected to
-/// be long, and the non-streaming `run_git` above never had one either.
-fn run_git_streaming(path: &str, args: &[&str], mut on_line: impl FnMut(&str)) -> Result<GitOut, String> {
-    use std::io::Read;
-    use std::process::Stdio;
-    let mut child = crate::wsl::git_command(path, args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| ierrp("err_remote.run_git_failed", &[("detail", &e.to_string())]))?;
+/// Lock/state snapshot for a cancellable run only — an uncancellable one never
+/// cleans up. A repo git2 can't open just leaves nothing to compare against
+/// (git's own error will say why the op failed).
+fn pre_op_if_cancellable(path: &str, ctx: &OpCtx<'_>) -> Option<PreOp> {
+    ctx.cancel.as_ref()?;
+    crate::trust::open_repo(path).ok().map(|r| cancel_cleanup::pre_op(&r))
+}
 
-    // Drain stdout on a sibling thread so a large stdout can't deadlock the
-    // stderr read loop below (and vice versa).
-    let mut stdout_pipe = child.stdout.take().expect("stdout piped above");
-    let stdout_thread = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout_pipe.read_to_end(&mut buf);
-        buf
-    });
-
-    let mut stderr_pipe = child.stderr.take().expect("stderr piped above");
-    let mut stderr_all: Vec<u8> = Vec::new();
-    let mut seg: Vec<u8> = Vec::new();
-    let mut chunk = [0u8; 4096];
-    loop {
-        match stderr_pipe.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(n) => {
-                stderr_all.extend_from_slice(&chunk[..n]);
-                feed_progress(&chunk[..n], &mut seg, &mut on_line);
-            }
-            Err(_) => break,
-        }
+/// `abort` only for pull: fetch and push never leave a merge/rebase behind, so
+/// one that shows up while they ran is someone else's (a terminal `git
+/// rebase`) and must not be thrown away.
+fn cleanup_after_cancel(path: &str, pre: Option<&PreOp>, skip: Option<&dyn Fn() -> bool>, abort: bool) -> CleanupReport {
+    match pre {
+        Some(pre) => cancel_cleanup::after_cancel(path, pre, skip.is_some_and(|f| f()), abort),
+        None => CleanupReport::default(),
     }
-    // Flush a final segment with no trailing \r/\n (e.g. the last "done." line).
-    if !seg.is_empty() {
-        on_line(String::from_utf8_lossy(&seg).trim_end());
-    }
-
-    let status = child.wait().map_err(|e| ierrp("err_remote.git_wait_failed", &[("detail", &e.to_string())]))?;
-    let stdout = stdout_thread.join().unwrap_or_default();
-    Ok(GitOut {
-        ok: status.success(),
-        code: status.code(),
-        stdout: String::from_utf8_lossy(&stdout).trim().to_string(),
-        stderr: String::from_utf8_lossy(&stderr_all).trim().to_string(),
-    })
 }
 
 /// Best human message from a failed git run (prefer stderr, then stdout).
@@ -252,7 +263,9 @@ fn git_error_message(path: &str, out: &GitOut) -> String {
     // explanation of *why* would just get silently cut off. The raw git
     // stderr (`base`) travels as a param, unlocalized, exactly like it does
     // in the plain-passthrough `else` arm below.
-    if is_wsl && base.contains("Permission denied") && base.contains("publickey") {
+    if cfg!(target_os = "macos") && base.contains("No route to host") {
+        ierrp("err_remote.local_network_hint", &[("base", &base)])
+    } else if is_wsl && base.contains("Permission denied") && base.contains("publickey") {
         ierrp("err_remote.ssh_publickey_wsl_hint", &[("base", &base)])
     } else if base.contains("Host key verification failed") {
         if is_wsl {
@@ -366,9 +379,75 @@ fn validate_tag_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The message for a cancelled fetch/push: the plain key, or its `_locks`
+/// variant naming the lock files the cleanup removed.
+fn cancelled_message(key: &str, report: &CleanupReport) -> String {
+    if report.removed_locks.is_empty() {
+        ierr(key)
+    } else {
+        ierrp(&format!("{key}_locks"), &[("locks", &report.removed_locks.join(", "))])
+    }
+}
+
+fn fetch_args(remote: Option<&str>, progress: bool) -> Vec<&str> {
+    let mut args = vec!["fetch"];
+    if remote.is_none() {
+        args.push("--all");
+    }
+    args.push("--prune");
+    // `--progress` MUST precede `--end-of-options` — anything after that
+    // marker is parsed as a positional (same rule this module documents for
+    // the specific-remote fetch's remote arg).
+    if progress {
+        args.push("--progress");
+    }
+    if let Some(r) = remote {
+        args.extend(["--end-of-options", r]);
+    }
+    args
+}
+
+/// The body of `fetch`/`fetch_stream`, callable without an `AppHandle` (the
+/// integration tests drive it directly). `progress` forces `--progress` so git
+/// writes transfer progress to stderr even though it isn't a terminal.
+///
+/// On cancel: fetch only ever moves remote-tracking refs, so there is nothing
+/// to abort — only lock files the killed git left behind to clean up.
+pub fn fetch_core(path: &str, remote: Option<&str>, progress: bool, ctx: OpCtx<'_>) -> RemoteResult {
+    if let Some(r) = remote {
+        if let Err(e) = validate_remote_name(r) {
+            return RemoteResult::err(e);
+        }
+    }
+    // No git2 needed for the fetch itself: nothing here is derived from repo
+    // state, and an invalid path surfaces git's own "not a git repository"
+    // error just as clearly. (`pre_op` opens the repo only to snapshot locks.)
+    let args = fetch_args(remote, progress);
+    let pre = pre_op_if_cancellable(path, &ctx);
+    let skip = ctx.skip_lock_cleanup;
+    match run_git_op(path, &args, ctx) {
+        Ok(out) if out.ok => RemoteResult::ok(
+            match remote {
+                Some(r) => format!("Fetched {r}."),
+                None => "Fetched all remotes.".to_string(),
+            },
+            None,
+        ),
+        Ok(out) => RemoteResult::err(git_error_message(path, &out)),
+        Err(RunError::Cancelled) => {
+            let report = cleanup_after_cancel(path, pre.as_ref(), skip, false);
+            RemoteResult::cancelled(cancelled_message("err_remote.fetch_cancelled", &report), None)
+        }
+        Err(e) => RemoteResult::err(e.to_ierr("err_remote.run_git_failed")),
+    }
+}
+
 /// Update remote-tracking refs. `remote` fetches just that one remote;
 /// omitted, it fetches every configured remote (`--all`). Always `--prune`s
 /// stale remote-tracking branches that no longer exist on the remote.
+/// Registered as a background job (the auto-fetch timer and the
+/// pull-with-strategy flows call this), so it can be cancelled from the jobs
+/// list like any other.
 /// JS call: `invoke("fetch", { path, remote? })`.
 ///
 /// BUG FIX: was a plain (non-async) `fn` — per `blocking.rs`'s own doc
@@ -380,85 +459,145 @@ fn validate_tag_name(name: &str) -> Result<(), String> {
 /// blocking-task thread pool.
 #[tauri::command]
 #[specta::specta]
-pub async fn fetch(path: String, remote: Option<String>) -> RemoteResult {
+pub async fn fetch(app: AppHandle<Wry>, path: String, remote: Option<String>) -> RemoteResult {
     crate::blocking::run_blocking(move || {
-        if let Some(r) = &remote {
-            if let Err(e) = validate_remote_name(r) {
-                return RemoteResult::err(e);
-            }
-        }
-        // No git2 needed: nothing here is derived from repo state, and an invalid
-        // path surfaces git's own "not a git repository" error just as clearly.
-        let args: Vec<&str> = match &remote {
-            Some(r) => vec!["fetch", "--prune", "--end-of-options", r.as_str()],
-            None => vec!["fetch", "--all", "--prune"],
-        };
-        match run_git(&path, &args) {
-            Ok(out) if out.ok => RemoteResult::ok(
-                match &remote {
-                    Some(r) => format!("Fetched {r}."),
-                    None => "Fetched all remotes.".to_string(),
-                },
-                None,
-            ),
-            Ok(out) => RemoteResult::err(git_error_message(&path, &out)),
-            Err(e) => RemoteResult::err(e),
-        }
+        let job = jobs::begin(&app, JobKind::Fetch, &path, remote.as_deref().unwrap_or(""), true);
+        let skip = || job.others_on_repo();
+        let res = fetch_core(
+            &path,
+            remote.as_deref(),
+            false,
+            OpCtx { cancel: Some(job.token()), skip_lock_cleanup: Some(&skip), ..Default::default() },
+        );
+        job.finish(res.outcome());
+        res
     })
     .await
 }
 
 /// Streaming twin of [`fetch`]: identical behaviour (same validation, args,
 /// success message, and `git_error_message` failure path), but forces
-/// `--progress` so git writes transfer progress to stderr, reads it live via
-/// `run_git_streaming`, and emits each segment as a `"sync-progress"` event so
-/// the frontend's progress modal can show what git is doing. `fetch` (silent,
-/// used by the ambient auto-fetch timer and the pull-with-strategy flows) is
-/// left in place; only the user-initiated topbar/menu Fetch calls this one.
-///
-/// FOLLOW-UP: no process-kill cancel yet — the modal is dismissable and the op
-/// runs to completion in the background (`fetch` only moves remote-tracking
-/// refs, so a background finish is harmless). A real cancel would need a shared
-/// `Child` handle + a `sync_cancel` command (mirroring `bisect_run_cancel`), and
-/// killing `wsl.exe` doesn't reliably kill the inner git on the WSL path.
+/// `--progress`, emits each stderr segment as a `"sync-progress"` event for
+/// the frontend's progress modal, and reports a stall (no output for
+/// `NETWORK_STALL`) through `"job-progress"`. A foreground job: the modal's
+/// Cancel (or Escape) calls `job_cancel` on it. `fetch` (silent) is left in
+/// place for the ambient auto-fetch timer and the pull-with-strategy flows;
+/// only the user-initiated topbar/menu Fetch calls this one.
 /// JS call: `invoke("fetch_stream", { path, remote? })`.
 #[tauri::command]
 #[specta::specta]
 pub async fn fetch_stream(app: AppHandle<Wry>, path: String, remote: Option<String>) -> RemoteResult {
     crate::blocking::run_blocking(move || {
-        if let Some(r) = &remote {
-            if let Err(e) = validate_remote_name(r) {
-                return RemoteResult::err(e);
-            }
-        }
-        // `--progress` MUST precede `--end-of-options` — anything after that
-        // marker is parsed as a positional (same rule this module documents for
-        // the specific-remote fetch's remote arg).
-        let args: Vec<&str> = match &remote {
-            Some(r) => vec!["fetch", "--prune", "--progress", "--end-of-options", r.as_str()],
-            None => vec!["fetch", "--all", "--prune", "--progress"],
-        };
-        let mut emit = |line: &str| {
-            crate::event_util::emit_on_main(&app, "sync-progress", SyncProgress { phase: "fetch".into(), line: line.to_string() });
-        };
-        match run_git_streaming(&path, &args, &mut emit) {
-            Ok(out) if out.ok => RemoteResult::ok(
-                match &remote {
-                    Some(r) => format!("Fetched {r}."),
-                    None => "Fetched all remotes.".to_string(),
-                },
-                None,
-            ),
-            Ok(out) => RemoteResult::err(git_error_message(&path, &out)),
-            Err(e) => RemoteResult::err(e),
-        }
+        let job = jobs::begin(&app, JobKind::Fetch, &path, remote.as_deref().unwrap_or(""), false);
+        let res = stream_op(&app, &job, "fetch", |ctx| fetch_core(&path, remote.as_deref(), true, ctx));
+        job.finish(res.outcome());
+        res
     })
     .await
 }
 
+/// Shared wiring for the three `*_stream` commands: the job's cancel token,
+/// `"sync-progress"` emission for each stderr segment, the stall hook feeding
+/// `"job-progress"`, and the cancel-time lock-cleanup guard.
+fn stream_op(
+    app: &AppHandle<Wry>,
+    job: &jobs::Job,
+    phase: &'static str,
+    run: impl FnOnce(OpCtx<'_>) -> RemoteResult,
+) -> RemoteResult {
+    let mut emit = |line: &str| {
+        crate::event_util::emit_on_main(app, "sync-progress", SyncProgress { phase: phase.into(), line: line.to_string() });
+    };
+    let mut on_stall = job.stall_sink();
+    let skip = || job.others_on_repo();
+    run(OpCtx {
+        cancel: Some(job.token()),
+        on_line: Some(&mut emit),
+        stall: Some(StallHook { after: NETWORK_STALL, on_change: &mut on_stall }),
+        skip_lock_cleanup: Some(&skip),
+    })
+}
+
+/// Run `run` as a BACKGROUND job (no progress modal — the jobs indicator is
+/// where it shows and is cancelled): the job's cancel token, stall reporting
+/// when the kind has a threshold, and the cancel-time lock-cleanup guard.
+pub(crate) fn background_op<R: JobResult>(
+    app: &AppHandle<Wry>,
+    kind: JobKind,
+    path: &str,
+    label: &str,
+    run: impl FnOnce(OpCtx<'_>) -> R,
+) -> R {
+    let job = jobs::begin(app, kind, path, label, true);
+    let res = {
+        let mut on_stall = job.stall_sink();
+        let skip = || job.others_on_repo();
+        run(OpCtx {
+            cancel: Some(job.token()),
+            on_line: None,
+            stall: kind.stall_after().map(|after| StallHook { after, on_change: &mut on_stall }),
+            skip_lock_cleanup: Some(&skip),
+        })
+    };
+    job.finish(res.outcome());
+    res
+}
+
+/// The body of `pull`/`pull_stream` (see `fetch_core` for why it's split out).
+/// Snapshots first, then `git pull --ff-only`.
+///
+/// On cancel: lock files the killed git left behind are removed, and if the
+/// pull was caught mid-merge/rebase (possible only with a rebase config on top
+/// of `--ff-only`) that is `--abort`ed — both only when they're ours (see
+/// cancel_cleanup.rs). Either way the message points at the pre-pull snapshot,
+/// which Undo restores.
+pub fn pull_core(path: &str, progress: bool, ctx: OpCtx<'_>) -> RemoteResult {
+    let repo = match open_repo(path) {
+        Ok(r) => r,
+        Err(w) => return w,
+    };
+    let backup = match take_snapshot(&repo) {
+        Ok(b) => b,
+        Err(e) => return RemoteResult::err(ierrp("err_remote.snapshot_failed", &[("detail", &e)])),
+    };
+    drop(repo);
+    let args: &[&str] = if progress { &["pull", "--ff-only", "--progress"] } else { &["pull", "--ff-only"] };
+    // AFTER the snapshot: its own ref write must not count as "ours" later.
+    let pre = pre_op_if_cancellable(path, &ctx);
+    let skip = ctx.skip_lock_cleanup;
+    match run_git_op(path, args, ctx) {
+        Ok(out) if out.ok => {
+            let msg = if out.stdout.contains("Already up to date") {
+                "Already up to date.".to_string()
+            } else {
+                format!("Pulled (snapshot {}).", short_backup(&backup))
+            };
+            RemoteResult::ok(msg, Some(backup))
+        }
+        // e.g. "fatal: Not possible to fast-forward, aborting."
+        Ok(out) => RemoteResult::err(git_error_message(path, &out)),
+        Err(RunError::Cancelled) => {
+            let report = cleanup_after_cancel(path, pre.as_ref(), skip, true);
+            let snapshot = short_backup(&backup);
+            let locks = report.removed_locks.join(", ");
+            let msg = match (report.removed_locks.is_empty(), report.aborted) {
+                (true, None) => ierrp("err_remote.pull_cancelled", &[("snapshot", &snapshot)]),
+                (false, None) => ierrp("err_remote.pull_cancelled_locks", &[("snapshot", &snapshot), ("locks", &locks)]),
+                (true, Some(op)) => ierrp("err_remote.pull_cancelled_aborted", &[("snapshot", &snapshot), ("op", op)]),
+                (false, Some(op)) => ierrp(
+                    "err_remote.pull_cancelled_locks_aborted",
+                    &[("snapshot", &snapshot), ("locks", &locks), ("op", op)],
+                ),
+            };
+            RemoteResult::cancelled(msg, Some(backup))
+        }
+        Err(e) => RemoteResult::err(e.to_ierr("err_remote.run_git_failed")),
+    }
+}
+
 /// Fast-forward the current branch to its upstream (`git pull --ff-only`).
 /// Refuses (git's own message) rather than merging/rebasing on divergence —
-/// see module doc for why.
+/// see module doc for why. A background job, like `fetch`.
 /// JS call: `invoke("pull", { path })`.
 ///
 /// BUG FIX: was a plain (non-async) `fn` — per `blocking.rs`'s own doc
@@ -469,29 +608,13 @@ pub async fn fetch_stream(app: AppHandle<Wry>, path: String, remote: Option<Stri
 /// moves the whole body onto Tauri's blocking-task thread pool.
 #[tauri::command]
 #[specta::specta]
-pub async fn pull(path: String) -> RemoteResult {
+pub async fn pull(app: AppHandle<Wry>, path: String) -> RemoteResult {
     crate::blocking::run_blocking(move || {
-        let repo = match open_repo(&path) {
-            Ok(r) => r,
-            Err(w) => return w,
-        };
-        let backup = match take_snapshot(&repo) {
-            Ok(b) => b,
-            Err(e) => return RemoteResult::err(ierrp("err_remote.snapshot_failed", &[("detail", &e)])),
-        };
-        match run_git(&path, &["pull", "--ff-only"]) {
-            Ok(out) if out.ok => {
-                let msg = if out.stdout.contains("Already up to date") {
-                    "Already up to date.".to_string()
-                } else {
-                    format!("Pulled (snapshot {}).", short_backup(&backup))
-                };
-                RemoteResult::ok(msg, Some(backup))
-            }
-            // e.g. "fatal: Not possible to fast-forward, aborting."
-            Ok(out) => RemoteResult::err(git_error_message(&path, &out)),
-            Err(e) => RemoteResult::err(e),
-        }
+        let job = jobs::begin(&app, JobKind::Pull, &path, "", true);
+        let skip = || job.others_on_repo();
+        let res = pull_core(&path, false, OpCtx { cancel: Some(job.token()), skip_lock_cleanup: Some(&skip), ..Default::default() });
+        job.finish(res.outcome());
+        res
     })
     .await
 }
@@ -499,120 +622,112 @@ pub async fn pull(path: String) -> RemoteResult {
 /// Streaming twin of [`pull`]: identical behaviour — takes the SAME pre-op
 /// safety snapshot, stays `--ff-only`, returns the same `backup_ref`, and routes
 /// failures through the same `git_error_message` — but forces `--progress` (git
-/// pull forwards it to the underlying fetch) and streams stderr via
-/// `run_git_streaming`, emitting `"sync-progress"` events for the modal. The
-/// ff-only merge summary ("Already up to date." / "Updating …") still lands on
-/// stdout, which is captured intact, so the success-message parse below is
-/// unchanged. See `fetch_stream` for the (deferred) cancellation rationale.
+/// pull forwards it to the underlying fetch), emits `"sync-progress"` events for
+/// the modal and reports stalls, as `fetch_stream` does. The ff-only merge
+/// summary ("Already up to date." / "Updating …") still lands on stdout, which
+/// is captured intact, so the success-message parse is unchanged.
 /// JS call: `invoke("pull_stream", { path })`.
 #[tauri::command]
 #[specta::specta]
 pub async fn pull_stream(app: AppHandle<Wry>, path: String) -> RemoteResult {
     crate::blocking::run_blocking(move || {
-        let repo = match open_repo(&path) {
-            Ok(r) => r,
-            Err(w) => return w,
-        };
-        let backup = match take_snapshot(&repo) {
-            Ok(b) => b,
-            Err(e) => return RemoteResult::err(ierrp("err_remote.snapshot_failed", &[("detail", &e)])),
-        };
-        let mut emit = |line: &str| {
-            crate::event_util::emit_on_main(&app, "sync-progress", SyncProgress { phase: "pull".into(), line: line.to_string() });
-        };
-        match run_git_streaming(&path, &["pull", "--ff-only", "--progress"], &mut emit) {
-            Ok(out) if out.ok => {
-                let msg = if out.stdout.contains("Already up to date") {
-                    "Already up to date.".to_string()
-                } else {
-                    format!("Pulled (snapshot {}).", short_backup(&backup))
-                };
-                RemoteResult::ok(msg, Some(backup))
-            }
-            Ok(out) => RemoteResult::err(git_error_message(&path, &out)),
-            Err(e) => RemoteResult::err(e),
-        }
+        let job = jobs::begin(&app, JobKind::Pull, &path, "", false);
+        let res = stream_op(&app, &job, "pull", |ctx| pull_core(&path, true, ctx));
+        job.finish(res.outcome());
+        res
     })
     .await
 }
 
+/// The body of `pull_from`/`pull_from_stream`: one-off fast-forward pull from
+/// an explicit `<remote>` and `<branch>` into the current branch without
+/// modifying the current branch's configured upstream. Snapshots first and uses
+/// the same cancel cleanup as [`pull_core`].
+pub fn pull_from_core(path: &str, remote: &str, branch: &str, progress: bool, ctx: OpCtx<'_>) -> RemoteResult {
+    if let Err(e) = validate_remote_name(remote) {
+        return RemoteResult::err(e);
+    }
+    if let Err(e) = validate_branch_name(branch) {
+        return RemoteResult::err(e);
+    }
+    let repo = match open_repo(path) {
+        Ok(r) => r,
+        Err(w) => return w,
+    };
+    let backup = match take_snapshot(&repo) {
+        Ok(b) => b,
+        Err(e) => return RemoteResult::err(ierrp("err_remote.snapshot_failed", &[("detail", &e)])),
+    };
+    drop(repo);
+    let args: Vec<&str> = if progress {
+        vec!["pull", "--ff-only", "--progress", "--end-of-options", remote, branch]
+    } else {
+        vec!["pull", "--ff-only", "--end-of-options", remote, branch]
+    };
+    let pre = pre_op_if_cancellable(path, &ctx);
+    let skip = ctx.skip_lock_cleanup;
+    match run_git_op(path, &args, ctx) {
+        Ok(out) if out.ok => {
+            let msg = if out.stdout.contains("Already up to date") {
+                "Already up to date.".to_string()
+            } else {
+                format!("Pulled {remote}/{branch} (snapshot {}).", short_backup(&backup))
+            };
+            RemoteResult::ok(msg, Some(backup))
+        }
+        Ok(out) => RemoteResult::err(git_error_message(path, &out)),
+        Err(RunError::Cancelled) => {
+            let report = cleanup_after_cancel(path, pre.as_ref(), skip, true);
+            let snapshot = short_backup(&backup);
+            let locks = report.removed_locks.join(", ");
+            let msg = match (report.removed_locks.is_empty(), report.aborted) {
+                (true, None) => ierrp("err_remote.pull_cancelled", &[("snapshot", &snapshot)]),
+                (false, None) => ierrp("err_remote.pull_cancelled_locks", &[("snapshot", &snapshot), ("locks", &locks)]),
+                (true, Some(op)) => ierrp("err_remote.pull_cancelled_aborted", &[("snapshot", &snapshot), ("op", op)]),
+                (false, Some(op)) => ierrp(
+                    "err_remote.pull_cancelled_locks_aborted",
+                    &[("snapshot", &snapshot), ("locks", &locks), ("op", op)],
+                ),
+            };
+            RemoteResult::cancelled(msg, Some(backup))
+        }
+        Err(e) => RemoteResult::err(e.to_ierr("err_remote.run_git_failed")),
+    }
+}
+
 /// One-off fast-forward pull from an explicit `<remote>` and `<branch>` into
 /// the current branch (`git pull --ff-only --end-of-options <remote> <branch>`),
-/// without modifying the current branch's configured upstream. Takes the same
-/// pre-op safety snapshot as [`pull`] and refuses on divergence.
+/// without modifying the current branch's configured upstream. A background
+/// job, like [`pull`].
 /// JS call: `invoke("pull_from", { path, remote, branch })`.
 #[tauri::command]
 #[specta::specta]
-pub async fn pull_from(path: String, remote: String, branch: String) -> RemoteResult {
+pub async fn pull_from(app: AppHandle<Wry>, path: String, remote: String, branch: String) -> RemoteResult {
     crate::blocking::run_blocking(move || {
-        if let Err(e) = validate_remote_name(&remote) {
-            return RemoteResult::err(e);
-        }
-        if let Err(e) = validate_branch_name(&branch) {
-            return RemoteResult::err(e);
-        }
-        let repo = match open_repo(&path) {
-            Ok(r) => r,
-            Err(w) => return w,
-        };
-        let backup = match take_snapshot(&repo) {
-            Ok(b) => b,
-            Err(e) => return RemoteResult::err(ierrp("err_remote.snapshot_failed", &[("detail", &e)])),
-        };
-        match run_git(&path, &["pull", "--ff-only", "--end-of-options", &remote, &branch]) {
-            Ok(out) if out.ok => {
-                let msg = if out.stdout.contains("Already up to date") {
-                    "Already up to date.".to_string()
-                } else {
-                    format!("Pulled {remote}/{branch} (snapshot {}).", short_backup(&backup))
-                };
-                RemoteResult::ok(msg, Some(backup))
-            }
-            Ok(out) => RemoteResult::err(git_error_message(&path, &out)),
-            Err(e) => RemoteResult::err(e),
-        }
+        let label = format!("{remote}/{branch}");
+        let job = jobs::begin(&app, JobKind::Pull, &path, &label, true);
+        let skip = || job.others_on_repo();
+        let res = pull_from_core(&path, &remote, &branch, false, OpCtx { cancel: Some(job.token()), skip_lock_cleanup: Some(&skip), ..Default::default() });
+        job.finish(res.outcome());
+        res
     })
     .await
 }
 
 /// Streaming twin of [`pull_from`]: identical behaviour — snapshots first,
 /// stays `--ff-only`, leaves the current branch's upstream untouched — but
-/// forces `--progress` and emits `"sync-progress"` events (phase `"pull"`)
-/// for the live-progress modal.
+/// forces `--progress`, emits `"sync-progress"` events (phase `"pull"`), and
+/// reports stalls for the live-progress modal.
 /// JS call: `invoke("pull_from_stream", { path, remote, branch })`.
 #[tauri::command]
 #[specta::specta]
 pub async fn pull_from_stream(app: AppHandle<Wry>, path: String, remote: String, branch: String) -> RemoteResult {
     crate::blocking::run_blocking(move || {
-        if let Err(e) = validate_remote_name(&remote) {
-            return RemoteResult::err(e);
-        }
-        if let Err(e) = validate_branch_name(&branch) {
-            return RemoteResult::err(e);
-        }
-        let repo = match open_repo(&path) {
-            Ok(r) => r,
-            Err(w) => return w,
-        };
-        let backup = match take_snapshot(&repo) {
-            Ok(b) => b,
-            Err(e) => return RemoteResult::err(ierrp("err_remote.snapshot_failed", &[("detail", &e)])),
-        };
-        let mut emit = |line: &str| {
-            crate::event_util::emit_on_main(&app, "sync-progress", SyncProgress { phase: "pull".into(), line: line.to_string() });
-        };
-        match run_git_streaming(&path, &["pull", "--ff-only", "--progress", "--end-of-options", &remote, &branch], &mut emit) {
-            Ok(out) if out.ok => {
-                let msg = if out.stdout.contains("Already up to date") {
-                    "Already up to date.".to_string()
-                } else {
-                    format!("Pulled {remote}/{branch} (snapshot {}).", short_backup(&backup))
-                };
-                RemoteResult::ok(msg, Some(backup))
-            }
-            Ok(out) => RemoteResult::err(git_error_message(&path, &out)),
-            Err(e) => RemoteResult::err(e),
-        }
+        let label = format!("{remote}/{branch}");
+        let job = jobs::begin(&app, JobKind::Pull, &path, &label, false);
+        let res = stream_op(&app, &job, "pull", |ctx| pull_from_core(&path, &remote, &branch, true, ctx));
+        job.finish(res.outcome());
+        res
     })
     .await
 }
@@ -686,8 +801,19 @@ pub async fn current_upstream(path: String) -> Result<Option<String>, String> {
 /// Tauri's blocking-task thread pool so it can't freeze the window.
 #[tauri::command]
 #[specta::specta]
-pub async fn reset_branch_to_upstream(path: String, branch: String) -> RemoteResult {
+pub async fn reset_branch_to_upstream(app: AppHandle<Wry>, path: String, branch: String) -> RemoteResult {
     crate::blocking::run_blocking(move || {
+        background_op(&app, JobKind::ResetToUpstream, &path.clone(), &branch.clone(), |ctx| reset_branch_to_upstream_core(path, branch, ctx))
+    })
+    .await
+}
+
+/// The body of [`reset_branch_to_upstream`]. A cancel can stop `reset --hard`
+/// part-way through the working tree: the lock it held is removed (when it is
+/// ours), and the message points at the snapshot taken first, which Undo
+/// restores.
+pub fn reset_branch_to_upstream_core(path: String, branch: String, ctx: OpCtx<'_>) -> RemoteResult {
+    {
         if let Err(e) = validate_branch_name(&branch) {
             return RemoteResult::err(e);
         }
@@ -727,10 +853,15 @@ pub async fn reset_branch_to_upstream(path: String, branch: String) -> RemoteRes
         // --end-of-options -f <branch> <start>` misparses `-f` as a positional
         // once it comes after the marker ("usage: git branch ..."); only
         // `-f --end-of-options <branch> <start>` (flag first) works.
+        drop(upstream);
+        drop(local);
+        drop(repo);
+        let pre = pre_op_if_cancellable(&path, &ctx);
+        let skip = ctx.skip_lock_cleanup;
         let out = if is_current {
-            run_git(&path, &["reset", "--hard", "--end-of-options", &upstream_name])
+            run_git_op(&path, &["reset", "--hard", "--end-of-options", &upstream_name], ctx)
         } else {
-            run_git(&path, &["branch", "-f", "--end-of-options", &branch, &upstream_name])
+            run_git_op(&path, &["branch", "-f", "--end-of-options", &branch, &upstream_name], ctx)
         };
         match out {
             Ok(out) if out.ok => RemoteResult::ok(
@@ -738,15 +869,153 @@ pub async fn reset_branch_to_upstream(path: String, branch: String) -> RemoteRes
                 Some(backup),
             ),
             Ok(out) => RemoteResult::err(git_error_message(&path, &out)),
-            Err(e) => RemoteResult::err(e),
+            Err(RunError::Cancelled) => {
+                let report = cleanup_after_cancel(&path, pre.as_ref(), skip, false);
+                let snapshot = short_backup(&backup);
+                let msg = if report.removed_locks.is_empty() {
+                    ierrp("err_remote.reset_cancelled", &[("branch", &branch), ("snapshot", &snapshot)])
+                } else {
+                    ierrp(
+                        "err_remote.reset_cancelled_locks",
+                        &[("branch", &branch), ("snapshot", &snapshot), ("locks", &report.removed_locks.join(", "))],
+                    )
+                };
+                RemoteResult::cancelled(msg, Some(backup))
+            }
+            Err(e) => RemoteResult::err(e.to_ierr("err_remote.run_git_failed")),
         }
-    })
-    .await
+    }
+}
+
+/// HEAD's branch name, if HEAD is on one — `push`'s target and its job label.
+fn head_branch(repo: &Repository) -> Option<String> {
+    repo.head().ok().filter(|h| h.is_branch()).and_then(|h| h.shorthand().map(|s| s.to_string()))
+}
+
+/// Where pushing the current branch goes, as an explicit refspec.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PushTarget {
+    pub remote: String,
+    /// `refs/heads/<branch>:<dest>`, both sides fully qualified.
+    pub refspec: String,
+}
+
+/// Resolve where `git push` (no arguments) would send `branch`, the way git
+/// resolves it for that single branch, and spell it out as `refs/heads/<b>:
+/// <dest>`. GitCat never runs a bare `git push`: `remote.<r>.push =
+/// refs/*:refs/*` or a mirror remote would carry its own `refs/gitgui/*`
+/// snapshots (and 2.0's `refs/gitcat/*` op log) to the server, and
+/// `push.default=matching` would push every same-named branch, not the one
+/// the UI said.
+///
+/// - remote: `branch.<b>.pushRemote`, else `remote.pushDefault`, else the
+///   upstream's remote;
+/// - destination, by `push.default` (unset = `simple`):
+///   - `simple`: the same-named branch; to the upstream's own remote it must
+///     also BE the upstream, else refuse (git's own guard against pushing a
+///     `feature` made from `origin/main` onto `main`);
+///   - `upstream`/`tracking`: the upstream branch; refused when pushing to a
+///     remote other than the upstream's;
+///   - `current`, and `matching`: the same-named branch (GitCat pushes the
+///     current branch only, whatever `matching` would add);
+///   - `nothing`: refused.
+///
+/// `Err` is an i18n string. `None` upstream (`branch.<b>.remote` unset) is the
+/// caller's "publish" case, not handled here.
+pub fn push_target(repo: &Repository, branch: &str) -> Result<Option<PushTarget>, String> {
+    let cfg = repo.config().map_err(|e| ierrp("err_remote.cannot_read_config", &[("detail", e.message())]))?;
+    let get = |key: &str| cfg.get_string(key).ok().filter(|v| !v.is_empty());
+    let Some(upstream_remote) = get(&format!("branch.{branch}.remote")) else {
+        return Ok(None);
+    };
+    let upstream_merge = get(&format!("branch.{branch}.merge"));
+    let remote = get(&format!("branch.{branch}.pushRemote")).or_else(|| get("remote.pushDefault")).unwrap_or(upstream_remote.clone());
+    if cfg.get_bool(&format!("remote.{remote}.mirror")).unwrap_or(false) {
+        return Err(ierrp("err_remote.push_mirror_remote", &[("remote", &remote)]));
+    }
+    let same_name = format!("refs/heads/{branch}");
+    let triangular = remote != upstream_remote;
+    let dest = match get("push.default").map(|m| m.to_ascii_lowercase()).as_deref() {
+        Some("nothing") => return Err(ierr("err_remote.push_default_nothing")),
+        Some("current") | Some("matching") => same_name.clone(),
+        Some("upstream") | Some("tracking") => {
+            if triangular {
+                return Err(ierrp("err_remote.push_upstream_not_push_remote", &[("remote", &remote), ("upstream", &upstream_remote)]));
+            }
+            upstream_merge.ok_or_else(|| ierr("err_remote.push_no_upstream_branch"))?
+        }
+        _ => {
+            if !triangular && upstream_merge.as_deref() != Some(same_name.as_str()) {
+                let upstream = upstream_merge.as_deref().unwrap_or("").trim_start_matches("refs/heads/");
+                return Err(ierrp(
+                    "err_remote.push_upstream_name_differs",
+                    &[("branch", branch), ("upstream", &format!("{upstream_remote}/{upstream}"))],
+                ));
+            }
+            same_name.clone()
+        }
+    };
+    Ok(Some(PushTarget { remote, refspec: format!("{same_name}:{dest}") }))
+}
+
+/// The job label for a push: the branch it will push, or "" if that can't be
+/// read (push_core then reports why).
+fn push_label(path: &str) -> String {
+    crate::trust::open_repo(path).ok().and_then(|r| head_branch(&r)).unwrap_or_default()
+}
+
+/// The body of `push`/`push_stream` (see `fetch_core` for why it's split out).
+///
+/// On cancel there is nothing local to abort — push never touches local state
+/// — but whether the REMOTE took the update is unknowable from here, and the
+/// message says so. Lock files the killed git left behind are still cleaned up.
+pub fn push_core(path: &str, progress: bool, ctx: OpCtx<'_>) -> RemoteResult {
+    let repo = match open_repo(path) {
+        Ok(r) => r,
+        Err(w) => return w,
+    };
+    let branch = match head_branch(&repo) {
+        Some(b) => b,
+        None => return RemoteResult::err(ierr("err_remote.head_not_on_branch_push")),
+    };
+    let target = match push_target(&repo, &branch) {
+        Ok(t) => t,
+        Err(e) => return RemoteResult::err(e),
+    };
+    drop(repo);
+    let has_upstream = target.is_some();
+
+    // Always an explicit refspec, never a bare `git push` (see push_target).
+    let publish = format!("refs/heads/{branch}:refs/heads/{branch}");
+    let mut args = vec!["push"];
+    if progress {
+        args.push("--progress");
+    }
+    match &target {
+        Some(t) => args.extend(["--end-of-options", t.remote.as_str(), t.refspec.as_str()]),
+        None => args.extend(["--set-upstream", "origin", "--end-of-options", publish.as_str()]),
+    }
+    let pre = pre_op_if_cancellable(path, &ctx);
+    let skip = ctx.skip_lock_cleanup;
+    match run_git_op(path, &args, ctx) {
+        Ok(out) if out.ok => RemoteResult::ok(
+            if has_upstream { format!("Pushed {branch}.") } else { format!("Published {branch} to origin.") },
+            None,
+        ),
+        // e.g. "! [rejected] ... (non-fast-forward)" or "fatal: 'origin' does not appear to be a git repository"
+        Ok(out) => RemoteResult::err(git_error_message(path, &out)),
+        Err(RunError::Cancelled) => {
+            let report = cleanup_after_cancel(path, pre.as_ref(), skip, false);
+            RemoteResult::cancelled(cancelled_message("err_remote.push_cancelled", &report), None)
+        }
+        Err(e) => RemoteResult::err(e.to_ierr("err_remote.run_git_failed")),
+    }
 }
 
 /// Push the current branch. Publishes to "origin" with `--set-upstream` when
 /// it has no configured upstream yet; otherwise a plain `git push`. Never
 /// force-pushes — a non-fast-forward rejection surfaces git's own message.
+/// A background job, like `fetch`.
 /// JS call: `invoke("push", { path })`.
 ///
 /// BUG FIX: was a plain (non-async) `fn` — per `blocking.rs`'s own doc
@@ -757,32 +1026,30 @@ pub async fn reset_branch_to_upstream(path: String, branch: String) -> RemoteRes
 /// onto Tauri's blocking-task thread pool.
 #[tauri::command]
 #[specta::specta]
-pub async fn push(path: String) -> RemoteResult {
+pub async fn push(app: AppHandle<Wry>, path: String) -> RemoteResult {
     crate::blocking::run_blocking(move || {
-        let repo = match open_repo(&path) {
-            Ok(r) => r,
-            Err(w) => return w,
-        };
-        let branch = match repo.head().ok().filter(|h| h.is_branch()).and_then(|h| h.shorthand().map(|s| s.to_string())) {
-            Some(b) => b,
-            None => return RemoteResult::err(ierr("err_remote.head_not_on_branch_push")),
-        };
-        let has_upstream = repo.find_branch(&branch, BranchType::Local).ok().and_then(|b| b.upstream().ok()).is_some();
+        let job = jobs::begin(&app, JobKind::Push, &path, &push_label(&path), true);
+        let skip = || job.others_on_repo();
+        let res = push_core(&path, false, OpCtx { cancel: Some(job.token()), skip_lock_cleanup: Some(&skip), ..Default::default() });
+        job.finish(res.outcome());
+        res
+    })
+    .await
+}
 
-        let out = if has_upstream {
-            run_git(&path, &["push"])
-        } else {
-            run_git(&path, &["push", "--set-upstream", "origin", "--end-of-options", &branch])
-        };
-        match out {
-            Ok(out) if out.ok => RemoteResult::ok(
-                if has_upstream { format!("Pushed {branch}.") } else { format!("Published {branch} to origin.") },
-                None,
-            ),
-            // e.g. "! [rejected] ... (non-fast-forward)" or "fatal: 'origin' does not appear to be a git repository"
-            Ok(out) => RemoteResult::err(git_error_message(&path, &out)),
-            Err(e) => RemoteResult::err(e),
-        }
+/// Streaming twin of [`push`]: identical behaviour and arguments, plus
+/// `--progress`, `"sync-progress"` events and stall reporting exactly as
+/// `fetch_stream` does — the topbar Push shows the same progress modal (with
+/// the same Cancel) as Fetch and Pull.
+/// JS call: `invoke("push_stream", { path })`.
+#[tauri::command]
+#[specta::specta]
+pub async fn push_stream(app: AppHandle<Wry>, path: String) -> RemoteResult {
+    crate::blocking::run_blocking(move || {
+        let job = jobs::begin(&app, JobKind::Push, &path, &push_label(&path), false);
+        let res = stream_op(&app, &job, "push", |ctx| push_core(&path, true, ctx));
+        job.finish(res.outcome());
+        res
     })
     .await
 }
@@ -853,8 +1120,18 @@ pub async fn push(path: String) -> RemoteResult {
 /// onto Tauri's blocking-task thread pool.
 #[tauri::command]
 #[specta::specta]
-pub async fn force_push(path: String, lease: bool) -> RemoteResult {
+pub async fn force_push(app: AppHandle<Wry>, path: String, lease: bool) -> RemoteResult {
     crate::blocking::run_blocking(move || {
+        let label = push_label(&path);
+        background_op(&app, JobKind::ForcePush, &path.clone(), &label, |ctx| force_push_core(path, lease, ctx))
+    })
+    .await
+}
+
+/// The body of [`force_push`]. On cancel, like `push_core`: whether the
+/// remote took the update can't be known from here, and the message says so.
+pub fn force_push_core(path: String, lease: bool, ctx: OpCtx<'_>) -> RemoteResult {
+    {
         let repo = match open_repo(&path) {
             Ok(r) => r,
             Err(w) => return w,
@@ -863,20 +1140,19 @@ pub async fn force_push(path: String, lease: bool) -> RemoteResult {
             Some(b) => b,
             None => return RemoteResult::err(ierr("err_remote.head_not_on_branch_force_push")),
         };
-        let has_upstream = repo.find_branch(&branch, BranchType::Local).ok().and_then(|b| b.upstream().ok()).is_some();
-        if !has_upstream {
-            return RemoteResult::err(ierr("err_remote.no_upstream_use_push"));
-        }
-        let remote = match repo.branch_upstream_remote(&format!("refs/heads/{branch}")) {
-            Ok(buf) => match buf.as_str() {
-                Some(s) => s.to_string(),
-                None => return RemoteResult::err(ierr("err_remote.upstream_remote_not_utf8")),
-            },
-            Err(e) => return RemoteResult::err(ierrp("err_remote.cannot_resolve_upstream_remote", &[("detail", &e.to_string())])),
+        // The same destination a plain push would use (push_target), so a
+        // force-push can only ever rewrite the branch Push would update.
+        let target = match push_target(&repo, &branch) {
+            Ok(Some(t)) => t,
+            Ok(None) => return RemoteResult::err(ierr("err_remote.no_upstream_use_push")),
+            Err(e) => return RemoteResult::err(e),
         };
 
+        drop(repo);
         let flag = if lease { "--force-with-lease" } else { "--force" };
-        let out = run_git(&path, &["push", flag, "--end-of-options", &remote, &branch]);
+        let pre = pre_op_if_cancellable(&path, &ctx);
+        let skip = ctx.skip_lock_cleanup;
+        let out = run_git_op(&path, &["push", flag, "--end-of-options", &target.remote, &target.refspec], ctx);
         match out {
             Ok(out) if out.ok => {
                 RemoteResult::ok(format!("Force-pushed {branch} ({}).", if lease { "lease" } else { "forced" }), None)
@@ -885,10 +1161,13 @@ pub async fn force_push(path: String, lease: bool) -> RemoteResult {
             // and the remote moved since our last fetch — never silently retried
             // as a raw force; see this function's own doc comment.
             Ok(out) => RemoteResult::err(git_error_message(&path, &out)),
-            Err(e) => RemoteResult::err(e),
+            Err(RunError::Cancelled) => {
+                let report = cleanup_after_cancel(&path, pre.as_ref(), skip, false);
+                RemoteResult::cancelled(cancelled_message("err_remote.push_cancelled", &report), None)
+            }
+            Err(e) => RemoteResult::err(e.to_ierr("err_remote.run_git_failed")),
         }
-    })
-    .await
+    }
 }
 
 /// Push a single tag (`git push <remote> refs/tags/<name>:refs/tags/<name>`).
@@ -926,8 +1205,16 @@ pub async fn force_push(path: String, lease: bool) -> RemoteResult {
 /// `async fn` + `run_blocking` moves it onto Tauri's blocking-task thread pool.
 #[tauri::command]
 #[specta::specta]
-pub async fn push_tag(path: String, remote: Option<String>, name: String) -> RemoteResult {
+pub async fn push_tag(app: AppHandle<Wry>, path: String, remote: Option<String>, name: String) -> RemoteResult {
     crate::blocking::run_blocking(move || {
+        background_op(&app, JobKind::PushTag, &path.clone(), &name.clone(), |ctx| push_tag_core(path, remote, name, ctx))
+    })
+    .await
+}
+
+/// The body of [`push_tag`].
+pub fn push_tag_core(path: String, remote: Option<String>, name: String, ctx: OpCtx<'_>) -> RemoteResult {
+    {
         let remote = remote.unwrap_or_else(|| "origin".to_string());
         if let Err(e) = validate_remote_name(&remote) {
             return RemoteResult::err(e);
@@ -938,16 +1225,21 @@ pub async fn push_tag(path: String, remote: Option<String>, name: String) -> Rem
         // No git2, no snapshot: pushing a tag doesn't touch local state at all —
         // same rationale as plain `push` (see module doc comment).
         let refspec = format!("refs/tags/{name}:refs/tags/{name}");
-        match run_git(&path, &["push", "--end-of-options", &remote, &refspec]) {
+        let pre = pre_op_if_cancellable(&path, &ctx);
+        let skip = ctx.skip_lock_cleanup;
+        match run_git_op(&path, &["push", "--end-of-options", &remote, &refspec], ctx) {
             Ok(out) if out.ok => RemoteResult::ok(format!("Pushed tag {name} to {remote}."), None),
             // e.g. "! [rejected] <name> -> <name> (already exists)" — never forced.
             // Or, if `name` is a branch with no same-named local tag: "error: src
             // refspec refs/tags/<name> does not match any" — never a branch push.
             Ok(out) => RemoteResult::err(git_error_message(&path, &out)),
-            Err(e) => RemoteResult::err(e),
+            Err(RunError::Cancelled) => {
+                let report = cleanup_after_cancel(&path, pre.as_ref(), skip, false);
+                RemoteResult::cancelled(cancelled_message("err_remote.push_cancelled", &report), None)
+            }
+            Err(e) => RemoteResult::err(e.to_ierr("err_remote.run_git_failed")),
         }
-    })
-    .await
+    }
 }
 
 /// Push a SPECIFIC local branch — not necessarily HEAD/the checked-out one —
@@ -1001,19 +1293,84 @@ pub async fn push_tag(path: String, remote: Option<String>, name: String) -> Rem
 /// body onto Tauri's blocking-task thread pool.
 #[tauri::command]
 #[specta::specta]
-pub async fn push_branch(path: String, branch: String, remote: Option<String>, remote_branch: Option<String>) -> RemoteResult {
+pub async fn push_branch(
+    app: AppHandle<Wry>,
+    path: String,
+    branch: String,
+    remote: Option<String>,
+    remote_branch: Option<String>,
+) -> RemoteResult {
     crate::blocking::run_blocking(move || {
+        background_op(&app, JobKind::PushBranch, &path.clone(), &branch.clone(), |ctx| {
+            push_branch_core_inner(path, branch, remote, remote_branch, false, ctx)
+        })
+    })
+    .await
+}
+
+/// Streaming twin of [`push_branch`]: identical behaviour — validates names,
+/// preserves any existing upstream when pushing to a secondary remote — but
+/// forces `--progress`, emits `"sync-progress"` events (phase `"push"`), and
+/// reports stalls for the live-progress modal (used by the topbar Push to…
+/// dropdown).
+/// JS call: `invoke("push_branch_stream", { path, branch, remote?, remoteBranch? })`.
+#[tauri::command]
+#[specta::specta]
+pub async fn push_branch_stream(
+    app: AppHandle<Wry>,
+    path: String,
+    branch: String,
+    remote: Option<String>,
+    remote_branch: Option<String>,
+) -> RemoteResult {
+    crate::blocking::run_blocking(move || {
+        let label = match (&remote, &remote_branch) {
+            (Some(r), Some(rb)) if rb != &branch => format!("{branch} → {r}/{rb}"),
+            (Some(r), _) => format!("{r}/{branch}"),
+            (None, Some(rb)) if rb != &branch => format!("{branch} → {rb}"),
+            (None, _) => branch.clone(),
+        };
+        let job = jobs::begin(&app, JobKind::Push, &path, &label, false);
+        let res = stream_op(&app, &job, "push", |ctx| {
+            push_branch_core_inner(path.clone(), branch.clone(), remote.clone(), remote_branch.clone(), true, ctx)
+        });
+        job.finish(res.outcome());
+        res
+    })
+    .await
+}
+
+/// The body of [`push_branch`].
+pub fn push_branch_core(
+    path: String,
+    branch: String,
+    remote: Option<String>,
+    remote_branch: Option<String>,
+    ctx: OpCtx<'_>,
+) -> RemoteResult {
+    push_branch_core_inner(path, branch, remote, remote_branch, false, ctx)
+}
+
+fn push_branch_core_inner(
+    path: String,
+    branch: String,
+    remote: Option<String>,
+    remote_branch: Option<String>,
+    progress: bool,
+    ctx: OpCtx<'_>,
+) -> RemoteResult {
+    {
         if let Err(e) = validate_branch_name(&branch) {
             return RemoteResult::err(e);
         }
         let remote_branch = match remote_branch {
-            Some(b) => {
+            Some(b) if !b.trim().is_empty() => {
                 if let Err(e) = validate_branch_name(&b) {
                     return RemoteResult::err(e);
                 }
                 b
             }
-            None => branch.clone(),
+            _ => branch.clone(),
         };
 
         let repo = match open_repo(&path) {
@@ -1038,12 +1395,18 @@ pub async fn push_branch(path: String, branch: String, remote: Option<String>, r
             return RemoteResult::err(e);
         }
 
+        drop(local);
+        drop(repo);
         let refspec = format!("refs/heads/{branch}:refs/heads/{remote_branch}");
-        let out = if has_upstream {
-            run_git(&path, &["push", "--end-of-options", &remote, &refspec])
-        } else {
-            run_git(&path, &["push", "--set-upstream", &remote, "--end-of-options", &refspec])
+        let pre = pre_op_if_cancellable(&path, &ctx);
+        let skip = ctx.skip_lock_cleanup;
+        let args: Vec<&str> = match (has_upstream, progress) {
+            (true, false) => vec!["push", "--end-of-options", &remote, &refspec],
+            (true, true) => vec!["push", "--progress", "--end-of-options", &remote, &refspec],
+            (false, false) => vec!["push", "--set-upstream", &remote, "--end-of-options", &refspec],
+            (false, true) => vec!["push", "--progress", "--set-upstream", &remote, "--end-of-options", &refspec],
         };
+        let out = run_git_op(&path, &args, ctx);
         match out {
             Ok(out) if out.ok => RemoteResult::ok(
                 if remote_branch == branch {
@@ -1055,10 +1418,75 @@ pub async fn push_branch(path: String, branch: String, remote: Option<String>, r
             ),
             // e.g. "! [rejected] ... (non-fast-forward)" — never forced.
             Ok(out) => RemoteResult::err(git_error_message(&path, &out)),
-            Err(e) => RemoteResult::err(e),
+            Err(RunError::Cancelled) => {
+                let report = cleanup_after_cancel(&path, pre.as_ref(), skip, false);
+                RemoteResult::cancelled(cancelled_message("err_remote.push_cancelled", &report), None)
+            }
+            Err(e) => RemoteResult::err(e.to_ierr("err_remote.run_git_failed")),
         }
+    }
+}
+
+/// Delete a branch on a configured remote via
+/// `git push --end-of-options <remote> :refs/heads/<branch>`.
+///
+/// Validates both `remote` and `branch`, verifies `<remote>` is configured in
+/// the repository, and qualifies the deletion refspec with `:refs/heads/` so
+/// git can never ambiguously delete a tag with the same name or misparse a
+/// dash-prefixed name as a flag.
+/// JS call: `invoke("delete_remote_branch", { path, remote, branch })`.
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_remote_branch(
+    app: AppHandle<Wry>,
+    path: String,
+    remote: String,
+    branch: String,
+) -> RemoteResult {
+    crate::blocking::run_blocking(move || {
+        let label = format!("{remote}/{branch}");
+        background_op(&app, JobKind::DeleteRemoteBranch, &path.clone(), &label, |ctx| {
+            delete_remote_branch_core(path, remote, branch, ctx)
+        })
     })
     .await
+}
+
+/// The body of [`delete_remote_branch`].
+pub fn delete_remote_branch_core(
+    path: String,
+    remote: String,
+    branch: String,
+    ctx: OpCtx<'_>,
+) -> RemoteResult {
+    if let Err(e) = validate_remote_name(&remote) {
+        return RemoteResult::err(e);
+    }
+    if let Err(e) = validate_branch_name(&branch) {
+        return RemoteResult::err(e);
+    }
+    let repo = match open_repo(&path) {
+        Ok(r) => r,
+        Err(w) => return w,
+    };
+    if repo.find_remote(&remote).is_err() {
+        return RemoteResult::err(ierrp("err_remote.no_such_remote", &[("remote", &remote)]));
+    }
+    drop(repo);
+
+    let refspec = format!(":refs/heads/{branch}");
+    let pre = pre_op_if_cancellable(&path, &ctx);
+    let skip = ctx.skip_lock_cleanup;
+    let out = run_git_op(&path, &["push", "--end-of-options", &remote, &refspec], ctx);
+    match out {
+        Ok(out) if out.ok => RemoteResult::ok(format!("Deleted {remote}/{branch}."), None),
+        Ok(out) => RemoteResult::err(git_error_message(&path, &out)),
+        Err(RunError::Cancelled) => {
+            let report = cleanup_after_cancel(&path, pre.as_ref(), skip, false);
+            RemoteResult::cancelled(cancelled_message("err_remote.push_cancelled", &report), None)
+        }
+        Err(e) => RemoteResult::err(e.to_ierr("err_remote.run_git_failed")),
+    }
 }
 
 #[cfg(test)]
@@ -1081,6 +1509,15 @@ mod tests {
     fn git_error_message_leaves_a_non_wsl_permission_error_unmodified() {
         let msg = git_error_message(r"C:\Users\jc\repo", &out("Permission denied (publickey)."));
         assert_eq!(msg, "Permission denied (publickey).", "a plain Windows-path repo must never see the WSL-specific hint");
+    }
+
+    #[test]
+    fn git_error_message_explains_macos_network_privacy_without_claiming_an_auth_failure() {
+        let raw = "ssh: connect to host 192.168.2.236 port 2222: No route to host";
+        let msg = git_error_message("/repo", &out(raw));
+        assert!(msg.contains(raw));
+        assert_eq!(msg.contains("err_remote.local_network_hint"), cfg!(target_os = "macos"));
+        assert!(!msg.contains("ssh_publickey_wsl_hint"));
     }
 
     #[test]
@@ -1129,52 +1566,90 @@ mod tests {
         );
     }
 
-    // Drive `feed_progress` chunk-by-chunk (mirroring run_git_streaming's read
-    // loop, including the final flush) and collect every emitted segment.
-    fn segment(chunks: &[&[u8]]) -> Vec<String> {
-        let mut seg: Vec<u8> = Vec::new();
-        let mut lines: Vec<String> = Vec::new();
-        let mut on_line = |s: &str| lines.push(s.to_string());
-        for c in chunks {
-            feed_progress(c, &mut seg, &mut on_line);
+    struct TempDir(std::path::PathBuf);
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let p = std::env::temp_dir().join(format!(
+                "gitcat-{tag}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir_all(&p).unwrap();
+            Self(p)
         }
-        if !seg.is_empty() {
-            on_line(String::from_utf8_lossy(&seg).trim_end());
+        fn path(&self) -> &std::path::Path {
+            &self.0
         }
-        lines
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 
     #[test]
-    fn feed_progress_splits_on_both_carriage_return_and_newline() {
-        // git rewrites the SAME progress line with \r, ending a phase with \n.
-        let input = b"remote: Counting objects: 100%\rReceiving objects:  42% (42/100)\rReceiving objects: 100% (100/100)\nResolving deltas: 100% (10/10)\n";
-        assert_eq!(
-            segment(&[input]),
-            vec![
-                "remote: Counting objects: 100%",
-                "Receiving objects:  42% (42/100)",
-                "Receiving objects: 100% (100/100)",
-                "Resolving deltas: 100% (10/10)",
-            ]
+    fn delete_remote_branch_deletes_only_the_branch_and_preserves_same_named_tag() {
+        use std::process::Command;
+
+        let dir = TempDir::new("delete-remote-ok");
+        let bare = dir.path().join("origin.git");
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(&bare).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+
+        let git = |cwd: &std::path::Path, args: &[&str]| {
+            let out = Command::new("git").current_dir(cwd).args(args).output().unwrap();
+            assert!(out.status.success(), "git {args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
+        };
+
+        git(&bare, &["init", "--bare"]);
+        git(&work, &["init", "-b", "main"]);
+        git(&work, &["config", "user.name", "Test"]);
+        git(&work, &["config", "user.email", "test@example.com"]);
+        std::fs::write(work.join("README.md"), "hi\n").unwrap();
+        git(&work, &["add", "README.md"]);
+        git(&work, &["-c", "commit.gpgsign=false", "commit", "-m", "init"]);
+        git(&work, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        git(&work, &["push", "-u", "origin", "main"]);
+        git(&work, &["branch", "topic"]);
+        git(&work, &["-c", "tag.gpgSign=false", "-c", "tag.forceSignAnnotated=false", "tag", "topic"]);
+        git(&work, &["push", "origin", "refs/heads/topic", "refs/tags/topic"]);
+
+        let res = delete_remote_branch_core(
+            work.to_str().unwrap().to_string(),
+            "origin".to_string(),
+            "topic".to_string(),
+            OpCtx::default(),
+        );
+        assert!(res.ok, "expected ok, got: {:?}", res.message);
+
+        let bare_repo = Repository::open_bare(&bare).unwrap();
+        assert!(bare_repo.find_reference("refs/heads/topic").is_err(), "remote branch should be deleted");
+        assert!(bare_repo.find_reference("refs/tags/topic").is_ok(), "same-named tag must stay intact");
+
+        let work_repo = Repository::open(&work).unwrap();
+        assert!(
+            work_repo.find_reference("refs/remotes/origin/topic").is_err(),
+            "local remote-tracking ref should be pruned by git push"
         );
     }
 
     #[test]
-    fn feed_progress_flushes_a_final_segment_with_no_trailing_delimiter() {
-        assert_eq!(segment(&[b"done."]), vec!["done."]);
-    }
+    fn delete_remote_branch_rejects_invalid_names_and_unknown_remote() {
+        let dir = TempDir::new("delete-remote-err");
+        let path = dir.path().to_str().unwrap().to_string();
+        Repository::init(dir.path()).unwrap();
 
-    #[test]
-    fn feed_progress_reassembles_a_segment_and_a_utf8_char_split_across_chunks() {
-        // A segment (and a multi-byte char, "é" = 0xC3 0xA9) split across two
-        // reads must reassemble, not corrupt or drop.
-        let lines = segment(&[b"Receiving obj\xc3", b"\xa9cts: 5%\rok\n"]);
-        assert_eq!(lines, vec!["Receiving objécts: 5%", "ok"]);
-    }
+        let bad_remote = delete_remote_branch_core(path.clone(), "--force".to_string(), "topic".to_string(), OpCtx::default());
+        assert!(!bad_remote.ok);
 
-    #[test]
-    fn feed_progress_ignores_empty_segments_from_blank_lines() {
-        // Back-to-back delimiters (e.g. \r\n or a blank line) must not emit "".
-        assert_eq!(segment(&[b"a\r\n\nb\n"]), vec!["a", "b"]);
+        let bad_branch = delete_remote_branch_core(path.clone(), "origin".to_string(), "--delete".to_string(), OpCtx::default());
+        assert!(!bad_branch.ok);
+
+        let missing_remote = delete_remote_branch_core(path, "origin".to_string(), "topic".to_string(), OpCtx::default());
+        assert!(!missing_remote.ok);
     }
 }

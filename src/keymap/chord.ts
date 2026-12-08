@@ -17,6 +17,8 @@ export interface Chord {
   /** "Mod+" was present. Requires EXACTLY ONE of ctrlKey/metaKey.
    *  Deliberately NOT platform-resolved — see matchChord. */
   readonly mod: boolean;
+  /** Literal Control, including on macOS. */
+  readonly ctrl?: boolean;
   /** Exact ALT|SHIFT bits. Compared as an exact mask, never "at least". */
   readonly extra: number;
   /** Shift is layout noise for this key. The SHIFT bit is masked out of BOTH
@@ -52,10 +54,7 @@ const DIGIT = /^[0-9]$/;
  *   "Digit1"          bare digit       -> e.code
  *   "Escape" "Enter"  named key        -> e.key
  *
- * A literal `Ctrl+` token (meaning literal Control on macOS, for a future vim
- * Ctrl-D) is deliberately NOT in the grammar yet: nothing in PR 1 needs it and
- * shipping unused modifier semantics invites a wrong binding later. Add it in
- * the PR that ports vimnav.
+ * `Ctrl+` means literal Control on every platform, for repository tab cycling.
  *
  * `matchOn` may be overridden per binding; `shiftOptional` may not — it is a
  * property of the key class, and letting a table row turn it off is how the
@@ -64,14 +63,17 @@ const DIGIT = /^[0-9]$/;
 export function parseChord(spec: string, matchOnOverride?: MatchOn): Chord {
   let rest = spec;
   let mod = false;
+  let ctrl = false;
   let extra = 0;
   for (;;) {
     if (rest.startsWith("Mod+") && rest.length > 4) { mod = true; rest = rest.slice(4); continue; }
+    if (rest.startsWith("Ctrl+") && rest.length > 5) { ctrl = true; rest = rest.slice(5); continue; }
     if (rest.startsWith("Shift+") && rest.length > 6) { extra |= SHIFT; rest = rest.slice(6); continue; }
     if (rest.startsWith("Alt+") && rest.length > 4) { extra |= ALT; rest = rest.slice(4); continue; }
     break;
   }
   if (!rest) throw new Error(`keymap: chord "${spec}" has no key token`);
+  if (mod && ctrl) throw new Error(`keymap: use either Mod or Ctrl in "${spec}"`);
 
   let matchOn: MatchOn;
   let shiftOptional = false;
@@ -106,7 +108,7 @@ export function parseChord(spec: string, matchOnOverride?: MatchOn): Chord {
   }
 
   if (matchOnOverride) matchOn = matchOnOverride;
-  return { value: rest, matchOn, mod, extra, shiftOptional, altGrTolerant, spec };
+  return { value: rest, matchOn, mod, ...(ctrl ? { ctrl: true } : {}), extra, shiftOptional, altGrTolerant, spec };
 }
 
 /**
@@ -124,10 +126,10 @@ export function matchChord(c: Chord, e: KeyboardEvent): boolean {
   let alt = e.altKey;
   // AltGr must be stripped BEFORE the ctrl/meta compare, not after: otherwise
   // the ctrl bit rejects the chord before tolerance can ever apply.
-  if (c.altGrTolerant && !c.mod && ctrl && alt) { ctrl = false; alt = false; }
+  if (c.altGrTolerant && !c.mod && !c.ctrl && ctrl && alt) { ctrl = false; alt = false; }
 
   const n = (ctrl ? 1 : 0) + (e.metaKey ? 1 : 0);
-  if (c.mod ? n !== 1 : n !== 0) return false;
+  if (c.ctrl ? !ctrl || e.metaKey : c.mod ? n !== 1 : n !== 0) return false;
 
   let need = c.extra;
   let got = (alt ? ALT : 0) | (e.shiftKey ? SHIFT : 0);
@@ -146,7 +148,7 @@ export function matchChord(c: Chord, e: KeyboardEvent): boolean {
   // layouts as positions, which is exactly why legacy/main.ts chose e.code for
   // ⌘\ in the first place, and digits sit in the same place on every Latin
   // layout. Bare keys are unaffected — they were already glyph-matched.
-  if (c.mod && LETTER_CODE.test(c.value)) {
+  if ((c.mod || c.ctrl) && LETTER_CODE.test(c.value)) {
     return e.key.toLowerCase() === c.value.slice(3).toLowerCase();
   }
   return e.code === c.value;
@@ -155,7 +157,7 @@ export function matchChord(c: Chord, e: KeyboardEvent): boolean {
 /** Stable canonical key for the (chord, scope) uniqueness gate and the trie.
  *  Order-insensitive: "Shift+Mod+KeyU" and "Mod+Shift+KeyU" MUST collide. */
 export function chordKey(c: Chord): string {
-  const m = (c.mod ? "M" : "") + (c.extra & SHIFT ? "S" : "") + (c.extra & ALT ? "A" : "");
+  const m = (c.mod ? "M" : c.ctrl ? "C" : "") + (c.extra & SHIFT ? "S" : "") + (c.extra & ALT ? "A" : "");
   return `${m}|${c.matchOn}:${c.value}`;
 }
 
@@ -183,6 +185,7 @@ export function formatChord(c: Chord, platform: Platform): string {
   const mac = platform === "macos";
   const parts: string[] = [];
   if (c.mod) parts.push(mac ? "⌘" : "Ctrl");
+  if (c.ctrl) parts.push(mac ? "⌃" : "Ctrl");
   if (c.extra & SHIFT) parts.push(mac ? "⇧" : "Shift");
   if (c.extra & ALT) parts.push(mac ? "⌥" : "Alt");
   parts.push(keyLabel(c));
@@ -198,6 +201,7 @@ export function toAccelerator(c: Chord): string {
   }
   const parts: string[] = [];
   if (c.mod) parts.push("CmdOrCtrl");
+  if (c.ctrl) parts.push("Ctrl");
   if (c.extra & SHIFT) parts.push("Shift");
   if (c.extra & ALT) parts.push("Alt");
   parts.push(c.matchOn === "code" ? keyLabel(c) : c.value);

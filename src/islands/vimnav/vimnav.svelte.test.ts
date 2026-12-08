@@ -24,6 +24,8 @@ vi.mock("../../legacy/bridge", () => {
     select: vi.fn((row: number) => {
       state.selectedRow = row;
     }),
+    isFoldRow: vi.fn(() => false),
+    expandFold: vi.fn(),
   };
 });
 
@@ -55,6 +57,8 @@ beforeEach(() => {
   (bridge.state as any).scrollTarget = 0;
   (detailCtrl as any).commit = null;
   vi.mocked(detailCtrl.expandDiff).mockClear();
+  vi.mocked(bridge.isFoldRow).mockImplementation(() => false);
+  vi.mocked(bridge.expandFold).mockClear();
   noteNonGKey();
 });
 
@@ -431,6 +435,24 @@ describe("handleGlobalKeydown — Enter opens the selected commit's diff", () =>
     handleGlobalKeydown(e);
     expect(detailCtrl.expandDiff).not.toHaveBeenCalled();
     expect(e.defaultPrevented).toBe(false);
+  });
+
+  it("expands a selected fold row instead of opening a diff", () => {
+    (bridge.state as any).selectedRow = 7;
+    vi.mocked(bridge.isFoldRow).mockImplementation((r: number) => r === 7);
+    const e = enter();
+    handleGlobalKeydown(e);
+    expect(bridge.expandFold).toHaveBeenCalledWith(7);
+    expect(detailCtrl.expandDiff).not.toHaveBeenCalled();
+    expect(e.defaultPrevented).toBe(true);
+  });
+
+  it("leaves a fold row alone while another scrim is open", () => {
+    (bridge.state as any).selectedRow = 7;
+    vi.mocked(bridge.isFoldRow).mockImplementation((r: number) => r === 7);
+    document.body.innerHTML = `<div class="scrim on"></div>`;
+    handleGlobalKeydown(enter());
+    expect(bridge.expandFold).not.toHaveBeenCalled();
   });
 
   it("is ignored while typing in a text input", () => {

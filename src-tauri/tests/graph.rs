@@ -14,7 +14,8 @@ mod common;
 
 use std::collections::HashSet;
 
-use gitcat_lib::commands::{ancestors_of, build_graph, stream_graph_core};
+use gitcat_lib::commands::{ancestors_of, build_graph, head_ancestor_flags_core, stream_graph_core};
+use gitcat_lib::layout::MAX_RUN;
 use gitcat_lib::model::GraphBatch;
 use common::short;
 
@@ -389,7 +390,7 @@ fn stream_graph_core_with_a_small_batch_size_reconstructs_the_same_graph_as_buil
     // batch_size=2 against a 5-commit repo forces 3 batches (2, 2, 1) — real
     // multi-batch behavior, not just the trivial single-batch case.
     let mut batches: Vec<GraphBatch> = Vec::new();
-    stream_graph_core(&path, None, None, 1, 2, usize::MAX, || false, |b| batches.push(b));
+    stream_graph_core(&path, None, None, false, &HashSet::new(), 1, 2, usize::MAX, || false, |b| batches.push(b));
 
     assert!(batches.len() >= 2, "batch_size=2 on 5 commits should force multiple batches, got {}", batches.len());
     for (i, b) in batches.iter().enumerate() {
@@ -427,6 +428,8 @@ fn stream_graph_core_stops_early_and_never_marks_done_once_cancelled() {
         &path,
         None,
         None,
+        false,
+        &HashSet::new(),
         7,
         1, // batch_size=1: emits after every single commit, so cancellation mid-walk is observable
         usize::MAX,
@@ -449,7 +452,7 @@ fn stream_graph_core_stops_early_and_never_marks_done_once_cancelled() {
 #[test]
 fn stream_graph_core_a_bad_path_still_emits_one_final_batch_carrying_the_error() {
     let mut batches: Vec<GraphBatch> = Vec::new();
-    stream_graph_core("/no/such/path/at/all", None, None, 1, 100, usize::MAX, || false, |b| batches.push(b));
+    stream_graph_core("/no/such/path/at/all", None, None, false, &HashSet::new(), 1, 100, usize::MAX, || false, |b| batches.push(b));
 
     assert_eq!(batches.len(), 1, "a bad path should still produce exactly one terminal batch");
     let b = &batches[0];
@@ -462,7 +465,7 @@ fn stream_graph_core_a_bad_path_still_emits_one_final_batch_carrying_the_error()
 fn stream_graph_core_never_called_with_should_cancel_true_from_the_start_emits_nothing() {
     let (repo, _) = build_repo();
     let mut batches: Vec<GraphBatch> = Vec::new();
-    stream_graph_core(&repo.path(), None, None, 1, 100, usize::MAX, || true, |b| batches.push(b));
+    stream_graph_core(&repo.path(), None, None, false, &HashSet::new(), 1, 100, usize::MAX, || true, |b| batches.push(b));
     assert!(batches.is_empty(), "an already-superseded generation must never emit anything, not even an empty done batch");
 }
 
@@ -477,29 +480,24 @@ fn stream_graph_core_hitting_max_commits_stops_early_and_marks_the_final_batch_t
     // stream_graph_core_stops_early_and_never_marks_done_once_cancelled above)
     // this DOES still emit a final done batch — it's a real stopping point the
     // frontend needs to know about, not a superseded walk quietly winding
-    // down. Expect max_commits+1 rows, not max_commits exactly: the ceiling
-    // check runs BEFORE a commit's own push() (so it can't cut off a commit
-    // already in flight), but the one-row lag (a row's trailing gap is only
-    // known once the NEXT commit is processed — see LayoutBuilder's own doc
-    // comment) means the row already sitting in `pending` when the ceiling
-    // trips still gets flushed as the walk's own "last row" — one harmless
-    // extra row past the nominal cap, not a real budget violation for a
-    // memory backstop.
-    stream_graph_core(&path, None, None, 1, 100, 3, || false, |b| batches.push(b));
+    // down. Expect exactly max_commits rows: the cap counts WALKED commits
+    // (FoldingLayout::walked — held fold members included), and the row the
+    // one-row lag still holds in `pending` when it trips is one of those.
+    stream_graph_core(&path, None, None, false, &HashSet::new(), 1, 100, 3, || false, |b| batches.push(b));
 
     assert_eq!(batches.len(), 1, "small enough to fit in one batch");
     let b = &batches[0];
     assert!(b.done, "hitting max_commits is a real stop, not a supersede — must still mark done");
     assert!(b.truncated, "must be flagged truncated so the frontend doesn't mistake this for a complete history");
     assert!(b.error.is_none(), "truncation isn't a walk error");
-    assert_eq!(b.rows.len(), 4, "stops at max_commits+1 rows (see comment above), well short of the repo's real 5");
+    assert_eq!(b.rows.len(), 3, "stops at max_commits walked commits, well short of the repo's real 5");
 }
 
 #[test]
 fn stream_graph_core_a_complete_walk_under_max_commits_is_never_flagged_truncated() {
     let (repo, _) = build_repo(); // 5 commits
     let mut batches: Vec<GraphBatch> = Vec::new();
-    stream_graph_core(&repo.path(), None, None, 1, 100, 5, || false, |b| batches.push(b));
+    stream_graph_core(&repo.path(), None, None, false, &HashSet::new(), 1, 100, 5, || false, |b| batches.push(b));
     let b = batches.last().expect("at least one batch");
     assert!(b.done);
     assert!(!b.truncated, "reaching max_commits EXACTLY as the walk naturally ends is a complete finish, not a cap");
@@ -525,7 +523,7 @@ fn stream_graph_core_a_complete_walk_under_max_commits_is_never_flagged_truncate
 fn a_streamed_batch_serializes_to_the_object_shape_the_frontend_reads() {
     let (repo, _) = build_repo();
     let mut batches: Vec<GraphBatch> = Vec::new();
-    stream_graph_core(&repo.path(), None, None, 7, 100, 50_000, || false, |b| batches.push(b));
+    stream_graph_core(&repo.path(), None, None, false, &HashSet::new(), 7, 100, 50_000, || false, |b| batches.push(b));
     let batch = batches.first().expect("at least one batch");
 
     let json = serde_json::to_string(batch).expect("a GraphBatch must serialize");
@@ -551,4 +549,224 @@ fn a_streamed_batch_serializes_to_the_object_shape_the_frontend_reads() {
     assert_eq!(obj["laneCount"].as_u64(), Some(batch.lane_count as u64));
     assert_eq!(obj["done"].as_bool(), Some(batch.done));
     assert!(obj["error"].is_null(), "a clean walk reports no error");
+}
+
+// ---------------------------------------------------------------------------
+// Focus mode: fold rows on the wire (stream_graph_core with fold = true)
+// ---------------------------------------------------------------------------
+
+/// `n` empty commits on `main`, oldest first; `root` tags the first one, so
+/// only the tip (main + HEAD) and the root (tag) carry ref chips.
+fn linear_repo(tag: &str, n: usize) -> (common::TempRepo, Vec<String>) {
+    let repo = common::TempRepo::init(tag);
+    for i in 0..n {
+        repo.must(&["commit", "-q", "--no-verify", "--no-gpg-sign", "--allow-empty", "-m", &format!("c{i}")]);
+    }
+    let oids: Vec<String> = repo.must(&["rev-list", "--reverse", "main"]).lines().map(str::to_string).collect();
+    repo.must(&["tag", "root", &oids[0]]);
+    assert_eq!(oids.len(), n);
+    (repo, oids)
+}
+
+/// `linear_repo` for long chains: `n` empty commits on `main` via ONE
+/// `git fast-import` (thousands of `git commit` spawns would dominate the
+/// test), `root` tagging the first. Returns the oids oldest first.
+fn long_linear_repo(tag: &str, n: usize) -> (common::TempRepo, Vec<String>) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let repo = common::TempRepo::init(tag);
+    let mut stream = Vec::<u8>::new();
+    for i in 0..n {
+        let ts = 1_700_000_000 + i;
+        let msg = format!("c{i}\n");
+        stream.extend_from_slice(b"commit refs/heads/main\n");
+        stream.extend_from_slice(format!("committer T <t@example.com> {ts} +0000\n").as_bytes());
+        stream.extend_from_slice(format!("data {}\n{msg}\n", msg.len()).as_bytes());
+    }
+    let mut child = Command::new("git")
+        .args(["-C", &repo.path(), "fast-import", "--quiet"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn git fast-import");
+    let _ = child.stdin.take().unwrap().write_all(&stream);
+    let output = child.wait_with_output().expect("wait on git fast-import");
+    assert!(output.status.success(), "git fast-import failed: {}", String::from_utf8_lossy(&output.stderr));
+    repo.must(&["reset", "-q", "--hard"]);
+    let oids: Vec<String> = repo.must(&["rev-list", "--reverse", "main"]).lines().map(str::to_string).collect();
+    assert_eq!(oids.len(), n);
+    repo.must(&["tag", "root", &oids[0]]);
+    (repo, oids)
+}
+
+fn oid_set(oids: &[&str]) -> HashSet<git2::Oid> {
+    oids.iter().filter_map(|s| git2::Oid::from_str(s).ok()).collect()
+}
+
+fn stream_with(path: &str, fold: bool, expanded: &HashSet<git2::Oid>, batch_size: usize, max: usize) -> Vec<GraphBatch> {
+    let mut batches: Vec<GraphBatch> = Vec::new();
+    stream_graph_core(path, None, None, fold, expanded, 1, batch_size, max, || false, |b| batches.push(b));
+    batches
+}
+
+fn all_oids(batches: &[GraphBatch]) -> Vec<String> {
+    batches.iter().flat_map(|b| b.oids.iter().cloned()).collect()
+}
+
+#[test]
+fn focus_stream_folds_linear_history() {
+    let (repo, c) = linear_repo("fold_linear", 10);
+    let batches = stream_with(&repo.path(), true, &HashSet::new(), 100, usize::MAX);
+    let got = reconstruct(&batches);
+    let oids = all_oids(&batches);
+
+    assert_eq!(got.rows.len(), 3, "tip, one fold row for the 8 unpinned commits, root");
+    assert_eq!(oids, vec![c[9].clone(), c[8].clone(), c[0].clone()]);
+    assert_eq!(got.rows[0].sha, short(&c[9]));
+    assert!(got.rows[0].fold.is_none() && got.rows[2].fold.is_none());
+
+    let fold = got.rows[1].fold.as_ref().expect("row 1 is a fold row");
+    assert_eq!(fold.members.len(), 8);
+    assert_eq!(fold.count, 8);
+    assert_eq!(oids[1], fold.members[0], "a fold row's oid is its newest member's");
+    let expected: Vec<String> = (1..=8).rev().map(|i| c[i].clone()).collect();
+    assert_eq!(fold.members, expected, "members newest first");
+    assert!(fold.oldest <= fold.newest);
+    assert_eq!(got.rows[1].sha, "");
+    assert_eq!(got.rows[1].subject, "");
+    assert!(got.rows[1].refs.is_empty() && !got.rows[1].merge);
+    assert!(!batches.last().unwrap().truncated);
+}
+
+#[test]
+fn fold_off_stream_unchanged() {
+    let (repo, c) = linear_repo("fold_off", 10);
+    let batches = stream_with(&repo.path(), false, &HashSet::new(), 100, usize::MAX);
+    let got = reconstruct(&batches);
+    assert_eq!(got.rows.len(), 10);
+    assert!(got.rows.iter().all(|r| r.fold.is_none()));
+    let expected: Vec<String> = c.iter().rev().cloned().collect();
+    assert_eq!(all_oids(&batches), expected);
+}
+
+#[test]
+fn ancestor_flags_match_stream_row_count_and_order_outside_fold_mode() {
+    // build_repo has a merge (c4) and a side branch (feature at c2); HEAD on
+    // feature makes c3/c4 non-ancestors — a real mix, positionally checked.
+    let (repo, c) = build_repo();
+    repo.must(&["checkout", "-q", "feature"]);
+    let path = repo.path();
+    let head_anc: HashSet<String> = repo.must(&["rev-list", "HEAD"]).lines().map(str::to_string).collect();
+
+    // `expanded` is meaningless with fold off and must not change anything.
+    for expanded in [HashSet::new(), oid_set(&[&c[1]])] {
+        let batches = stream_with(&path, false, &expanded, 2, usize::MAX);
+        let oids = all_oids(&batches);
+        let af = head_ancestor_flags_core(&path, None, None, false, &expanded);
+        assert_eq!(oids.len(), 5);
+        assert_eq!(af.n, oids.len(), "one flag per streamed row");
+        assert_eq!(af.flags.len(), af.n);
+        let want: Vec<bool> = oids.iter().map(|o| head_anc.contains(o)).collect();
+        assert_eq!(af.flags, want, "flags[i] is row i's, in stream order");
+        assert!(want.contains(&true) && want.contains(&false));
+    }
+}
+
+#[test]
+fn ancestor_flags_match_stream_row_count_and_order_in_fold_mode() {
+    // main: c0..c9; HEAD on `side` at c2, so c9..c3 are NOT ancestors of HEAD
+    // and c2..c0 are — a true/false mix across a fold row.
+    let (repo, c) = linear_repo("fold_flags", 10);
+    repo.must(&["checkout", "-q", "-b", "side", &c[2]]);
+    let path = repo.path();
+    let head_anc: HashSet<String> = repo.must(&["rev-list", "HEAD"]).lines().map(str::to_string).collect();
+
+    for expanded in [HashSet::new(), oid_set(&[&c[5], "not-an-oid"])] {
+        let batches = stream_with(&path, true, &expanded, 100, usize::MAX);
+        let rows = reconstruct(&batches).rows;
+        let oids = all_oids(&batches);
+        let af = head_ancestor_flags_core(&path, None, None, true, &expanded);
+
+        assert_eq!(af.n, rows.len(), "flags must have one entry per streamed row");
+        assert_eq!(af.flags.len(), oids.len());
+        for (i, oid) in oids.iter().enumerate() {
+            assert_eq!(af.flags[i], head_anc.contains(oid), "row {i} ({oid}) flag misaligned");
+        }
+        if expanded.is_empty() {
+            assert!(rows.iter().any(|r| r.fold.is_some()), "the c8..c3 run folds");
+        } else {
+            assert_eq!(rows.len(), 10, "expanding a member unfolds its whole run");
+        }
+    }
+}
+
+#[test]
+fn expanded_run_is_emitted_where_the_fold_was() {
+    let (repo, c) = linear_repo("fold_expanded", 10);
+    let batches = stream_with(&repo.path(), true, &oid_set(&[&c[4]]), 100, usize::MAX);
+    let rows = reconstruct(&batches).rows;
+    assert!(rows.iter().all(|r| r.fold.is_none()));
+    let expected: Vec<String> = c.iter().rev().cloned().collect();
+    assert_eq!(all_oids(&batches), expected, "the run's commits sit between tip and root, in order");
+}
+
+#[test]
+fn long_chain_respects_cap_and_flushes() {
+    let (repo, c) = linear_repo("fold_cap", 200);
+    let batches = stream_with(&repo.path(), true, &HashSet::new(), 1, 50);
+
+    let last = batches.last().expect("a capped walk still ends with a done batch");
+    assert!(last.done && last.truncated && last.error.is_none());
+    assert!(batches.len() > 1, "batch_size=1 must split the rows over several batches");
+
+    let rows = reconstruct(&batches).rows;
+    let walked: usize = rows.iter().map(|r| r.fold.as_ref().map_or(1, |f| f.members.len())).sum();
+    assert!(walked <= 50, "the cap counts walked commits, held fold members included: {walked}");
+    let fold = rows.iter().find_map(|r| r.fold.as_ref()).expect("the held run is released at the cap");
+    assert_eq!(fold.members[0], c[198]);
+    assert_eq!(all_oids(&batches)[0], c[199]);
+}
+
+#[test]
+fn focus_stream_on_a_run_longer_than_max_run_streams_before_the_walk_ends() {
+    // One untagged linear stretch of 3*MAX_RUN+10 commits between the tip
+    // (main + HEAD) and the root (tag): without the run cap nothing at all
+    // would flush until the root arrived.
+    let n = 3 * MAX_RUN + 10;
+    let (repo, c) = long_linear_repo("fold_max_run", n);
+    let walked = std::cell::Cell::new(0usize);
+    let mut first_batch_at: Option<usize> = None;
+    let mut batches: Vec<GraphBatch> = Vec::new();
+    stream_graph_core(
+        &repo.path(),
+        None,
+        None,
+        true,
+        &HashSet::new(),
+        1,
+        100,
+        usize::MAX,
+        || {
+            walked.set(walked.get() + 1);
+            false
+        },
+        |b| {
+            if first_batch_at.is_none() {
+                first_batch_at = Some(walked.get());
+            }
+            batches.push(b);
+        },
+    );
+
+    let first = first_batch_at.expect("at least one batch");
+    assert!(first < n, "the first batch must arrive while the walk is still going (arrived after {first} of {n} commits)");
+    assert!(batches.len() > 1, "a run longer than MAX_RUN must not ship as one final batch");
+
+    let rows = reconstruct(&batches).rows;
+    let sizes: Vec<usize> = rows.iter().filter_map(|r| r.fold.as_ref().map(|f| f.members.len())).collect();
+    assert_eq!(sizes, vec![MAX_RUN, MAX_RUN, MAX_RUN, 8], "stacked fold rows of at most MAX_RUN commits");
+    assert_eq!(all_oids(&batches)[0], c[n - 1]);
+    assert_eq!(all_oids(&batches).last(), Some(&c[0]));
+    assert_eq!(sizes.iter().sum::<usize>() + 2, n, "every commit lands in exactly one row");
 }

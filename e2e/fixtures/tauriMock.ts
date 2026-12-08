@@ -46,6 +46,19 @@ import { TempRepo } from "./tempRepo";
 // mock's own file header warns against for the graph/layout case).
 export type RecordedCall = { cmd: string; args: any };
 
+// The streaming fetch/pull/push (#133) don't resolve on their own: each parks
+// here until the spec either cancels it (`job_cancel` resolves it as a
+// cancelled RemoteResult) or finishes it (`window.__e2eFinishSync()`), so the
+// progress modal can be looked at while "git is running".
+type SyncKind = "fetch" | "pull" | "push";
+type PendingSync = { pending: { kind: SyncKind; resolve: (r: unknown) => void } | null };
+
+const SYNC_OK_MESSAGE: Record<SyncKind, string> = {
+  fetch: "Fetched all remotes.",
+  pull: "Already up to date.",
+  push: "Pushed main.",
+};
+
 type RefChip = { n: string; t: "head" | "branch" | "remote" | "tag" };
 type CommitRow = {
   sha: string;
@@ -136,6 +149,7 @@ function graphBatch(repo: TempRepo, requestId: number) {
     elapsedMs: 0,
     error: null,
     truncated: false,
+    fold: false,
   };
 }
 
@@ -361,7 +375,51 @@ function dashboardRepoStatus(repo: TempRepo) {
   };
 }
 
-function makeInvokeHandler(repo: TempRepo, calls: RecordedCall[]) {
+/** compare.rs's endpoint ordering and counts, from real git. */
+
+// Read-only branch file peek (src-tauri/src/branch_peek.rs). The tree comes
+// from git's object database via ls-tree, NOT the working tree, so a spec can
+// prove the list reflects the branch even while main stays checked out.
+function branchTree(repo: TempRepo, branch: string) {
+  const sha = repo.git("rev-parse", branch + "^{commit}");
+  const files = repo
+    .git("ls-tree", "-r", "-l", "--full-tree", branch)
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const tab = line.indexOf("\t");
+      return { path: line.slice(tab + 1) };
+    })
+    .filter((f) => f.path)
+    .sort((a, b) => a.path.localeCompare(b.path));
+  return { source: branch, sha, files, truncated: false };
+}
+
+function branchFileText(repo: TempRepo, branch: string, file: string) {
+  const text = execFileSync("git", ["show", `${branch}:${file}`], { cwd: repo.dir, encoding: "utf8" });
+  const binary = text.slice(0, 8000).includes("\0");
+  const size = Buffer.byteLength(text, "utf8");
+  return { text: binary ? "" : text, size, truncated: size > 512 * 1024, binary };
+}
+
+function rangeOf(repo: TempRepo, a: string, b: string) {
+  const ca = repo.git("rev-parse", a + "^{commit}").trim();
+  const cb = repo.git("rev-parse", b + "^{commit}").trim();
+  let base: string | null = null;
+  try {
+    base = repo.git("merge-base", ca, cb).trim();
+  } catch {
+    base = null; // unrelated histories
+  }
+  const count = (x: string, y: string) => Number(repo.git("rev-list", "--count", x, "^" + y).trim());
+  const aheadA = count(ca, cb);
+  const aheadB = count(cb, ca);
+  const linear = aheadA === 0 || aheadB === 0;
+  const [from, to] = aheadA === 0 ? [ca, cb] : aheadB === 0 ? [cb, ca] : [ca, cb];
+  return { from, to, base, linear, ahead: count(to, from), behind: count(from, to) };
+}
+
+function makeInvokeHandler(repo: TempRepo, calls: RecordedCall[], sync: PendingSync) {
   // Starts EMPTY on purpose: a test that means to open a repo has to go through
   // the picker like a user does, rather than finding its repo pre-tracked.
   const tracked: { path: string; lastOpenedAt: number | null }[] = [];
@@ -370,6 +428,10 @@ function makeInvokeHandler(repo: TempRepo, calls: RecordedCall[]) {
   // test just performed. Empty until then, when list_plugins falls back to the
   // canned fixture below — a test that only audits does not have to install.
   const installedPlugins: Record<string, unknown>[] = [];
+  // The repo's PinnedState, so a pin or a Focus toggle survives the sidebar's
+  // next refresh exactly like the backend's registry row would. The graph the
+  // mock streams ignores it (see graphBatch: no folding here).
+  const pinned = { refs: [] as string[], focus: false };
   // A blank, always-successful WorkdirResult — every staging mutation below
   // returns a copy of this (with its own `message`), since none of them
   // replay the mutation against the fixture repo (see RecordedCall's doc
@@ -498,6 +560,16 @@ function makeInvokeHandler(repo: TempRepo, calls: RecordedCall[]) {
         return { inProgress: false, op: "", files: [] };
       case "get_visible_branches":
         return { local: null, remote: null, auto: false }; // no filter — show every branch
+      case "get_pinned":
+        return { refs: [...pinned.refs], focus: pinned.focus }; // starts empty, focus off (openRepo reads it)
+      case "set_pinned":
+        calls.push({ cmd, args });
+        pinned.refs = [...(args.refs as string[])];
+        return null;
+      case "set_focus_pinned":
+        calls.push({ cmd, args });
+        pinned.focus = !!args.on;
+        return null;
       case "submodule_superproject_chain":
         return []; // not a submodule, so no ancestors
       case "bisect_status":
@@ -558,6 +630,12 @@ function makeInvokeHandler(repo: TempRepo, calls: RecordedCall[]) {
       case "unstage_file":
         calls.push({ cmd, args });
         return workdirOk(`Unstaged ${args.file}.`);
+      case "stage_lines":
+        calls.push({ cmd, args });
+        return workdirOk("Staged selected lines.");
+      case "unstage_lines":
+        calls.push({ cmd, args });
+        return workdirOk("Unstaged selected lines.");
       case "stage_all":
         calls.push({ cmd, args });
         return workdirOk("Staged all changes.");
@@ -583,6 +661,156 @@ function makeInvokeHandler(repo: TempRepo, calls: RecordedCall[]) {
       case "watch_repo":
       case "unwatch_repo":
         return null;
+      // ── remote sync + running jobs (#133) ───────────────────────────────
+      // The silent ops (auto-fetch, resolver flows) just succeed.
+      case "fetch":
+      case "pull":
+      case "push":
+        calls.push({ cmd, args });
+        return { ok: true, message: SYNC_OK_MESSAGE[cmd as SyncKind], backupRef: null, cancelled: false };
+      // The streaming ones park until cancelled or finished — see PendingSync.
+      case "fetch_stream":
+      case "pull_stream":
+      case "push_stream": {
+        calls.push({ cmd, args });
+        const kind = cmd.replace("_stream", "") as SyncKind;
+        return new Promise((resolve) => {
+          sync.pending = { kind, resolve };
+        });
+      }
+      case "jobs_list":
+        return [];
+      // ── branch file peek (read-only) ──────────────────────────────────
+      // list_branch_tree/read_branch_file answer from real git objects. The
+      // external-open handler records the request and returns a fake temp
+      // path WITHOUT writing or launching anything (the real command both
+      // writes and calls the opener plugin; e2e must not pop windows).
+      case "list_branch_tree":
+        return branchTree(repo, args.branch);
+      case "read_branch_file":
+        return branchFileText(repo, args.branch, args.file);
+      case "open_branch_file_externally": {
+        calls.push({ cmd, args });
+        const { file, branch } = args as { file: string; branch: string };
+        const { size } = branchFileText(repo, branch, file);
+        return { path: join(repo.dir, ".gitcat-peek", branch, file), size };
+      }
+      case "open_branch_as_project": {
+        calls.push({ cmd, args });
+        return { path: join(repo.dir, ".gitcat-peek-wt", args.branch), stale: false, openedWith: "editor" };
+      }
+      // ── compare (#49) ───────────────────────────────────────────────────
+      // Answered with real git against the fixture, in compare.rs's shape and
+      // ordering (an ancestor first; a diverged pair in the caller's order).
+      // Recorded too, so a spec can assert what the UI asked for. No hunks or
+      // line counts: the file list and the endpoints are what specs look at.
+      case "commit_range_summary":
+      case "commit_range_diff": {
+        calls.push({ cmd, args });
+        const r = rangeOf(repo, args.a, args.b);
+        if (cmd === "commit_range_summary") {
+          return {
+            from: r.from.slice(0, 7),
+            to: r.to.slice(0, 7),
+            mergeBase: r.base ? r.base.slice(0, 7) : null,
+            linear: r.linear,
+            ahead: r.ahead,
+            behind: r.behind,
+            filesChanged: 0,
+            additions: 0,
+            deletions: 0,
+            commits: [],
+            truncated: false,
+          };
+        }
+        const canSinceFork = !r.linear && !!r.base;
+        const sinceFork = !!args.sinceFork && canSinceFork;
+        const from = sinceFork ? (r.base as string) : r.from;
+        const fileTree = repo
+          .git("diff", "--name-status", from, r.to)
+          .split("\n")
+          .filter(Boolean)
+          .map((l) => {
+            const [status, path] = l.split("\t");
+            return { path, oldPath: null, status, additions: 0, deletions: 0, binary: false, truncated: false, lang: null, hunks: [] };
+          });
+        return {
+          from: from.slice(0, 7),
+          to: r.to.slice(0, 7),
+          fromOid: from,
+          toOid: r.to,
+          canSinceFork,
+          sinceFork,
+          filesChanged: fileTree.length,
+          additions: 0,
+          deletions: 0,
+          truncated: false,
+          fileTree,
+        };
+      }
+      // Where a commit is (containment.rs), from real git. The copy search
+      // only follows `cherry-pick -x` trailers; the patch-id half is the
+      // backend's own (src-tauri/tests/containment.rs).
+      case "commit_containment": {
+        const sha = repo.git("rev-parse", args.sha + "^{commit}");
+        let onHead = true;
+        try {
+          repo.git("merge-base", "--is-ancestor", sha, "HEAD");
+        } catch {
+          onHead = false;
+        }
+        let head: string | null = null;
+        try {
+          head = repo.git("symbolic-ref", "--short", "-q", "HEAD") || null;
+        } catch {
+          head = null;
+        }
+        const refs = repo
+          .git("for-each-ref", "--contains=" + sha, "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags")
+          .split("\n")
+          .filter(Boolean)
+          .map((r) =>
+            r.startsWith("refs/heads/")
+              ? { name: r.slice(11), kind: "local" }
+              : r.startsWith("refs/remotes/")
+                ? { name: r.slice(13), kind: "remote" }
+                : { name: r.slice(10), kind: "tag" },
+          );
+        let equivalent = null;
+        if (!onHead) {
+          const hit = repo.git("log", "--format=%H%x09%s", "--fixed-strings", "--grep=cherry picked from commit " + sha, "HEAD").split("\n")[0];
+          if (hit) {
+            const [h, subject] = hit.split("\t");
+            equivalent = { sha: h, subject, how: "trailer" };
+          }
+        }
+        return { onHead, head, refs, totalRefs: refs.length, equivalent, scanCapped: false, patchSkipped: false };
+      }
+      case "open_diff_tool":
+        calls.push({ cmd, args });
+        return null;
+      // Backend-owned safety settings (safety_settings.rs): already stored, at
+      // the defaults, so boot adopts them and changes nothing; pruning by that
+      // ("off") policy removes nothing.
+      case "safety_settings_get":
+        return { settings: { snapshotRetentionMode: "off", snapshotRetentionCount: 25, snapshotRetentionDays: 14 }, stored: true };
+      case "safety_settings_set":
+        return (args as { settings: unknown }).settings;
+      case "prune_snapshots_per_policy":
+        return 0;
+      case "job_cancel": {
+        calls.push({ cmd, args });
+        const p = sync.pending;
+        if (!p) return false; // nothing running: the benign "already gone" race
+        sync.pending = null;
+        p.resolve({
+          ok: false,
+          message: `i18n:err_remote.${p.kind}_cancelled` + (p.kind === "pull" ? "\u001fsnapshot\u001fmock" : ""),
+          backupRef: p.kind === "pull" ? "refs/gitcat-backup/mock" : null,
+          cancelled: true,
+        });
+        return true;
+      }
       // @tauri-apps/api/event's listen/unlisten/emit via invoke — unused by the
       // graph stream (that goes through window.__TAURI__.event.listen below).
       // No test here drives these, so they stay inert stubs.
@@ -603,7 +831,16 @@ function makeInvokeHandler(repo: TempRepo, calls: RecordedCall[]) {
 
 /** Wires the mock Tauri bridge into `page` and returns once the app can see IN_TAURI === true. */
 async function installTauriMock(page: Page, repo: TempRepo, calls: RecordedCall[]): Promise<void> {
-  await page.exposeFunction("__e2eInvoke", makeInvokeHandler(repo, calls));
+  const sync: PendingSync = { pending: null };
+  await page.exposeFunction("__e2eInvoke", makeInvokeHandler(repo, calls, sync));
+  // Lets a spec finish the parked streaming op successfully.
+  await page.exposeFunction("__e2eFinishSync", () => {
+    const p = sync.pending;
+    if (!p) return false;
+    sync.pending = null;
+    p.resolve({ ok: true, message: SYNC_OK_MESSAGE[p.kind], backupRef: null, cancelled: false });
+    return true;
+  });
   await page.addInitScript((repoDir: string) => {
     // Skip the first-run setup wizard (src/islands/setupwizard) — it auto-opens
     // over the hero card whenever IN_TAURI is true and no repo is open yet,
@@ -623,6 +860,9 @@ async function installTauriMock(page: Page, repo: TempRepo, calls: RecordedCall[
     // is the window the graph-reload spec needs to look at.
     const held: unknown[] = [];
     w.__e2eHoldGraph = false;
+    // Lets a spec stand in for the backend's emit_on_main — e.g. the
+    // job-started / job-progress events the sync-progress modal listens for.
+    w.__e2eEmit = emit;
     w.__e2eReleaseGraph = () => {
       w.__e2eHoldGraph = false;
       for (const b of held.splice(0)) emit("graph-batch", b);

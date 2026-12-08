@@ -64,9 +64,14 @@ test("the registry is loaded, populated and entirely in shadow mode", async ({ p
   // deliberately flipped. Keeping this an explicit list rather than a predicate
   // means flipping one more shows up as a diff here, which is the whole point.
   const ACCELERATOR_ONLY = ["branch.new", "window.new", "terminal.toggle"];
-  const LIVE = ["modal.close", "pane.graph", "pane.sidebar", "pane.detail", "workdir.commit", "workdir.amend", "workdir.stage", "workdir.unstage", "workdir.stageAll", "workdir.unstageAll", "workdir.discard", "canvas.menu", "canvas.down", "canvas.up", "canvas.first", "canvas.last", "canvas.deselect", "sidebar.filter", "sidebar.menu", "sidebar.checkout", "detail.tab", "workdir.tab", "terminal.focusOut"];
+  const LIVE = ["modal.close", "pane.graph", "pane.sidebar", "pane.detail", "workdir.commit", "workdir.amend", "workdir.stage", "workdir.unstage", "workdir.stageAll", "workdir.unstageAll", "workdir.discard",
+  "workdir.hunkPrev",
+  "workdir.hunkNext", "canvas.menu", "canvas.down", "canvas.up", "canvas.first", "canvas.last", "canvas.deselect", "sidebar.filter", "sidebar.menu", "sidebar.checkout", "detail.tab", "workdir.tab", "terminal.focusOut", "jobs.toggle", "jobs.close"];
   const notShadow = dump!.bindings.filter((b) => b.mode !== "shadow").map((b) => b.id).sort();
-  expect(notShadow).toEqual([...ACCELERATOR_ONLY, ...LIVE].sort());
+  const TAB_ACTIONS = ["close", "dashboard", "new", "next", "previous", "nextVim", "previousVim", "switchProject", "nextBracket", "previousBracket",
+    ...Array.from({ length: 9 }, (_, i) => `select${i + 1}`)];
+  const TABS = ["tabs.escape", ...TAB_ACTIONS.flatMap((name) => [`tabs.${name}`, `tabs.${name}.overview`])];
+  expect(notShadow).toEqual([...ACCELERATOR_ONLY, ...LIVE, ...TABS].sort());
 });
 
 test("Ctrl+Z: the legacy undo still fires AND edit.undo shadows it", async ({ page }) => {
@@ -98,7 +103,7 @@ test("Ctrl+K and / both shadow the palette, and the palette still opens", async 
   // focus out first, or this would test the guard instead of the chord.
   const canvas = page.locator("canvas#cv");
   await expect(canvas).toBeVisible();
-  await canvas.click({ position: { x: 20, y: 20 } });
+  await canvas.click({ position: { x: 300, y: 300 } });
   await expect
     .poll(() => page.evaluate(() => !document.activeElement?.closest("#cmdk")))
     .toBe(true);
@@ -121,8 +126,8 @@ test("the sync chords shadow one binding each, not all three", async ({ page }) 
 test("navigation chords shadow their bindings and still move the view", async ({ page }) => {
   await page.keyboard.press("Control+Shift+U");
   expect(await shadowCount(page, "nav.uncommitted")).toBe(1);
-  // Legacy still owns the jump: the working-tree panel is what ⌘⇧U produces.
-  await expect(page.locator("#detail .d-subject")).toBeVisible();
+  // Legacy still owns the jump: ⌘⇧U lands in the working tree's Changes tab.
+  await expect(page.locator("#detail .d-tabs .d-tab.on")).toHaveText(/Changes/);
 
   await reset(page);
   await page.keyboard.press("Control+Shift+H");

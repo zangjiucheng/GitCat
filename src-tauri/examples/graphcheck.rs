@@ -31,7 +31,7 @@ fn main() {
         let mut final_lane_count = 0usize;
         let mut final_error = None;
         let mut final_truncated = false;
-        stream_graph_core(&path, None, None, 1, batch_size, usize::MAX, || false, |b| {
+        stream_graph_core(&path, None, None, false, &std::collections::HashSet::new(), 1, batch_size, usize::MAX, || false, |b| {
             if first_batch_ms.is_none() {
                 first_batch_ms = Some(t0.elapsed().as_secs_f64() * 1000.0);
             }

@@ -4,7 +4,7 @@
 // so legacy/main.ts never evaluates, and window.__TAURI__.event.listen is
 // hand-mocked (no typed/generated event helper exists in this codebase for
 // backend-push events — see terminal.svelte.ts's own header doc).
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 vi.mock("../../legacy/bridge", () => ({
   CUR_REPO: "/repo",
@@ -43,7 +43,7 @@ type TauriWindow = Window & { __TAURI__?: { event: { listen: ReturnType<typeof v
 
 let mockListen: ReturnType<typeof vi.fn>;
 let handlers: Record<string, (e: { payload: any }) => void>;
-let unlistenMocks: Record<string, ReturnType<typeof vi.fn>>;
+let unlistenMocks: Record<string, Mock<() => void>>;
 
 function resetTerminal() {
   terminalCtrl.open = false;
@@ -52,7 +52,7 @@ function resetTerminal() {
   terminalCtrl.busy = false;
   terminalCtrl.shell = null;
   terminalCtrl.distros = [];
-  terminalCtrl.onData = null;
+  terminalCtrl.detachOutput();
   (terminalCtrl as unknown as { pendingOutput: Uint8Array[] }).pendingOutput = [];
   (terminalCtrl as unknown as { distrosRequested: boolean }).distrosRequested = false;
   mockInTauri = false;
@@ -391,5 +391,107 @@ describe("terminal-output / terminal-exit events", () => {
     // The process is already dead — terminal.rs's own reader thread already
     // removed it from the registry, so there is nothing left to kill here.
     expect(commands.terminalKill).not.toHaveBeenCalled();
+  });
+});
+
+describe("startup event ordering", () => {
+  it("waits for both event subscriptions before starting a shell", async () => {
+    mockInTauri = true;
+    const ready: Record<string, () => void> = {};
+    mockListen.mockImplementation((name: string, handler: (e: any) => void) => {
+      handlers[name] = handler;
+      return new Promise<() => void>((resolve) => { ready[name] = () => resolve(() => unlistenMocks[name]()); });
+    });
+    vi.mocked(commands.terminalSpawn).mockResolvedValueOnce(ok("term-1"));
+    const opening = terminalCtrl.toggle("/repo");
+    expect(commands.terminalSpawn).not.toHaveBeenCalled();
+    ready["terminal-output"]();
+    await Promise.resolve();
+    expect(commands.terminalSpawn).not.toHaveBeenCalled();
+    ready["terminal-exit"]();
+    await opening;
+    expect(terminalCtrl.sessionId).toBe("term-1");
+  });
+
+  it("keeps the first screen emitted before spawn returns, filtering other windows' sessions", async () => {
+    mockInTauri = true;
+    vi.mocked(commands.terminalSpawn).mockImplementationOnce(async () => {
+      handlers["terminal-output"]({ payload: { id: "foreign", data: btoa("other window") } });
+      handlers["terminal-output"]({ payload: { id: "term-1", data: btoa("first prompt$ ") } });
+      return ok("term-1");
+    });
+    await terminalCtrl.toggle("/repo");
+    const actions: string[] = [];
+    terminalCtrl.attachOutput((bytes) => actions.push(new TextDecoder().decode(bytes)), () => actions.push("reset"));
+    expect(actions).toEqual(["reset", "first prompt$ "]);
+  });
+
+  it("resets before live startup output, allowing terminal replies to reach the new session", async () => {
+    mockInTauri = true;
+    const actions: string[] = [];
+    terminalCtrl.attachOutput((bytes) => {
+      actions.push(new TextDecoder().decode(bytes));
+      void terminalCtrl.write("terminal reply");
+    }, () => actions.push("reset"));
+    vi.mocked(commands.terminalWrite).mockResolvedValue(ok(null));
+    vi.mocked(commands.terminalSpawn).mockImplementationOnce(async () => {
+      handlers["terminal-output"]({ payload: { id: "term-1", data: btoa("prompt") } });
+      return ok("term-1");
+    });
+    await terminalCtrl.toggle("/repo");
+    expect(actions).toEqual(["reset", "reset", "prompt"]);
+    expect(commands.terminalWrite).toHaveBeenCalledWith("term-1", "terminal reply");
+  });
+
+  it("handles a shell that exits before the spawn reply without leaving a dead drawer", async () => {
+    mockInTauri = true;
+    vi.mocked(commands.terminalSpawn).mockImplementationOnce(async () => {
+      handlers["terminal-exit"]({ payload: { id: "term-1" } });
+      return ok("term-1");
+    });
+    await terminalCtrl.toggle("/repo");
+    expect(terminalCtrl.sessionId).toBeNull();
+    expect(terminalCtrl.open).toBe(false);
+    expect(terminalCtrl.busy).toBe(false);
+  });
+
+  it("kills a late spawn result when the user already closed the drawer", async () => {
+    mockInTauri = true;
+    let finish!: (result: ReturnType<typeof ok<string>>) => void;
+    vi.mocked(commands.terminalSpawn).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    vi.mocked(commands.terminalKill).mockResolvedValue(ok(null));
+    const opening = terminalCtrl.toggle("/repo");
+    await vi.waitFor(() => expect(commands.terminalSpawn).toHaveBeenCalled());
+    await terminalCtrl.closeSession();
+    finish(ok("late-session"));
+    await opening;
+    expect(commands.terminalKill).toHaveBeenCalledWith("late-session");
+    expect(terminalCtrl.sessionId).toBeNull();
+    expect(terminalCtrl.open).toBe(false);
+  });
+
+  it("does not spawn a shell without listeners and cleans a partially successful subscription", async () => {
+    mockInTauri = true;
+    mockListen.mockImplementation((name: string) => name === "terminal-output"
+      ? Promise.resolve(unlistenMocks[name])
+      : Promise.reject(new Error("cannot listen")));
+    await terminalCtrl.toggle("/repo");
+    expect(commands.terminalSpawn).not.toHaveBeenCalled();
+    expect(unlistenMocks["terminal-output"]).toHaveBeenCalledOnce();
+    expect(bridge.tama.warn).toHaveBeenCalled();
+    expect(terminalCtrl.open).toBe(false);
+  });
+
+  it("discards unrendered bytes when a session ends, so the next prompt starts clean", async () => {
+    mockInTauri = true;
+    vi.mocked(commands.terminalSpawn).mockResolvedValueOnce(ok("term-1")).mockResolvedValueOnce(ok("term-2"));
+    vi.mocked(commands.terminalKill).mockResolvedValue(ok(null));
+    await terminalCtrl.toggle("/repo-a");
+    handlers["terminal-output"]({ payload: { id: "term-1", data: btoa("old prompt") } });
+    await terminalCtrl.toggle("/repo-b");
+    handlers["terminal-output"]({ payload: { id: "term-2", data: btoa("new prompt") } });
+    const received: string[] = [];
+    terminalCtrl.attachOutput((b) => received.push(new TextDecoder().decode(b)));
+    expect(received).toEqual(["new prompt"]);
   });
 });

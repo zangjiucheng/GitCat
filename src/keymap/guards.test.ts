@@ -58,12 +58,34 @@ describe("noScrimOpen", () => {
   });
 });
 
+describe("noPopoverOpen", () => {
+  it("bails while either a ref popover or the shared context menu is open", () => {
+    expect(GUARDS.noPopoverOpen(ctx(null))).toBe(true);
+    document.body.innerHTML = `<div class="ref-pop"></div>`;
+    expect(GUARDS.noPopoverOpen(ctx(null))).toBe(false);
+    document.body.innerHTML = `<div class="ctxmenu-backdrop"></div>`;
+    expect(GUARDS.noPopoverOpen(ctx(null))).toBe(false);
+    document.body.innerHTML = `<div class="ctxmenu"></div>`;
+    expect(GUARDS.noPopoverOpen(ctx(null))).toBe(true);
+  });
+});
+
 describe("notInTerminal", () => {
   it("bails inside .term-drawer and nowhere else", () => {
     document.body.innerHTML = `<div class="term-drawer"><textarea id="t"></textarea></div><input id="o">`;
     expect(GUARDS.notInTerminal(ctx(document.getElementById("t")))).toBe(false);
     expect(GUARDS.notInTerminal(ctx(document.getElementById("o")))).toBe(true);
     expect(GUARDS.notInTerminal(ctx(null))).toBe(true);
+  });
+});
+
+describe("notOnSplitter", () => {
+  it("bails on a panel edge or a separator, and nowhere else", () => {
+    document.body.innerHTML = `<div class="resize-handle" id="h" tabindex="0"></div><div role="separator" id="s" tabindex="0"></div><canvas id="c"></canvas>`;
+    expect(GUARDS.notOnSplitter(ctx(document.getElementById("h")))).toBe(false);
+    expect(GUARDS.notOnSplitter(ctx(document.getElementById("s")))).toBe(false);
+    expect(GUARDS.notOnSplitter(ctx(document.getElementById("c")))).toBe(true);
+    expect(GUARDS.notOnSplitter(ctx(null))).toBe(true);
   });
 });
 

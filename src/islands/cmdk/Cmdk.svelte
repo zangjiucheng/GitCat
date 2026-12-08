@@ -7,7 +7,11 @@
   let listEl: HTMLDivElement | undefined = $state();
 
   $effect(() => {
-    if (cmdkCtrl.open) requestAnimationFrame(() => inputEl?.focus());
+    if (!cmdkCtrl.open) return;
+    const frame = requestAnimationFrame(() => {
+      if (cmdkCtrl.open) inputEl?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
   });
 
   // Scroll the selected row into view whenever selection changes (arrow-key
@@ -22,13 +26,20 @@
 
   // @keymap-owns palette.toggle palette.slash
   function onWindowKeydown(e: KeyboardEvent) {
+    // Escape can arrive before the focus frame, or after focus moved to the
+    // palette's chrome. Closing must not depend on the input owning the key.
+    if (e.key === "Escape" && cmdkCtrl.open) {
+      e.preventDefault();
+      cmdkCtrl.close();
+      return;
+    }
     if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
       // The terminal gets first claim on its own keys. xterm's helper textarea
       // lets keydown bubble to window and Terminal.svelte registers no
       // attachCustomKeyEventHandler, so without this bail Ctrl+K in the shell
       // opens the palette instead of reaching readline's kill-line.
       if (!cmdkCtrl.open && (e.target as Element | null)?.closest(".term-drawer")) return;
-      if (!cmdkCtrl.open && document.querySelector(".scrim.on")) return; // don't cover an open confirm dialog
+      if (!cmdkCtrl.open && document.querySelector(".scrim.on:not(.wd-review-scrim)")) return; // don't cover an open confirm dialog
       e.preventDefault();
       cmdkCtrl.toggle();
       return;
@@ -43,7 +54,7 @@
       // would make the key unreachable for those layouts entirely.
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (isTextInputFocused(e.target as Element | null)) return;
-      if (!cmdkCtrl.open && document.querySelector(".scrim.on")) return;
+      if (!cmdkCtrl.open && document.querySelector(".scrim.on:not(.wd-review-scrim)")) return;
       e.preventDefault();
       cmdkCtrl.toggle();
     }
@@ -86,7 +97,12 @@
       cmdkCtrl.setSel(cmdkCtrl.results.length - 1);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      cmdkCtrl.jump(cmdkCtrl.results[cmdkCtrl.sel]);
+      const it = cmdkCtrl.results[cmdkCtrl.sel];
+      if ((e.metaKey || e.ctrlKey) && it?.type === "ref" && (it.kind === "branch" || it.kind === "remote")) {
+        cmdkCtrl.checkoutRef(it);
+      } else {
+        cmdkCtrl.jump(it);
+      }
     } else if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -112,7 +128,15 @@
 
   function onListClick(e: MouseEvent) {
     const row = (e.target as HTMLElement).closest<HTMLElement>(".cmdk-row");
-    if (row) cmdkCtrl.jump(cmdkCtrl.results[+row.dataset.i!]);
+    if (row) {
+      const it = cmdkCtrl.results[+row.dataset.i!];
+      if ((e.metaKey || e.ctrlKey) && it?.type === "ref" && (it.kind === "branch" || it.kind === "remote")) {
+        cmdkCtrl.checkoutRef(it);
+      } else {
+        cmdkCtrl.jump(it);
+        if (cmdkCtrl.open) inputEl?.focus();
+      }
+    }
   }
 </script>
 
@@ -155,7 +179,13 @@
       onmousemove={onListMousemove}
     >
       {#if !cmdkCtrl.results.length}
-        <div class="cmdk-empty">{cmdkCtrl.hasData ? t("cmdk.empty_nomatch") : t("cmdk.empty_norepo")}</div>
+        <div class="cmdk-empty">
+          {cmdkCtrl.checkoutMode
+            ? t("cmdk.empty_nobranch")
+            : cmdkCtrl.hasData
+              ? t("cmdk.empty_nomatch")
+              : t("cmdk.empty_norepo")}
+        </div>
       {:else}
         {#each cmdkCtrl.results as it, i (it.type + ":" + (it.type === "ref" ? it.name : it.type === "action" ? it.id : it.row))}
           <div class="cmdk-row" class:on={i === cmdkCtrl.sel} data-i={i} role="option" aria-selected={i === cmdkCtrl.sel}>
@@ -171,11 +201,14 @@
               <div class="main"><div class="ttl">{@html cmdkCtrl.hl(it.name)}</div></div>
               <span class="sha">{shortSha(it.sha)}</span>
             {:else if it.type === "action"}
-              <span class="kind action">action</span>
+              <span class="kind {it.badge === 'branch' ? 'head' : it.badge === 'remote' ? 'remote' : 'action'}">{it.badge ?? "action"}</span>
               <div class="main">
                 <div class="ttl">{@html cmdkCtrl.hl(it.label)}</div>
                 <div class="sub">{it.hint}</div>
               </div>
+              {#if it.shortcut}
+                <kbd class="cmdk-kbd">{it.shortcut}</kbd>
+              {/if}
             {:else}
               <span class="kind">commit</span>
               <div class="main">
@@ -189,7 +222,10 @@
       {/if}
     </div>
     <div class="cmdk-foot">
-      <span><kbd>&#8593;</kbd><kbd>&#8595;</kbd> {t("cmdk.foot_navigate")}</span><span><kbd>&#8629;</kbd> {t("cmdk.foot_jump")}</span>
+      <span><kbd>&#8593;</kbd><kbd>&#8595;</kbd> {t("cmdk.foot_navigate")}</span><span><kbd>&#8629;</kbd> {cmdkCtrl.checkoutMode ? t("cmdk.foot_checkout") : t("cmdk.foot_jump")}</span>
+      {#if cmdkCtrl.results[cmdkCtrl.sel]?.type === "ref" && (cmdkCtrl.results[cmdkCtrl.sel] as { kind?: string }).kind !== "tag" && (cmdkCtrl.results[cmdkCtrl.sel] as { kind?: string }).kind !== "head"}
+        <span><kbd>{t("cmdk.foot_checkout_key")}</kbd> {t("cmdk.foot_checkout")}</span>
+      {/if}
       <span class="sp" id="cmdkCount"
         >{cmdkCtrl.results.length
           ? t(cmdkCtrl.results.length === 1 ? "cmdk.result_one" : "cmdk.result_other", {

@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { sidebarCtrl, submoduleAction, submoduleCanOpen, SUBMODULES_ALL, SUBMODULES_SYNC_ALL, buildRefRows, remoteHead, compareRefLabels } from "./sidebar.svelte.ts";
+  import { sidebarCtrl, submoduleAction, submoduleCanOpen, SUBMODULES_ALL, SUBMODULES_SYNC_ALL, buildRefRows, remoteHead, compareRefLabels, pinnedRows, localRef, remoteRef } from "./sidebar.svelte.ts";
   import type { RefSection } from "./sidebar.svelte.ts";
   import { remotesCtrl } from "../remotes/remotes.svelte.ts";
   import { pullFromCtrl, splitRemoteRef } from "../pullfrom/pullfrom.svelte.ts";
   import { dashboardCtrl } from "../dashboard/dashboard.svelte.ts";
   import { forcePushCtrl } from "../forcepush/forcepush.svelte.ts";
+  import { branchPeekCtrl } from "../branchpeek/branchpeek.svelte.ts";
   import { snapshotPreviewCtrl } from "../snapshotpreview/snapshotpreview.svelte.ts";
   import * as bridge from "../../legacy/bridge";
   import type { SubmoduleInfo } from "../../ipc/bindings";
@@ -15,11 +16,14 @@
   import ChevronsDownUp from "@lucide/svelte/icons/chevrons-down-up";
   import ChevronsUpDown from "@lucide/svelte/icons/chevrons-up-down";
   import Cloud from "@lucide/svelte/icons/cloud";
+  import Pin from "@lucide/svelte/icons/pin";
+  import PinOff from "@lucide/svelte/icons/pin-off";
 
   let menuEl: HTMLDivElement | undefined = $state();
   let newBranchEl: HTMLInputElement | undefined = $state();
   let newBranchFormEl: HTMLDivElement | undefined = $state();
   let tagMenuEl: HTMLDivElement | undefined = $state();
+  let remoteMenuEl: HTMLDivElement | undefined = $state();
   let newTagEl: HTMLInputElement | undefined = $state();
   let newTagFormEl: HTMLDivElement | undefined = $state();
   let newSubmoduleEl: HTMLInputElement | undefined = $state();
@@ -72,6 +76,7 @@
     // out from under a request that's already been sent.
     if (sidebarCtrl.newBranchOpen && !sidebarCtrl.busy && newBranchFormEl && !newBranchFormEl.contains(e.target as Node)) sidebarCtrl.cancelNewBranch();
     if (sidebarCtrl.tagMenu && tagMenuEl && !tagMenuEl.contains(e.target as Node)) sidebarCtrl.closeTagMenu();
+    if (sidebarCtrl.remoteMenu && remoteMenuEl && !remoteMenuEl.contains(e.target as Node)) sidebarCtrl.closeRemoteMenu();
     if (sidebarCtrl.newTagOpen && !sidebarCtrl.busy && newTagFormEl && !newTagFormEl.contains(e.target as Node)) sidebarCtrl.cancelNewTag();
     // Outside-click cancels the Add Submodule form — same busy-blocked
     // rationale as the New Branch/New Tag forms above.
@@ -197,6 +202,10 @@
     return (i < 0 ? 0 : i) % 7;
   }
 
+  // The Pinned section's rows, in pin order — a pin whose branch is gone stays
+  // listed (greyed, Unpin only) rather than vanishing; see pinnedRows.
+  const pins = $derived(pinnedRows(sidebarCtrl.pinned, sidebarCtrl.locals, sidebarCtrl.remotes));
+
   // "not-initialized" -> "not initialized" — display the raw backend status
   // string (also used verbatim as the CSS [data-status] selector below) with
   // its hyphens turned into spaces, rather than a separate hand-maintained
@@ -272,6 +281,98 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <!-- svelte-ignore a11y_mouse_events_have_key_events -->
 <div class="ref-scroll" id="refScroll" data-vimnav-list onmouseover={onRefHover} onmouseleave={() => (nameTip = null)} onfocusout={() => (nameTip = null)}>
+  <!-- Pinned branches (full ref names, local or remote) and the Focus toggle
+       that narrows the graph to them. Rows mirror the local/remote rows below:
+       click jumps, double-click checks out, right-click opens that branch's own
+       menu, and data-branch/data-remote give them the same sidebar keys (a gone
+       pin carries neither — there's no branch to act on). Focus stays enabled
+       while it is ON even with no pins left, so it can always be turned off. -->
+  <details class="ref-group pinned-group" open>
+    <summary
+      ><span class="tw">&#9656;</span>{t("sidebar.pinned")}<span class="count" id="cntPinned">{pins.length}</span>
+      {#if sidebarCtrl.focusPinned && sidebarCtrl.expandedCount > 0}
+        <button
+          class="pin-btn collapse-folds"
+          title={t("sidebar.collapse_folds_tip")}
+          onclick={(e) => {
+            e.preventDefault(); // don't also toggle this <details> open/closed
+            e.stopPropagation();
+            sidebarCtrl.collapseFolds();
+          }}>{t("sidebar.collapse_folds")}</button
+        >
+      {/if}
+      <button
+        class="pin-btn focus-toggle"
+        class:active={sidebarCtrl.focusPinned}
+        aria-pressed={sidebarCtrl.focusPinned}
+        disabled={pins.length === 0 && !sidebarCtrl.focusPinned}
+        title={pins.length === 0 && !sidebarCtrl.focusPinned ? t("sidebar.focus_needs_pin") : t("sidebar.focus_tip")}
+        onclick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          sidebarCtrl.setFocus(!sidebarCtrl.focusPinned);
+        }}>{t("sidebar.focus")}</button
+      ></summary
+    >
+    <div class="ref-list" id="refPinned">
+      {#each pins as p (p.ref)}
+        {@const isCur = p.section === "local" && p.name === sidebarCtrl.head}
+        <div
+          class="ref-item pinned-item"
+          class:current={isCur}
+          class:gone={p.gone}
+          class:busy={sidebarCtrl.busy}
+          data-pinned={p.ref}
+          data-branch={!p.gone && p.section === "local" ? p.name : undefined}
+          data-remote={!p.gone && p.section === "remote" ? p.name : undefined}
+          title={p.gone ? t("sidebar.pinned_gone", { name: p.name }) : undefined}
+          role="button"
+          tabindex="0"
+          onclick={(e) => {
+            if ((e.target as HTMLElement).closest(".unpin") || p.gone) return;
+            if (e.detail > 1) return; // second click of a double-click — see the local row's own comment
+            sidebarCtrl.jumpToRef(p.section, p.name, p.sha);
+          }}
+          onkeydown={(e) => {
+            if (e.target !== e.currentTarget || p.gone) return; // see the local row's own comment
+            if (e.key !== "Enter" && e.key !== " ") return;
+            e.preventDefault();
+            sidebarCtrl.jumpToRef(p.section, p.name, p.sha);
+          }}
+          ondblclick={(e) => {
+            if ((e.target as HTMLElement).closest(".unpin") || p.gone || isCur || sidebarCtrl.busy) return;
+            sidebarCtrl.cancelJumpWarning();
+            const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+            sidebarCtrl.openCheckoutConfirm(p.name, p.section === "remote", r.left, r.bottom + 4);
+          }}
+          oncontextmenu={(e) => {
+            e.preventDefault();
+            if (p.gone || sidebarCtrl.busy) return;
+            sidebarCtrl.cancelJumpWarning();
+            if (p.section === "remote") sidebarCtrl.openRemoteMenu(p.name, e.currentTarget as HTMLElement);
+            else sidebarCtrl.openMenu(p.name, isCur, e.currentTarget as HTMLElement, sidebarCtrl.locals.find((b) => b.name === p.name)?.upstream);
+          }}
+        >
+          {#if p.section === "remote"}<span class="dot" style="background:var(--l{remoteColorIndex(p.name)})"></span>{:else}<Pin
+              class="ico"
+              size={12}
+              aria-hidden="true"
+            />{/if}<span class="rname" data-fullname={p.name}>{p.name}</span>
+          <button
+            class="unpin"
+            title={t("sidebar.unpin")}
+            aria-label={t("sidebar.unpin_named", { name: p.name })}
+            onclick={(e) => {
+              e.stopPropagation();
+              sidebarCtrl.togglePin(p.ref);
+            }}><PinOff class="ico" size={12} aria-hidden="true" /></button
+          >
+        </div>
+      {:else}
+        <div class="ref-item pinned-empty"><span class="rname mut">{t("sidebar.pinned_empty")}</span></div>
+      {/each}
+    </div>
+  </details>
   <details class="ref-group" open>
     <summary
       ><span class="tw">&#9656;</span>{t("sidebar.local")}<span class="count" id="cntLocal">{sidebarCtrl.locals.length}</span>
@@ -545,8 +646,7 @@
               e.preventDefault();
               if (!sidebarCtrl.busy) {
                 sidebarCtrl.cancelJumpWarning(); // see the local row's oncontextmenu
-                const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                sidebarCtrl.openCheckoutConfirm(r.name, true, rect.left, rect.bottom + 4);
+                sidebarCtrl.openRemoteMenu(r.name, e.currentTarget as HTMLElement);
               }
             }}
           >
@@ -571,19 +671,14 @@
               }}>{#if sidebarCtrl.copiedBranch === r.name}✓{:else}<Clipboard class="ico" size={12} aria-hidden="true" />{/if}</button
             >
             {#if sidebarCtrl.busyTarget === r.name}<span class="spinner"></span>{/if}
-            <!-- A remote row's only action is checkout (there's no remote "branch
-                 actions" menu to open), so its ⋮ opens the checkout confirm
-                 directly instead of a menu — this keeps that action reachable
-                 without a mouse. -->
             <button
               class="ref-menu"
-              title={t("sidebar.checkout_remote")}
-              aria-label={t("sidebar.checkout_named", { name: r.name })}
+              title={t("sidebar.remote_actions")}
+              aria-label={t("sidebar.remote_actions_named", { name: r.name })}
               disabled={sidebarCtrl.busy}
               onclick={(e) => {
                 e.stopPropagation();
-                const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                sidebarCtrl.openCheckoutConfirm(r.name, true, rect.left, rect.bottom + 4);
+                sidebarCtrl.openRemoteMenu(r.name, e.currentTarget as HTMLElement);
               }}>&#8942;</button
             >
           </div>
@@ -945,10 +1040,14 @@
       <button onclick={() => { const name = menu.name; const x = menu.x, y = menu.y; sidebarCtrl.closeMenu(); sidebarCtrl.openMergeMenu(name, x, y); }}>{t("sidebar.merge_into_current")}</button>
       <button onclick={() => { const name = menu.name; sidebarCtrl.closeMenu(); sidebarCtrl.rebaseOnto(name); }}>{t("sidebar.rebase_onto")}</button>
       <button onclick={() => { const name = menu.name; sidebarCtrl.closeMenu(); sidebarCtrl.interactiveRebaseOnto(name); }}>{t("sidebar.interactive_rebase_onto")}</button>
+      <button onclick={() => { const name = menu.name; const x = menu.x, y = menu.y; sidebarCtrl.closeMenu(); sidebarCtrl.compareWithHead("branch", name, x, y); }}>{t("sidebar.compare_with_current")}</button>
+      <button onclick={() => { const name = menu.name; sidebarCtrl.closeMenu(); branchPeekCtrl.show(name); }}>{t("sidebar.peek_files")}</button>
     {/if}
+    <button onclick={() => { const name = menu.name; sidebarCtrl.closeMenu(); void branchPeekCtrl.openAsProject(name); }}>{t("sidebar.open_as_project")}</button>
     {#if menu.upstream}
       <button class="danger" onclick={() => { const name = menu.name; const upstream = menu.upstream as string; sidebarCtrl.closeMenu(); sidebarCtrl.resetToUpstream(name, upstream); }}>{t("sidebar.reset_to_upstream", { upstream: menu.upstream })}</button>
     {/if}
+    <button onclick={() => { const ref = localRef(menu.name); sidebarCtrl.closeMenu(); sidebarCtrl.togglePin(ref); }}>{sidebarCtrl.isPinned(localRef(menu.name)) ? t("sidebar.unpin") : t("sidebar.pin")}</button>
     <button onclick={() => { const name = menu.name; sidebarCtrl.closeMenu(); sidebarCtrl.copyBranchName(name); }}>{t("sidebar.copy_name")}</button>
     <button onclick={() => { const name = menu.name; const x = menu.x, y = menu.y; sidebarCtrl.closeMenu(); sidebarCtrl.openRenameMenu(name, x, y); }}>{t("sidebar.rename")}</button>
     <button class="danger" disabled={menu.isCurrent} onclick={() => { const name = menu.name; sidebarCtrl.closeMenu(); sidebarCtrl.deleteBranch(name); }}>{t("sidebar.delete")}</button>
@@ -961,6 +1060,19 @@
     <!-- eslint-disable-next-line svelte/no-at-html-tags -->
     <div class="cm-head"><span>{@html t("sidebar.push_to_head", { name: pm.name })}</span></div>
     <div class="nb-form" class:busy={sidebarCtrl.busy}>
+      {#if sidebarCtrl.pushRemotes.length > 0}
+        <select
+          class="nb-from"
+          aria-label={t("sidebar.push_remote_aria")}
+          bind:value={sidebarCtrl.pushRemote}
+          disabled={sidebarCtrl.busy}
+          onkeydown={onPushBranchKeydown}
+        >
+          {#each sidebarCtrl.pushRemotes as r (r)}
+            <option value={r}>{r}</option>
+          {/each}
+        </select>
+      {/if}
       <input
         class="nb-input"
         bind:this={pushBranchInputEl}
@@ -973,7 +1085,11 @@
       />
       <div class="nb-row">
         <span class="mut">{t("sidebar.enter_to_push")}</span>
-        {#if sidebarCtrl.busy}<span class="spinner"></span>{/if}
+        {#if sidebarCtrl.busy}
+          <span class="spinner"></span>
+        {:else}
+          <button class="pf-go" onclick={() => sidebarCtrl.confirmPushMenu()}>{t("sidebar.push_submit")}</button>
+        {/if}
       </div>
     </div>
   </div>
@@ -1085,15 +1201,6 @@
         else sidebarCtrl.checkout(name, pos);
       }}>{t("sidebar.switch")}</button
     >
-    {#if cc.remote && sidebarCtrl.head}
-      <button
-        onclick={() => {
-          const split = splitRemoteRef(cc.name, pullFromCtrl.configuredRemotes);
-          sidebarCtrl.closeCheckoutConfirm();
-          if (split) bridge.doPullFrom(split.remote, split.branch);
-        }}>{t("sidebar.pull_into_current", { branch: sidebarCtrl.head })}</button
-      >
-    {/if}
   </div>
 {/if}
 
@@ -1102,7 +1209,32 @@
   <div class="ref-pop" bind:this={tagMenuEl} style="left:{tm.x}px;top:{tm.y}px">
     <!-- Same capture-before-close rationale as the branch menu above. -->
     <button onclick={() => { const name = tm.name; sidebarCtrl.closeTagMenu(); sidebarCtrl.pushTag(name); }}>{t("sidebar.push_to_origin")}</button>
+    <button onclick={() => { const name = tm.name; const x = tm.x, y = tm.y; sidebarCtrl.closeTagMenu(); sidebarCtrl.compareWithHead("tag", name, x, y); }}>{t("sidebar.compare_with_current")}</button>
+    <button onclick={() => { const name = tm.name; sidebarCtrl.closeTagMenu(); sidebarCtrl.copyBranchName(name); }}>{t("sidebar.copy_name")}</button>
     <button class="danger" onclick={() => { const name = tm.name; sidebarCtrl.closeTagMenu(); sidebarCtrl.deleteTag(name); }}>{t("sidebar.delete")}</button>
+  </div>
+{/if}
+
+<!-- A remote-tracking branch: the branch menu's read and merge actions. No
+     push, rename, delete or reset — those would act on the remote's ref. -->
+{#if sidebarCtrl.remoteMenu}
+  {@const rm = sidebarCtrl.remoteMenu}
+  <div class="ref-pop" bind:this={remoteMenuEl} style="left:{rm.x}px;top:{rm.y}px">
+    <!-- Same capture-before-close rationale as the branch menu above. -->
+    <button title={t("sidebar.checkout_remote")} onclick={() => { const name = rm.name, pos = { x: rm.x, y: rm.y }; sidebarCtrl.closeRemoteMenu(); sidebarCtrl.checkoutRemote(name, pos); }}>{t("sidebar.checkout")}</button>
+    {#if sidebarCtrl.head}
+      <button onclick={() => { const split = splitRemoteRef(rm.name, pullFromCtrl.configuredRemotes); sidebarCtrl.closeRemoteMenu(); if (split) bridge.doPullFrom(split.remote, split.branch); }}>{t("sidebar.pull_into_current", { branch: sidebarCtrl.head })}</button>
+    {/if}
+    <button onclick={() => { const name = rm.name; const x = rm.x, y = rm.y; sidebarCtrl.closeRemoteMenu(); sidebarCtrl.openMergeMenu(name, x, y); }}>{t("sidebar.merge_into_current")}</button>
+    <button onclick={() => { const name = rm.name; sidebarCtrl.closeRemoteMenu(); sidebarCtrl.rebaseOnto(name); }}>{t("sidebar.rebase_onto")}</button>
+    <button onclick={() => { const name = rm.name; sidebarCtrl.closeRemoteMenu(); sidebarCtrl.interactiveRebaseOnto(name); }}>{t("sidebar.interactive_rebase_onto")}</button>
+    <button onclick={() => { const name = rm.name; const x = rm.x, y = rm.y; sidebarCtrl.closeRemoteMenu(); sidebarCtrl.compareWithHead("remote", name, x, y); }}>{t("sidebar.compare_with_current")}</button>
+    <button onclick={() => { const ref = remoteRef(rm.name); sidebarCtrl.closeRemoteMenu(); sidebarCtrl.togglePin(ref); }}>{sidebarCtrl.isPinned(remoteRef(rm.name)) ? t("sidebar.unpin") : t("sidebar.pin")}</button>
+    <button onclick={() => { const name = rm.name; sidebarCtrl.closeRemoteMenu(); sidebarCtrl.copyBranchName(name); }}>{t("sidebar.copy_name")}</button>
+    {#if !rm.name.endsWith("/HEAD")}
+      <button onclick={() => { const name = rm.name; sidebarCtrl.closeRemoteMenu(); void branchPeekCtrl.openAsProject(name); }}>{t("sidebar.open_as_project")}</button>
+      <button class="danger" onclick={() => { const split = splitRemoteRef(rm.name, pullFromCtrl.configuredRemotes); sidebarCtrl.closeRemoteMenu(); if (split) sidebarCtrl.deleteRemoteBranch(split.remote, split.branch); }}>{t("sidebar.delete_remote")}</button>
+    {/if}
   </div>
 {/if}
 

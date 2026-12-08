@@ -12,10 +12,10 @@
 // (G/BACKEND/AUTHORS/hhex/msgOf/fakeAgo/relTime) is shared with other
 // not-yet-migrated legacy code, so those stay bridged from legacy/main.ts.
 
-import { commands } from "../../ipc/bindings";
+import { commands, type Containment } from "../../ipc/bindings";
 import * as bridge from "../../legacy/bridge";
 import { t, be } from "@/i18n/i18n.svelte.ts";
-import type { CommitDetail, CommitSignature, SigStatus } from "../../ipc/bindings";
+import type { CommitDetail, CommitSignature, FoldInfo, SigStatus } from "../../ipc/bindings";
 import { resolver } from "../resolver/resolver.svelte.ts";
 import { blameCtrl } from "../blame/blame.svelte.ts";
 import { fileHistoryCtrl } from "../filehistory/filehistory.svelte.ts";
@@ -33,6 +33,20 @@ import { buildDiffRows } from "./diffrows.ts";
 
 function esc(s: unknown): string {
   return String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c] as string);
+}
+
+/** Design mode: a stable pseudo-answer per row, so the section shows each case. */
+function demoContainment(r: number): Containment {
+  const onHead = r % 5 !== 3;
+  return {
+    onHead,
+    head: "main",
+    refs: onHead ? [{ name: "main", kind: "local" }, { name: "origin/main", kind: "remote" }] : [{ name: "feat/inline-diff", kind: "local" }],
+    totalRefs: onHead ? 2 : 1,
+    equivalent: !onHead && r % 10 === 3 ? { sha: "c0ffee0000000000000000000000000000000000", subject: "The same fix, picked onto main", how: "trailer" } : null,
+    scanCapped: false,
+    patchSkipped: false,
+  };
 }
 
 // Signature badge: [css class, label, tooltip]. "checking" is the transient
@@ -155,6 +169,11 @@ const DEMO_DIFFS: Record<string, DiffFile> = {
 
 class DetailState {
   commit = $state<CommitVM | null>(null);
+  // A focus-mode fold row is selected: a run of commits shown as one graph
+  // row. Never set together with `commit` — a fold is not a commit, and none
+  // of the commit view's actions (diff, revert, copy sha, blame) mean anything
+  // for it.
+  fold = $state<FoldInfo | null>(null);
   hero = $state<Hero | null>(null);
   bodyText = $state("");
   copied = $state(false);
@@ -179,6 +198,11 @@ class DetailState {
   // selected commit.
   sig = $state<{ forSha: string; badge: SigBadge } | null>(null);
   private sigSeq = 0;
+  // Where the selected live commit is (see loadContainment): on the current
+  // branch or not, the refs that contain it, a copy of it on HEAD. Same
+  // forSha guard as `sig`.
+  contain = $state<{ forSha: string; data: Containment | null; error: string | null } | null>(null);
+  private containSeq = 0;
 
   // $state (not a plain field): `tree` below is a getter over this, and it's
   // now read from TWO template call sites (the embedded file list and the
@@ -305,6 +329,41 @@ class DetailState {
     this.sig = { forSha: sha, badge };
   }
 
+  /**
+   * Ask where the selected commit is. Separate from loadCommitDetail for the
+   * same reason as the signature: `for-each-ref --contains` and the copy scan
+   * walk history, and the diff never waits on them. Debounced and
+   * race-guarded the same way.
+   */
+  private async loadContainment(sha: string) {
+    const myReq = ++this.containSeq;
+    this.contain = null;
+    await new Promise((r) => setTimeout(r, SIG_DEBOUNCE_MS));
+    if (myReq !== this.containSeq) return;
+    let next: { forSha: string; data: Containment | null; error: string | null };
+    try {
+      const r = await commands.commitContainment(bridge.CUR_REPO as unknown as string, sha);
+      next = r.status === "ok" ? { forSha: sha, data: r.data, error: null } : { forSha: sha, data: null, error: be(r.error) };
+    } catch (e) {
+      next = { forSha: sha, data: null, error: String(e) };
+    }
+    if (myReq !== this.containSeq) return; // a newer selection superseded this one
+    this.contain = next;
+  }
+
+  /** The containment answer for the commit on screen, or null while it's being asked. */
+  get containment(): { data: Containment | null; error: string | null } | null {
+    const c = this.commit;
+    return c && this.contain && this.contain.forSha === c.sha ? this.contain : null;
+  }
+
+  /** Select the copy of this commit that is on HEAD. */
+  goToEquivalent() {
+    const eq = this.containment?.data?.equivalent;
+    if (!eq) return;
+    if (!bridge.goToOid(eq.sha)) bridge.tama.warn(t("detail.contain_copy_not_loaded", { sha: eq.sha.slice(0, 7) }));
+  }
+
   // Whether the "Revert commit" button should be disabled: the existing
   // `resolver.busy` re-entrancy guard, OR the selected commit being a merge.
   // `git revert` refuses a merge commit with a jargon-y "commit X is a merge
@@ -409,6 +468,17 @@ class DetailState {
     // which a diff view can easily precede.
     void pluginLanguagesCtrl.ensureLoaded();
 
+    // A fold row has no sha (""), so it must never reach commitMeta or
+    // commit_detail. Every graph selection comes through here (canvas click,
+    // the arrow keys, j/k, ⌘K, a reselect after reload), so this is the one
+    // guard they all share.
+    const fold = (bridge.BACKEND as any)?.rows?.[row]?.fold as FoldInfo | null | undefined;
+    if (fold) {
+      this.showFold(fold);
+      return;
+    }
+    this.fold = null;
+
     const c = this.commitMeta(row);
 
     // A commit is immutable. While the sha is unchanged its message, file
@@ -454,7 +524,9 @@ class DetailState {
       this.diffRows = [];
       this.loadCommitDetail(row);
       void this.loadSignature(c.sha); // in parallel — never gates the diff
+      void this.loadContainment(c.sha); // likewise
     } else {
+      this.contain = { forSha: c.sha, data: demoContainment(row), error: null };
       this.bodyText = c.merge
         ? "Merge commit — reconciles two lines of history."
         : "Part of the feature/login work. Signed-off and covered by an auto-snapshot.";
@@ -521,6 +593,7 @@ class DetailState {
   // window selects exactly once, at boot) — folding them into one shared
   // helper would only risk the common path for a rare one's sake.
   async selectBySha(repo: string, sha: string): Promise<void> {
+    this.fold = null;
     this.commit = { row: -1, subject: "", sha, an: EMPTY_IDENT, cm: EMPTY_IDENT, differ: false, gpg: "none", refs: [], add: 0, del: 0, merge: false };
     this.hero = null;
     this.bodyText = "loading…";
@@ -860,6 +933,28 @@ class DetailState {
     await resolver.startRevert(bridge.CUR_REPO as unknown as string, c.sha); // ---- real revert onto HEAD (Svelte island) ----
   }
 
+  /**
+   * Show a fold row's summary (count, date range, Expand) in place of a
+   * commit. Bumps the request counters so a commit load still in flight for
+   * the previous selection can't land underneath it.
+   */
+  showFold(info: FoldInfo) {
+    ++this.detailSeq;
+    ++this.sigSeq;
+    ++this.containSeq;
+    this.fold = info;
+    this.commit = null;
+    this.hero = null;
+    this.diffExpanded = false;
+  }
+
+  /** The fold summary's Expand button: expand the fold on screen, in place. */
+  expandShownFold() {
+    const f = this.fold;
+    const row = f ? (bridge.BACKEND as any)?.foldIndex?.rowOfMember(f.members[0]) : undefined;
+    if (row != null) bridge.expandFold(row);
+  }
+
   showHero(n: number, ms: number) {
     this.lastHero = { n, ms };
     // BUG FIX: the graph now streams in over many batches (legacy/main.ts's
@@ -871,7 +966,7 @@ class DetailState {
     // was actually selected. `lastHero` still updates unconditionally above
     // so deselect() reflects the latest count once the user does step away;
     // only the VISIBLE hero card is skipped while a real selection is up.
-    if (this.commit) return;
+    if (this.commit || this.fold) return;
     this.hero = { kind: "loaded", n, ms };
     this.diffExpanded = false;
   }
@@ -879,6 +974,7 @@ class DetailState {
   showEmpty() {
     this.lastHero = null;
     this.commit = null;
+    this.fold = null;
     this.hero = { kind: "empty" };
     this.diffExpanded = false;
   }
@@ -890,6 +986,7 @@ class DetailState {
   // showEmpty() last set, same as if nothing had ever been selected.
   deselect() {
     this.commit = null;
+    this.fold = null;
     this.hero = this.lastHero ? { kind: "loaded", ...this.lastHero } : { kind: "empty" };
     this.diffExpanded = false;
   }

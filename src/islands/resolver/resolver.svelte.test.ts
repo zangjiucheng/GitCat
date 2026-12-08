@@ -12,6 +12,7 @@ vi.mock("../../legacy/bridge", () => ({
   cheer: vi.fn(),
   highlight: vi.fn(),
   tama: { set: vi.fn(), say: vi.fn(), warn: vi.fn(), event: vi.fn() },
+  relayCancelled: vi.fn(),
   TAMA_IMG: { alarm: "alarm.png", happy: "happy.png", thinking: "thinking.png" },
   requestRedraw: vi.fn(),
   syncBisectMarks: vi.fn(),
@@ -53,6 +54,7 @@ vi.mock("../../ipc/bindings", () => ({
     resolveConflictWithExternalTool: vi.fn(),
     conflictFileHunks: vi.fn(),
     resolveConflictHunks: vi.fn(),
+    aiSuggestHunk: vi.fn(),
     currentUpstream: vi.fn(),
     fetch: vi.fn(),
   },
@@ -94,8 +96,8 @@ function err(error: string): { status: "error"; error: string } {
   return { status: "error", error };
 }
 
-function remoteResult(partial: { ok: boolean; message?: string; backupRef?: string | null }) {
-  return { message: "", backupRef: null, ...partial };
+function remoteResult(partial: { ok: boolean; message?: string; backupRef?: string | null; cancelled?: boolean }) {
+  return { message: "", backupRef: null, cancelled: false, ...partial };
 }
 
 const FILE_A: ConflictFile = { path: "a.ts", ours: "o", base: "b", theirs: "t" };
@@ -126,7 +128,7 @@ function mergeSquashResult(partial: Partial<MergeSquashResult>): MergeSquashResu
 }
 
 function workdirResult(partial: Partial<WorkdirResult>): WorkdirResult {
-  return { ok: false, message: "", conflictedFiles: [], backupRef: null, backupPatch: null, droppedStashRef: null, ...partial };
+  return { ok: false, message: "", conflictedFiles: [], backupRef: null, backupPatch: null, droppedStashRef: null, cancelled: false, ...partial };
 }
 
 function conflictStatus(files: ConflictFile[], inProgress = true, op = "cherry-pick"): ConflictStatus {
@@ -337,6 +339,20 @@ describe("openIfInProgress (resume a pre-existing conflict)", () => {
 });
 
 describe("startMerge", () => {
+  it("cancelled result: relays the backend's message, reloads, no warning, modal stays closed", async () => {
+    vi.mocked(commands.mergeStart).mockResolvedValueOnce(
+      mergeResult({ ok: false, state: "cancelled", message: "i18n:err_history.merge_cancelled" }),
+    );
+    vi.mocked(commands.conflictStatus).mockResolvedValueOnce(ok(conflictStatus([], false, "")));
+
+    await resolver.startMerge("repo1", "sha1");
+
+    expect(bridge.relayCancelled).toHaveBeenCalledWith("i18n:err_history.merge_cancelled");
+    expect(bridge.tama.warn).not.toHaveBeenCalled();
+    expect(bridge.reloadGraph).toHaveBeenCalledWith(true);
+    expect(resolver.open).toBe(false);
+  });
+
   it("clean result: reloads the graph and closes the modal", async () => {
     vi.mocked(commands.mergeStart).mockResolvedValueOnce(
       mergeResult({ state: "clean", message: "Merged." }),
@@ -629,6 +645,22 @@ describe("pullMerge", () => {
     expect(commands.fetch).toHaveBeenCalledWith("repo1", null);
     expect(commands.mergeStart).not.toHaveBeenCalled();
     expect(bridge.tama.warn).toHaveBeenCalledWith("Could not resolve host.");
+    expect(resolver.open).toBe(false);
+    expect(resolver.busy).toBe(false);
+  });
+
+  it("a fetch cancelled from the jobs chip stops quietly, without a warning", async () => {
+    vi.mocked(commands.currentUpstream).mockResolvedValueOnce(ok("origin/main"));
+    vi.mocked(commands.fetch).mockResolvedValueOnce(
+      remoteResult({ ok: false, message: "Fetch cancelled.", cancelled: true }),
+    );
+
+    await resolver.pullMerge("repo1");
+
+    expect(commands.mergeStart).not.toHaveBeenCalled();
+    expect(bridge.tama.warn).not.toHaveBeenCalled();
+    expect(bridge.tama.event).toHaveBeenCalledWith("mutation.cancel");
+    expect(bridge.tama.say).toHaveBeenLastCalledWith("Fetch cancelled.", 5000);
     expect(resolver.open).toBe(false);
     expect(resolver.busy).toBe(false);
   });
@@ -1170,6 +1202,7 @@ describe("op-dispatch (abort/continue resolve to the op reported by conflict_sta
       ok: true,
       remaining: 0,
       message: "",
+      cancelled: false,
     } satisfies ResolveResult);
     vi.mocked(commands.conflictStatus).mockResolvedValueOnce(ok(conflictStatus([], true, "merge")));
 
@@ -1192,6 +1225,7 @@ describe("op-dispatch (abort/continue resolve to the op reported by conflict_sta
       ok: true,
       remaining: 0,
       message: "",
+      cancelled: false,
     } satisfies ResolveResult);
     vi.mocked(commands.conflictStatus).mockResolvedValueOnce(ok(conflictStatus([], true, "revert")));
 
@@ -1213,6 +1247,7 @@ describe("take", () => {
       ok: true,
       remaining: 0,
       message: "",
+      cancelled: false,
     } satisfies ResolveResult);
     vi.mocked(commands.conflictStatus).mockResolvedValueOnce(ok(conflictStatus([])));
 
@@ -1248,6 +1283,7 @@ describe("resolveWithExternalTool (backlog #12)", () => {
       ok: true,
       remaining: 1,
       message: "Resolved a.ts with the external tool. 1 file(s) still conflicted.",
+      cancelled: false,
     } satisfies ResolveResult);
     vi.mocked(commands.conflictStatus).mockResolvedValueOnce(ok(conflictStatus([FILE_B])));
 
@@ -1273,6 +1309,7 @@ describe("resolveWithExternalTool (backlog #12)", () => {
       ok: true,
       remaining: 0,
       message: "",
+      cancelled: false,
     } satisfies ResolveResult);
     vi.mocked(commands.conflictStatus).mockResolvedValueOnce(ok(conflictStatus([])));
 
@@ -1294,6 +1331,7 @@ describe("resolveWithExternalTool (backlog #12)", () => {
       ok: false,
       remaining: 1,
       message: "The external tool did not report a successful resolution for a.ts.",
+      cancelled: false,
     } satisfies ResolveResult);
     vi.mocked(commands.conflictStatus).mockResolvedValueOnce(ok(conflictStatus([FILE_A])));
 
@@ -1315,6 +1353,7 @@ describe("resolveWithExternalTool (backlog #12)", () => {
       remaining: 1,
       // The real wire format: tool_settings.rs returns ierr("err_tools.no_merge_tool").
       message: "i18n:err_tools.no_merge_tool",
+      cancelled: false,
     } satisfies ResolveResult);
     vi.mocked(commands.conflictStatus).mockResolvedValueOnce(ok(conflictStatus([FILE_A])));
 
@@ -1560,6 +1599,7 @@ describe("in-app hunk-level resolution editor", () => {
         ok: true,
         remaining: 1,
         message: "Saved.",
+        cancelled: false,
       } satisfies ResolveResult);
       vi.mocked(commands.conflictStatus).mockResolvedValueOnce(ok(conflictStatus([FILE_B])));
 
@@ -1582,6 +1622,7 @@ describe("in-app hunk-level resolution editor", () => {
         ok: false,
         remaining: 1,
         message: "cannot write a.ts: permission denied",
+        cancelled: false,
       } satisfies ResolveResult);
       vi.mocked(commands.conflictStatus).mockResolvedValueOnce(ok(conflictStatus([FILE_A])));
 
@@ -1991,7 +2032,7 @@ describe("openStashConflict (stash-apply/pop conflict, #7)", () => {
     resolver.selected = FILE_A.path;
     resolver.remaining = new Set([FILE_A.path]);
 
-    vi.mocked(commands.resolveConflictFile).mockResolvedValueOnce({ ok: true, remaining: 0, message: "" } satisfies ResolveResult);
+    vi.mocked(commands.resolveConflictFile).mockResolvedValueOnce({ ok: true, remaining: 0, message: "", cancelled: false } satisfies ResolveResult);
     vi.mocked(commands.conflictStatus).mockResolvedValueOnce(ok(conflictStatus([], true, "stash")));
 
     await resolver.take("theirs");
@@ -2204,5 +2245,99 @@ describe("interactive-rebase 'editing' state", () => {
 
     expect(resolver.editing).toBe(false);
     expect(resolver.files).toEqual([FILE_A]);
+  });
+});
+
+// LLM Resolver: Suggest fills the hunk's textarea and never saves; Undo puts
+// back exactly what was there.
+describe("suggest()", () => {
+  const fileHunks = (partial: Partial<ConflictFileHunks> = {}): ConflictFileHunks => ({ path: FILE_A.path, binary: false, hunks: [], ...partial });
+
+  async function loadOneConflict() {
+    resolver.repo = "repo1";
+    resolver.demo = false;
+    resolver.files = [FILE_A];
+    resolver.selected = null;
+    resolver.remaining = new Set([FILE_A.path]);
+    vi.mocked(commands.conflictFileHunks).mockResolvedValueOnce(
+      ok(
+        fileHunks({
+          hunks: [
+            { kind: "context", context: "shared\n", ours: null, base: null, theirs: null },
+            { kind: "conflict", context: null, ours: "a = 1\n", base: "a = 0\n", theirs: "a = 2\n" },
+          ],
+        }),
+      ),
+    );
+    resolver.select(FILE_A.path);
+    await vi.waitFor(() => expect(resolver.editHunks).toHaveLength(2));
+  }
+
+  it("asks for the hunk by index and drops the answer into its textarea with the note", async () => {
+    await loadOneConflict();
+    resolver.setEditValue(1, "my own edit\n");
+    vi.mocked(commands.aiSuggestHunk).mockResolvedValueOnce(ok({ resolution: "a = 3\n", explanation: "Kept both.", model: "claude-opus-5-5" }));
+
+    await resolver.suggest(1);
+
+    expect(commands.aiSuggestHunk).toHaveBeenCalledWith("repo1", FILE_A.path, 1, expect.any(String));
+    expect(resolver.editValues[1]).toBe("a = 3\n");
+    expect(resolver.aiNotes[1]).toBe("Kept both.");
+    expect(commands.resolveConflictHunks).not.toHaveBeenCalled();
+
+    resolver.undoSuggestion(1);
+    expect(resolver.editValues[1]).toBe("my own edit\n");
+    expect(resolver.aiNotes[1]).toBeNull();
+  });
+
+  it("a backend error goes to Tama and leaves the textarea alone", async () => {
+    await loadOneConflict();
+    vi.mocked(commands.aiSuggestHunk).mockResolvedValueOnce(err("No API key."));
+
+    await resolver.suggest(1);
+
+    expect(bridge.tama.warn).toHaveBeenCalledWith("No API key.");
+    expect(resolver.editValues[1]).toBe("a = 1\n");
+    expect(resolver.aiBusy[1]).toBe(false);
+  });
+
+  it("does nothing for a context hunk", async () => {
+    await loadOneConflict();
+    await resolver.suggest(0);
+    expect(commands.aiSuggestHunk).not.toHaveBeenCalled();
+  });
+
+  it("drops an answer that lands after the user moved to another file", async () => {
+    await loadOneConflict();
+    let release!: (v: unknown) => void;
+    vi.mocked(commands.aiSuggestHunk).mockReturnValueOnce(new Promise((r) => (release = r)) as never);
+    const pending = resolver.suggest(1);
+    resolver.selected = "elsewhere.ts";
+    release(ok({ resolution: "late\n", explanation: "", model: "m" }));
+    await pending;
+    expect(resolver.editValues[1]).not.toBe("late\n");
+  });
+
+  it("a second Suggest still undoes back to the user's own text", async () => {
+    await loadOneConflict();
+    resolver.setEditValue(1, "mine\n");
+    vi.mocked(commands.aiSuggestHunk)
+      .mockResolvedValueOnce(ok({ resolution: "first\n", explanation: "1", model: "m" }))
+      .mockResolvedValueOnce(ok({ resolution: "second\n", explanation: "2", model: "m" }));
+    await resolver.suggest(1);
+    await resolver.suggest(1);
+    expect(resolver.editValues[1]).toBe("second\n");
+    resolver.undoSuggestion(1);
+    expect(resolver.editValues[1]).toBe("mine\n");
+  });
+
+  it("Use theirs after a suggestion drops the note, and Undo can't overwrite it", async () => {
+    await loadOneConflict();
+    vi.mocked(commands.aiSuggestHunk).mockResolvedValueOnce(ok({ resolution: "a = 3\n", explanation: "e", model: "m" }));
+    await resolver.suggest(1);
+    resolver.useSide(1, "theirs");
+    expect(resolver.aiNotes[1]).toBeNull();
+    resolver.undoSuggestion(1);
+    expect(resolver.editValues[1]).toBe("a = 2\n");
   });
 });

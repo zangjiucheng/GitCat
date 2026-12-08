@@ -4,6 +4,11 @@
 // `ierr`/`ierrp`로 반환하는 `i18n:err_repo.<key>` 문자열로부터 조회해요. 영어가
 // SOURCE OF TRUTH예요.
 export default {
+  // commands.rs(그래프 로드): GitCat이 아직 읽을 수 없는 형식의 저장소. {names}(저장소 설정의 확장 이름)는 그대로 전달돼요.
+  unsupported_sha256: "이 저장소는 SHA-256 객체 이름을 사용해서 GitCat이 아직 읽을 수 없어요. git 자체로는 평소처럼 쓸 수 있어요.",
+  unsupported_reftable: "이 저장소는 참조를 reftable 형식으로 저장해서 GitCat이 아직 읽을 수 없어요. git 자체로는 평소처럼 쓸 수 있고, `git refs migrate --ref-format=files`로 되돌릴 수 있어요.",
+  unsupported_format_version: "이 저장소는 GitCat이 이해하지 못하는 저장소 형식 버전 {version}을(를) 사용해요.",
+  unsupported_extensions: "이 저장소는 GitCat이 아직 읽을 수 없는 git 확장을 사용해요: {names}.",
   // repo_files.rs / repo_summary.rs / commands.rs(그래프 로드) 공용
   cannot_open_repo: "저장소를 열 수 없어요: {detail}",
   // identity.rs (set_git_identity)
@@ -26,12 +31,23 @@ export default {
   could_not_write: "{path} 파일을 쓰지 못했어요: {detail}",
   could_not_finalize: "{path} 파일의 저장을 마무리하지 못했어요: {detail}",
   could_not_lock: "저장소 목록을 잠그지 못했어요({path}): {detail}",
+  pin_not_a_branch: "브랜치만 고정할 수 있어요: {ref}",
 
   // repo_files.rs — .gitignore/.mailmap 편집기
   not_editable_repo_file: "편집 가능한 저장소 파일이 아니에요: {name}(.gitignore와 .mailmap만 지원해요).",
   no_working_tree: "이 저장소에는 작업 트리가 없어요.",
   file_is_symlink: "{name}은(는) 심볼릭 링크예요 — 안전을 위해 이를 통한 읽기나 쓰기를 거부해요.",
   saved_file: "{name}을(를) 저장했어요.",
+
+  // branch_peek.rs — read-only branch file browser
+  branch_file_not_found: "{branch}에 {path} 파일이 없어요.",
+  branch_file_path_illegal: "브랜치 밖으로 벗어나는 경로는 거부해요: {path}",
+  branch_file_temp_failed: "임시 미리보기 폴더를 만들지 못했어요: {detail}",
+  branch_file_write_failed: "{path}의 임시 복사본을 쓰지 못했어요: {detail}",
+  branch_file_open_failed: "{path}을(를) 외부 앱으로 열지 못했어요: {detail}",
+  peek_worktree_failed: "브랜치를 프로젝트로 열지 못했어요: {detail}",
+  peek_worktree_wsl_unsupported: "WSL 저장소의 브랜치를 프로젝트로 여는 기능은 아직 지원하지 않아요.",
+  peek_editor_launch_failed: "편집기에서 프로젝트를 열지 못했어요: {detail}",
 
   // cli_shim.rs — `gitcat` 명령을 PATH에 설치
   cli_unsupported_platform: "앱에서 gitcat 명령을 설치하는 기능은 이 플랫폼에서 아직 지원하지 않아요.",

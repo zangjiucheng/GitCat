@@ -18,6 +18,7 @@ You never have to memorize this or turn anything on. It just means you can explo
 
 GitCat is one window with a few fixed regions:
 
+- **The repository tabs** — keep several repositories open in one window. Click **+** to open another, drag tabs to reorder them, and use the close button or middle-click to close a tab. The pinned **Dashboard** tab shows tracked repositories with branch, sync and working-tree status. Tab order and selection are restored on restart. Use `Ctrl+Tab` / `Ctrl+Shift+Tab` to cycle, or `⌘⌥0` / `Ctrl+Alt+0` for Dashboard and digits 1–9 for repository tabs.
 - **The top bar** — the current repository name (click it to switch repos), the branch you're on, and the everyday sync buttons: **Fetch**, **Pull**, **Push**, and **Refresh**. The crosshair button (or `⌘⇧H`) recentres the graph on your current position (`HEAD`), and the theme toggle flips light/dark.
 - **The sidebar** (left) — your branches, remotes, tags, and **Snapshots** (the Safety Manager's backups). Right-click a branch for its actions; use the visibility controls to hide/show branches and declutter a busy graph. Drag its edge to resize.
 - **The commit graph** (centre) — the heart of the app: your history drawn as a swimlane graph on a fast canvas. The row pinned at the very top is **Uncommitted changes** (your working directory); every commit below it is real history. See [Reading the commit graph](/guide/commit-graph).

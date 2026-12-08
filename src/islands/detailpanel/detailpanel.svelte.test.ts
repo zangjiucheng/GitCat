@@ -31,8 +31,8 @@ describe("the tab registries", () => {
     expect(COMMIT_VIEW_TABS.map((t) => t.id)).toEqual(["commit", "changes"]);
   });
 
-  it("gives the working tree three, with the stash last", () => {
-    expect(WORKTREE_VIEW_TABS.map((t) => t.id)).toEqual(["commit", "changes", "stash"]);
+  it("gives the working tree two: Changes and Stash", () => {
+    expect(WORKTREE_VIEW_TABS.map((t) => t.id)).toEqual(["changes", "stash"]);
   });
 
   // Each view names strings in its OWN namespace. The two "commit" tabs
@@ -41,19 +41,19 @@ describe("the tab registries", () => {
   // them apart even though English collides.
   it("points each tab at a key in its own view's namespace", () => {
     expect(COMMIT_VIEW_TABS.map((t) => t.labelKey)).toEqual(["detail.tab_commit", "detail.changes"]);
-    expect(WORKTREE_VIEW_TABS.map((t) => t.labelKey)).toEqual(["workdir.commit", "workdir.changes", "workdir.stash"]);
+    expect(WORKTREE_VIEW_TABS.map((t) => t.labelKey)).toEqual(["workdir.changes", "workdir.stash"]);
   });
 });
 
 describe("detailPanelCtrl", () => {
   beforeEach(() => {
     detailPanelCtrl.select("commit", "commit");
-    detailPanelCtrl.select("worktree", "commit");
+    detailPanelCtrl.select("worktree", "changes");
   });
 
   it("starts each view on its first tab", () => {
     expect(detailPanelCtrl.activeFor("commit")).toBe("commit");
-    expect(detailPanelCtrl.activeFor("worktree")).toBe("commit");
+    expect(detailPanelCtrl.activeFor("worktree")).toBe("changes");
   });
 
   // The two views keep separate active tabs: switching to the working tree

@@ -25,6 +25,7 @@ export default {
   pull: "Pull",
   pull_from: "Pull from…",
   push: "Push",
+  push_to: "Push to…",
   refresh: "Refresh",
   toggle_theme: "Toggle Theme",
   cmdk: "Command Palette…",

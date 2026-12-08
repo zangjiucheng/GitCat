@@ -44,6 +44,8 @@ export default {
   manage_remotes_aria: "Manage remotes",
   // Tags section.
   tag_actions: "Tag actions",
+  remote_actions: "Remote branch actions",
+  remote_actions_named: "Actions for {name}",
   tag_name_placeholder: "tag name…",
   tag_message_placeholder: "message (optional — annotated tag)…",
   tag_target: "Tag target",
@@ -85,6 +87,8 @@ export default {
   force_push_lease: "Force push (with lease)…",
   force_push_override: "Force push — override remote…",
   merge_into_current: "Merge into current…",
+  compare_with_current: "Compare with current branch",
+  peek_files: "Peek at files…",
   rebase_onto: "Rebase current branch onto here",
   interactive_rebase_onto: "Interactive rebase onto here…",
   reset_to_upstream: "Reset to {upstream}…",
@@ -93,8 +97,10 @@ export default {
   delete: "Delete…",
   // Push-to popover.
   push_to_head: "Push <b>{name}</b> to…",
+  push_remote_aria: "Target remote",
   push_same_name: "{name} (same name)",
   enter_to_push: "Enter to push, Esc to cancel",
+  push_submit: "Push",
   // Rename popover.
   rename_head: "Rename <b>{name}</b>",
   new_branch_name: "new branch name",
@@ -173,6 +179,14 @@ export default {
   submodules_synced: "Submodules synced.",
   couldnt_sync_submodules: "Couldn't sync submodules.",
   deinit_arm: "Deinitializing {path} — type the path to arm it. I back up its uncommitted changes first.",
+  deinit_title: "Deinit submodule — {path}",
+  deinit_desc:
+    "This clears the submodule's own checked-out files and unregisters it locally. Its committed history is NOT deleted — it stays in .git/modules and can be restored instantly (no re-clone) with Init + update. Only its UNCOMMITTED changes are at risk.",
+  deinit_lose:
+    "<h5>What happens</h5><ul><li>Clears <code>{path}</code>'s working tree</li><li>Unregisters it from this repo's local config</li><li>Its own uncommitted changes are backed up first, under <code>gitgui/submodule-backup/&#8230;</code></li></ul>",
+  deinit_note:
+    "I back up {path}'s own uncommitted changes before clearing it — its committed history is untouched and restorable via Init + update. This is NOT the global Undo ({undoKey}) — that only ever rewinds THIS repo's own branches/HEAD.",
+  deinit_confirm: "Deinit submodule",
   deinitialized_demo: "Deinitialized {path} (demo).",
   deinitializing: "Deinitializing {path}…",
   kept_deinit_cancelled: "Kept {path} — deinit cancelled.",
@@ -180,6 +194,14 @@ export default {
   couldnt_deinit: "Couldn't deinit {path}.",
   deinit_failed: "Deinit failed — {error}",
   remove_arm: "Removing {path} — type the path to arm it. I back up any uncommitted changes first.",
+  remove_title: "Remove submodule — {path}",
+  remove_desc:
+    "This removes {path} from this repository entirely: its checked-out files, its .gitmodules entry, and its tracked reference. This is staged, not committed — you'll still need to commit it. Its committed history is NOT deleted (it stays in .git/modules), and any of its own uncommitted changes are backed up first.",
+  remove_lose:
+    "<h5>What happens</h5><ul><li>Clears and unregisters <code>{path}</code> (same as Deinit)</li><li>Stages its removal from the index (<code>git rm</code>)</li><li>Removes and stages its <code>[submodule]</code> entry from <code>.gitmodules</code></li><li>Nothing is committed — review and commit when ready</li></ul>",
+  remove_note:
+    "If {path} had uncommitted changes, they're backed up first. This only STAGES the removal — Undo/discard the staged .gitmodules + {path} changes the normal way if you change your mind before committing.",
+  remove_confirm: "Remove submodule",
   removed_demo: "Removed {path} (demo).",
   removing: "Removing {path}…",
   removed: "Removed {path}.",
@@ -207,6 +229,16 @@ export default {
   reapplying_changes: "Reapplying your changes…",
   couldnt_reapply: "Couldn't reapply your stashed changes — they're kept in the stash list.",
   force_switch_arm: "Switching to {name} will DISCARD ALL your uncommitted changes, not just the {n} blocking this switch — type the branch name to arm it.",
+  force_switch_files_one: "{n} file",
+  force_switch_files_other: "{n} files",
+  force_switch_title: "Force switch — discard changes — {name}",
+  force_switch_desc:
+    "This discards ALL of your uncommitted tracked changes — not just the {n} blocking this switch, but anywhere else in the working tree too — and switches to {name}, no matter what. Prefer Stash, switch, then reapply (or leave stashed) unless you're certain you don't need any of these changes.",
+  force_switch_lose:
+    "<h5>What happens</h5><ul><li>Permanently discards ALL of your uncommitted tracked/staged changes across the whole working tree — not just the {n} that blocked this switch</li><li>Switches to <code>{name}</code></li></ul>",
+  force_switch_note:
+    "This is NOT recoverable, and it is NOT limited to the {n} named above — every uncommitted tracked/staged change in the repository is gone the instant you confirm. Safety Manager/Undo only ever protects committed history, never uncommitted content.",
+  force_switch_confirm: "Discard & switch",
   force_switched_demo: "Force-switched to {name} (demo).",
   force_switching: "Force-switching to {name}…",
   on_branch_now_plain: "On {name} now.",
@@ -219,6 +251,22 @@ export default {
   create_failed: "Create failed — {error}",
   // Delete branch.
   delete_branch_arm: "Deleting {name} — type the branch name to arm it. I pin its tip first.",
+  delete_branch_title: "Delete branch — {name}",
+  delete_branch_desc: "This removes the local branch ref. Its tip is pinned to a backup first, so the commits stay recoverable by sha.",
+  delete_branch_lose:
+    "<h5>What happens</h5><ul><li>Removes local branch <code>{name}</code></li><li>Its tip is pinned under <code>refs/gitgui/deleted/…</code> — recover with ＋ New branch → the printed sha</li></ul>",
+  delete_branch_note: "I pin the branch tip before deleting; {undoKey} restores your CURRENT branch position (not the deleted branch).",
+  delete_branch_confirm: "Delete branch",
+  delete_remote: "Delete on remote…",
+  delete_remote_branch_arm: "Deleting remote branch {target} — type the branch name to arm it.",
+  delete_remote_branch_title: "Delete remote branch — {target}",
+  delete_remote_branch_desc: "This deletes the branch directly on the remote server (git push {remote} :refs/heads/{branch}).",
+  delete_remote_branch_lose:
+    "<h5>What happens</h5><ul><li>Permanently deletes branch <code>{branch}</code> on remote <code>{remote}</code></li><li>Removes the local remote-tracking ref <code>{target}</code></li><li>Your local branches (if any) are left untouched</li></ul>",
+  delete_remote_branch_note: "Remote branch deletion cannot be undone with {undoKey}; push the branch again to restore it if you still have it locally.",
+  delete_remote_type_noun: "remote branch",
+  delete_remote_type_verb: "confirm deleting it on the remote",
+  delete_remote_branch_confirm: "Delete remote branch",
   deleted_demo: "Deleted {name} (demo).",
   deleting: "Deleting {name}…",
   kept_delete_cancelled: "Kept {name} — delete cancelled.",
@@ -227,6 +275,18 @@ export default {
   delete_failed: "Delete failed — {error}",
   // Reset to upstream.
   reset_arm: "Resetting {name} to {upstream} — type the branch name to arm it. I pin its tip first.",
+  reset_title: "Reset {name} to {upstream}",
+  reset_desc:
+    "This hard-resets the branch to match its upstream — any local commits or uncommitted changes on it are discarded. Its tip is pinned to a backup first, so the commits stay recoverable.",
+  // _head: {name} is the checked-out branch, so its working tree goes too.
+  reset_lose_head:
+    "<h5>What happens</h5><ul><li>Moves local branch <code>{name}</code> to match <code>{upstream}</code></li><li>Discards any local-only commits AND uncommitted working-tree changes on <code>{name}</code></li></ul>",
+  reset_lose:
+    "<h5>What happens</h5><ul><li>Moves local branch <code>{name}</code> to match <code>{upstream}</code></li><li>Discards any local-only commits on <code>{name}</code></li></ul>",
+  reset_note_head: "I pin {name}'s current tip before resetting; {undoKey} restores it.",
+  reset_note:
+    "I pin {name}'s current tip before resetting; {undoKey} restores it (checking {name} back out first, since it may no longer be the current branch).",
+  reset_confirm: "Reset branch",
   reset_demo: "Reset {name} to {upstream} (demo).",
   resetting: "Resetting {name} to {upstream}…",
   reset_done: "Reset {name} to {upstream}.",
@@ -252,6 +312,13 @@ export default {
   couldnt_create_tag: "Couldn't create tag {name}.",
   // Delete tag.
   delete_tag_arm: "Deleting tag {name} — type the tag name to arm it. I pin its target first.",
+  delete_tag_title: "Delete tag — {name}",
+  delete_tag_desc: "This removes the tag ref. Its target is pinned to a backup first, so it stays recoverable.",
+  delete_tag_lose:
+    "<h5>What happens</h5><ul><li>Removes tag <code>{name}</code></li><li>Its target is pinned under <code>refs/gitgui/deleted-tag/…</code> — recover with <code>git tag {name} &lt;pinned ref&gt;</code></li></ul>",
+  delete_tag_note:
+    "I pin the tag's target before deleting; this is NOT restorable via the global Undo ({undoKey}) — that only rewinds branches, never tags.",
+  delete_tag_confirm: "Delete tag",
   deleted_tag_demo: "Deleted tag {name} (demo).",
   deleting_tag: "Deleting tag {name}…",
   deleted_tag: "Deleted tag {name}.",
@@ -261,4 +328,19 @@ export default {
   pushing_tag: "Pushing tag {name}…",
   pushed_tag: "Pushed tag {name}.",
   couldnt_push_tag: "Couldn't push tag {name}.",
+  // Pinned section + Focus (pinned branches only, straight runs folded).
+  pinned: "Pinned",
+  pinned_empty: "Right-click a branch and choose Pin to keep it here.",
+  pin: "Pin",
+  unpin: "Unpin",
+  unpin_named: "Unpin {name}",
+  pinned_gone: "{name} no longer exists",
+  focus: "Focus",
+  focus_tip: "Show only the pinned branches and HEAD, with each straight run of commits folded into one row",
+  focus_needs_pin: "Pin a branch first — Focus shows only pinned branches.",
+  collapse_folds: "Collapse all",
+  collapse_folds_tip: "Fold every expanded run of commits back into one row",
+  couldnt_save_pins: "Couldn't save the pinned branches.",
+  couldnt_save_focus: "Couldn't save the Focus setting.",
+  open_as_project: "Open as project",
 };
