@@ -4,15 +4,14 @@
   `features:` grid is deliberately gone, because six equal-weight cards gave
   every capability the same visual weight and buried the one thing that
   actually distinguishes GitCat (Undo) among five things that every Git GUI
-  has. These sections are weighted instead: demo, then the safety story, then
-  three screenshot blocks, then a compact grid for the long tail.
+  has. These sections are weighted instead: the safety story, then three
+  screenshot blocks, then a compact grid for the long tail.
 
-  Vue SFC rather than raw HTML in index.md so the CSS is scoped (the old
-  video block carried ~10 inline `style=` attributes) and so asset URLs go
-  through withBase() — markdown src attributes get the `/GitCat/` base
-  prepended by VitePress's own transform, but a Vue template's do NOT, so a
-  literal "/demo.webm" here would 404 on the deployed project site while
-  looking fine under `vitepress dev`.
+  Vue SFC rather than raw HTML in index.md so the CSS is scoped and so asset
+  URLs go through withBase() — markdown src attributes get the `/GitCat/`
+  base prepended by VitePress's own transform, but a Vue template's do NOT,
+  so a literal "/tama/tama_happy.webp" here would 404 on the deployed project
+  site while looking fine under `vitepress dev`.
 -->
 <script setup>
 import { withBase } from "vitepress";
@@ -92,32 +91,8 @@ const TAMA = [
 </script>
 
 <template>
-  <!-- ── Demo ──────────────────────────────────────────────────────────── -->
-  <section class="gc-band gc-band--soft gc-demo">
-    <div class="gc-wrap">
-      <video
-        class="gc-video"
-        controls
-        loop
-        playsinline
-        preload="metadata"
-        :poster="withBase('/demo-poster.jpg')"
-        aria-label="A narrated demo of GitCat on CPython: scrolling the commit graph, inspecting a verified signed commit, popping a diff out into its own window, fuzzy-searching with the command palette, a guarded hard reset, and rewinding it with a one-keystroke Undo."
-      >
-        <source :src="withBase('/demo.webm')" type="video/webm" />
-        <source :src="withBase('/demo.mp4')" type="video/mp4" />
-        <track kind="captions" srclang="en" label="English" :src="withBase('/demo.vtt')" />
-        <img :src="withBase('/demo-poster.jpg')" alt="GitCat: commit graph, detail panel, and Tama the mascot" />
-      </video>
-      <p class="gc-caption">
-        A real, unedited session on CPython, with narration and captions.
-        <a :href="withBase('/guide/screenshots')">Prefer stills? →</a>
-      </p>
-    </div>
-  </section>
-
   <!-- ── The safety story ──────────────────────────────────────────────── -->
-  <section class="gc-band">
+  <section class="gc-band gc-safety">
     <div class="gc-wrap">
       <p class="gc-eyebrow">The Safety Manager</p>
       <h2 class="gc-h2">Undo is not a feature. It's the point.</h2>
@@ -268,37 +243,20 @@ const TAMA = [
   margin: 28px 0 0;
   font-weight: 500;
 }
-.gc-more a,
-.gc-caption a {
+.gc-more a {
   color: var(--vp-c-brand-1);
   text-decoration: none;
 }
-.gc-more a:hover,
-.gc-caption a:hover {
+.gc-more a:hover {
   text-decoration: underline;
 }
 
-/* ---- Demo ---- */
-.gc-demo {
-  padding-top: 8px;
-}
-.gc-video {
-  display: block;
-  width: 100%;
-  border-radius: 14px;
-  border: 1px solid var(--vp-c-divider);
-  box-shadow: 0 18px 50px rgb(0 0 0 / 22%);
-  cursor: pointer;
-  background: #000;
-}
-.gc-caption {
-  text-align: center;
-  color: var(--vp-c-text-2);
-  font-size: 14px;
-  margin: 14px 0 0;
-}
-
 /* ---- Three-beat safety story ---- */
+/* First band under the hero, on the same plain background — the hero's own
+   bottom padding already separates them, so don't stack a full 72px on top. */
+.gc-safety {
+  padding-top: 24px;
+}
 .gc-beats {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

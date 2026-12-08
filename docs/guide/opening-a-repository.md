@@ -1,67 +1,48 @@
 ---
-description: How to open, switch, and close repositories in GitCat — the repositories dashboard, the first-run setup wizard, git identity, and working on several repos at once.
+description: How to open, switch, and close repositories in GitCat — the repositories dashboard, the first-run setup wizard, git identity, the gitcat command, submodules, and working on several repos at once.
 ---
 
 # Opening a repository
 
-GitCat keeps multiple repositories open as tabs in a single window, with one repository's graph visible at a time. This page covers opening, switching and closing repositories.
-
 ## The first time
 
-On first launch, a short **setup wizard** appears. It does three things:
+On first launch a **setup wizard** asks you to pick a repository (browse, or drag a folder onto the window), confirms or sets your **git identity**, and drops you into the graph. It appears once; `Esc` skips it.
 
-1. **Pick a repository** — click to browse for a folder, or drag a folder straight onto the window.
-2. **Check your git identity** — the name and email your commits will be signed with. If the repository (or your global config) already has one, it's shown for confirmation; if not, you can set it here.
-3. **Jump into the graph.**
+## Opening or switching
 
-The wizard is shown **once**, not on every launch. You can skip it with `Esc` and reach everything it does from the normal UI afterwards.
+Open the **Repositories** dashboard with `⌘O`, by clicking the repository name in the top bar, or from **File ▸ Open Repository…**. It lists repositories you've opened before with their branch and status; type to filter by name, path or branch, and `Enter` opens the top hit. **+ Add repository…** opens a folder picker. Opening a repository that's already open selects its tab.
 
-## Opening or switching repositories
+### From the terminal
 
-Any time after the first run, open the **Repositories** dashboard:
+Run **Install 'gitcat' command** from **Settings ▸ General ▸ Command line** (or `⌘K`), then in a new terminal:
 
-- Press `⌘O` (`Ctrl+O`), or
-- Click the repository name in the top bar, or
-- Choose **File ▸ Open Repository…**, or the **Open a repository…** button on the empty-state screen.
+```bash
+gitcat .                 # the repo in the current directory
+gitcat ~/src/my-project  # a repo by path
+gitcat -- -odd-name      # a path starting with '-'
+gitcat --version         # (-V); --help (-h) prints usage
+```
 
-The dashboard lists the repositories you've opened before (searchable), each with its current branch and status at a glance, so switching back to something you were working on is one click. To bring in a new one, use **+ Add repository…**, which opens a native folder picker.
-
-Selecting a repository opens a tab in the current window and takes you to its graph. Opening an already-open repository selects its existing tab.
+The launcher goes in `/usr/local/bin` (macOS), `~/.local/bin` (Linux), or `%LOCALAPPDATA%\Microsoft\WindowsApps` (Windows, plus one inside each WSL distro). The `.deb`/`.rpm` packages already put `gitcat` on `PATH`.
 
 ## Git identity
 
-Your **git identity** (the name and email on your commits) can be set per repository or globally. To view or change it for the repo that's open:
-
-- **Settings ▸ Git Identity** (`⌘,` opens Settings), or the identity step surfaced by the setup wizard.
-
-GitCat writes a per-repository identity only to that repo's `.git/config` — your global identity is never touched unless you explicitly edit the **Global** scope in [Settings ▸ Git Config](/guide/settings).
-
-## Closing and the empty state
-
-Close a tab with its **×** button or a middle-click. Closing the selected tab activates an adjacent repository; closing the final tab shows Dashboard. **File ▸ Close Repository** also closes the current repository and activates a remaining tab when one is available.
-
-## Submodules
-
-If the open repository has submodules, a slim strip appears under the top bar. From there you can init/update them (including `--recursive`), add or remove one, and — most usefully — **Open** a submodule to manage it exactly like a top-level repository, then come back. Submodule status (up to date, needs update, has local edits) is shown so you know what needs attention.
+The name and email on your commits live in **Settings ▸ Git Identity** (`⌘,`). GitCat writes a per-repository identity only to that repo's `.git/config`; your global identity changes only if you edit the **Global** scope in [Settings ▸ Git Config](/guide/settings).
 
 ## Working on several repos at once
 
-Use the **+** button in the repository tab bar (`⌘T` / `Ctrl+T`) to open another repository, and drag tabs to reorder them. Each tab shows its branch, ahead/behind counts, and any uncommitted changes or conflicts. Tab order and selection are saved for the next launch.
+- **Tabs** — **+** (`⌘T`) opens another; drag to reorder; close with **×**, middle-click or `⌘⇧W`. Each shows its branch, ahead/behind, and uncommitted changes or conflicts, and they're restored on restart.
+- **Dashboard** — the pinned first tab: tracked repositories and their status, with **Open in tab** / **Switch to tab**. **Refresh** updates status without fetching.
+- **Switching** — `Ctrl+Tab` / `Ctrl+Shift+Tab` cycle; `⌘⌥0` is Dashboard, `⌘⌥1`–`⌘⌥9` the repository tabs; `⌘⇧[` / `⌘⇧]` work outside text fields and the terminal. Or type a repository name in `⌘K`. Tab shortcuts stand aside while a dialog, palette, menu or the terminal has the keyboard.
+- **Windows** — **Window ▸ New Window** (`⌘N`) or a Dashboard row's **New window** puts repositories side by side. `⌘W` closes the window; on macOS that hides GitCat (`⌘Q` quits).
+- Closing the last tab shows the Dashboard. **File ▸ Close Repository** closes the current one.
 
-The pinned **Dashboard** tab shows tracked repositories and their current status. Search by name, path or branch, then choose **Open in tab** or **Switch to tab**. **Refresh** updates repository status without fetching from remotes.
+Press **?** for the full shortcut reference.
 
-Use `Ctrl+Tab` / `Ctrl+Shift+Tab` to cycle through Dashboard and repository tabs. `⌘⌥0` / `Ctrl+Alt+0` selects Dashboard; digits 1–9 select repository tabs. You can also use `⌘⇧[` / `⌘⇧]` (`Ctrl+Shift+[` / `Ctrl+Shift+]`) when focus is outside text fields and the terminal.
+## Submodules
 
-For a keyboard-first jump, open the command palette (`⌘K` / `Ctrl+K`) and type part of a repository name: Dashboard and each open tab appear as switch actions, and Enter jumps straight to it without cycling. The switcher only appears while searching, so the empty palette keeps its usual actions and recent commits.
+A strip under the top bar shows a breadcrumb back to each parent, the current level's sibling submodules as tabs, and a 🌳 button for the whole tree. From it you can init/update (including `--recursive`), add, deinit/remove, and **Open** a submodule like any repository; each shows its status (up to date, needs update, local edits). Opening a submodule folder directly finds its parent and siblings too.
 
-`⌘⇧W` / `Ctrl+Shift+W` closes the selected repository tab; `⌘W` / `Ctrl+W` keeps its native Close Window behavior; on macOS that hides GitCat instead of quitting it, so the Dock icon or `⌘Tab` brings the window straight back (`⌘Q` quits). Tab shortcuts work while editing ordinary text fields, and stand aside while a dialog, palette, context menu or terminal owns the keyboard. Press **?** for the generated shortcut reference.
+## Staying in sync
 
-To view repositories side by side, use **Window ▸ New Window** (`⌘N`) or a Dashboard row's **New window** action.
-
-## Staying in sync with the outside world
-
-Once a repo is open, GitCat keeps up with changes made **outside** the app — a commit from a terminal, a background fetch, another tool — and refreshes the graph and working-directory view on its own. If you ever want to force a resync, the **Refresh** button in the top bar (or **Repository ▸ Refresh**) does a full reload.
-
----
-
-Next: [Reading the commit graph](/guide/commit-graph).
+GitCat notices changes made outside it — a terminal commit, another tool, a background fetch — and refreshes on its own. **Refresh** in the top bar (or **Repository ▸ Refresh**) forces a full reload.

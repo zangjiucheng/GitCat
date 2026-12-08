@@ -299,6 +299,11 @@ jobs:
       - name: Test the guard
         run: ./scripts/check-appimage-perms.test.sh
 
+      # The repack re-uploads the AppImage, which gives it a new asset id;
+      # latest.json must follow both its signature and its URL.
+      - name: Test the latest.json rewrite
+        run: ./scripts/latest-json-set-linux-sig.test.sh
+
       # The repack half. It rewrites an asset that is then re-signed and
       # shipped, so what it must prove is not only that it corrects the mode but
       # that it preserves everything else — v1.4.0 is the proof a repack can

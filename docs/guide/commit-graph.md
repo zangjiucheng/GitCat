@@ -4,58 +4,45 @@ description: How to read and navigate GitCat's commit graph — the HEAD marker,
 
 # Reading the commit graph
 
-The graph is where you'll spend most of your time. It draws your history as a **swimlane graph**: each commit is a dot on a coloured lane, with curved edges connecting parents to children. It's rendered on a fast canvas that stays smooth on repositories with hundreds of thousands of commits — only the rows on screen are ever drawn, and scrolling keeps every commit's text **readable** the whole time.
+Your history as a **swimlane graph** — one dot per commit on coloured lanes. Only on-screen rows are drawn, so it stays smooth and readable on hundreds of thousands of commits.
 
 ## What you're looking at
 
-- **The top row is your working directory.** Pinned above all real history is an **Uncommitted changes** row. Select it to open the [working-directory view](/guide/committing) and stage/commit. It shows a badge when you have uncommitted work.
-- **The HEAD marker tells you where you are.** The commit you currently have checked out (`HEAD`) wears a clear "you are here" marker — an accent ring around its dot and a bar down its row. When you've scrolled away and want to get back, press `⌘⇧H` (or the crosshair button in the top bar) to recentre on it.
-- **Dimmed commits are already merged.** Every commit that's already part of your current branch is drawn dimmed, so **unmerged work stands out** — you can see at a glance what's new on a feature branch versus what's already in `main`.
-- **Ref labels live in their own column.** Branch and tag names sit in a dedicated left column rather than cluttering the commit messages. Hover a truncated label to see its full name.
+- **The top row is your working directory** — **Uncommitted changes**, with a badge when you have any. Select it to [stage and commit](/guide/committing).
+- **The HEAD marker** — an accent ring and a bar mark the commit you have checked out. `⌘⇧H` (or the crosshair in the top bar) scrolls back to it.
+- **Dimmed commits are already merged** into your current branch, so unmerged work stands out.
+- **Ref labels** sit in their own left column. Hover a truncated one for its full name.
 
 ## Selecting a commit
 
-Click any commit row (or move to it with the keyboard) to select it. The **detail panel** then shows everything about that commit, split across two tabs:
+Click a row (or move to it with the keyboard). The detail panel shows two tabs:
 
-- **Commit** — the message, the **author** and **committer** split out separately (so you can tell a rebased or cherry-picked commit apart from the original), its **signature** status (verified by git itself — GPG, SSH or X.509; hover the badge for the signer and key), and which refs point at it.
-- **Changes** — a **file tree** beside a **syntax-highlighted diff**, with a **diffstat** at the top of the file list. You can expand the diff to a full-page view for reading a real changeset comfortably. Whether the file tree sits above or beside the diff follows the detail panel's own placement — see [Settings](/guide/settings).
+- **Commit** — message, refs, **author** and **committer** separately (telling a rebased or cherry-picked copy from the original), and the **signature** as verified by git (GPG, SSH or X.509): good, untrusted key, expired, bad, unverifiable or unsigned. Hover for signer and key.
+- **Changes** — diffstat, file tree and a syntax-highlighted diff you can expand full-page or pop out into its own window. Images and PDFs get a before/after preview with zoom and download.
 
 ## Acting on a commit
 
-Two equivalent ways to operate on a commit:
-
-- **Right-click** the commit row for its context menu: **cherry-pick**, **merge**, or **revert** it (among others). See [Cherry-pick, merge & revert](/guide/combining).
-- **Drag and drop** — **shift-drag** a commit onto your current position to cherry-pick it, or drag a branch to merge. When something doesn't apply cleanly, GitCat's 3-way conflict resolver opens instead of leaving you in a broken state.
-
-Right-clicking a **branch or tag label** (rather than a commit) gives a different menu: check it out, rename it, delete it, or check out a remote-tracking branch. See [Branches & tags](/guide/branches).
+- **Right-click** a commit to cherry-pick, merge, revert and more — see [Cherry-pick, merge, revert & rebase](/guide/combining).
+- **Shift-drag** a commit onto `HEAD` to cherry-pick, or drag a branch to merge. Conflicts open the 3-way resolver.
+- **Right-click a branch or tag label** to check it out, rename or delete it — see [Branches & tags](/guide/branches).
 
 ## Moving around
 
-You can drive the graph entirely from the keyboard:
-
 | Key | Action |
 | --- | --- |
-| `j` / `k` | Move down / up one commit |
-| `gg` / `G` | Jump to the top / bottom of the graph |
+| `j` / `k` | Down / up one commit |
+| `gg` / `G` | Top / bottom |
 | `Ctrl-D` / `Ctrl-U` | Page down / up |
-| `/` | Search within the graph |
+| `/` | Search the graph |
 | `⌘⇧H` | Recentre on `HEAD` |
-| `⌘K` | Open the command palette (jump to any commit, ref, or tool) |
+| `⌘K` | Command palette |
 
-The `⌘K` command palette can also find and show branches that **aren't currently listed in the sidebar** — search for one, pick it, and it appears on the graph.
+`⌘K` also finds branches hidden from the sidebar — pick one and it appears on the graph.
 
 ## When the graph is busy
 
-A few controls (in the [sidebar](/guide/branches) and [Settings](/guide/settings)) help with a crowded history:
+- **Branch visibility** — hide or show branches, **Hide all branches**, or **Auto** (current branch plus anything unpushed or unmerged). Or [pin branches and Focus](/guide/branches#pinned-branches-and-focus) on them.
+- **Ref label priority** — in Settings, choose whether tags or branches show first when labels don't fit; click a row's **+N** chip to cycle through the rest.
+- **Show all tags** — a Settings toggle; by default a commit shows its first tag.
 
-- **Branch visibility** — hide or show individual branches, "Hide all branches" to start clean and hand-pick a few, or turn on **Auto** to always show just the current branch plus anything with unpushed or unmerged work.
-- **Ref label priority** — when a commit's labels don't all fit the gutter, Settings lets you choose whether **tags** or **branches** show first; click a row's **+N** chip to cycle the rest into view.
-- **Show all tags** — by default a commit with several tags shows the first; a Settings toggle draws all of them.
-
-## Why it stays fast
-
-You don't need to configure anything, but it's worth knowing: switching branches, creating or deleting a branch or tag, and staging **don't re-walk your whole history** — GitCat recognises the set of commits hasn't changed and updates the refs in place, so a checkout on a huge repo is immediate. Only operations that genuinely add or remove commits (commit, merge, pull) do a full reload.
-
----
-
-Next: [Committing & staging](/guide/committing).
+Switching branches, creating or deleting refs, and staging update the graph in place instead of re-walking history; only operations that add or remove commits do a full reload.
