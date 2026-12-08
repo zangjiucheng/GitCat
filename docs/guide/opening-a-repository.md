@@ -10,7 +10,7 @@ On first launch a **setup wizard** asks you to pick a repository (browse, or dra
 
 ## Opening or switching
 
-Open the **Repositories** dashboard with `⌘O`, by clicking the repository name in the top bar, or from **File ▸ Open Repository…**. It lists repositories you've opened before with their branch and status; type to filter by name, path or branch, and `Enter` opens the top hit. **+ Add repository…** opens a folder picker. Opening a repository that's already open selects its tab.
+Open the **Repositories** dashboard with `⌘O`, from the pinned **Dashboard** tab, or from **File ▸ Open Repository…**. It lists repositories you've opened before with their branch and status; type to filter by name, path or branch, and `Enter` opens the top hit. **+ Add repository…** opens a folder picker. Opening a repository that's already open selects its tab.
 
 ### From the terminal
 

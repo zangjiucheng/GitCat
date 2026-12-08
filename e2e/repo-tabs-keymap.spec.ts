@@ -4,8 +4,10 @@ test.beforeEach(async ({ page, repo }) => {
   repo.writeFile("README.md", "# keymap\n");
   repo.commit("Initial commit");
   await page.goto("/");
-  await page.locator(".repo-pick").click();
-  await page.locator(".db-add").click();
+  await page.locator(".rt-dash").click();
+  await page.locator(".rt-db-add").click();
+  // The Dashboard tab stays up (search focused) until the repo has loaded.
+  await expect(page.locator(".rt-dash-pane")).toHaveCount(0);
   await expect(page.locator(".rt-tab:not(.rt-dash)")).toHaveAttribute("aria-selected", "true");
 });
 
@@ -29,7 +31,7 @@ test("tab shortcuts work from text fields, are claimed once, and close only the 
 });
 
 test("dialogs and palette keep tab switching out of the covered repository", async ({ page }) => {
-  await page.locator(".repo-pick").focus();
+  await page.locator("#gotoHeadBtn").focus();
   await page.keyboard.press("Control+,");
   await expect(page.locator(".modal.settings")).toBeVisible();
   await page.keyboard.press("Control+Tab");

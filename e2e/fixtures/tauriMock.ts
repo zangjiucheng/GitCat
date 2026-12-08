@@ -348,10 +348,9 @@ function commitDetail(repo: TempRepo, sha: string) {
   };
 }
 
-// The repositories dashboard is the only way into a repo now: the topbar chip,
-// the empty hero and the sidebar all funnel through it (see legacy/main.ts's
-// `.repo-pick` handler), and its "+ Add repository…" picker opens whatever it
-// adds. So driving a real open means standing in for its persisted
+// The repositories dashboard is the only way into a repo now: the Dashboard
+// tab, the empty hero and the sidebar all funnel through it, and its
+// "+ Add repository…" picker opens whatever it adds. So driving a real open means standing in for its persisted
 // tracked_repos.json too — one list per test, in memory, no file involved.
 function dashboardRepoStatus(repo: TempRepo) {
   const branch = repo.git("symbolic-ref", "-q", "--short", "HEAD").trim() || null;
@@ -854,7 +853,7 @@ async function installTauriMock(page: Page, repo: TempRepo, calls: RecordedCall[
   await page.addInitScript((repoDir: string) => {
     // Skip the first-run setup wizard (src/islands/setupwizard) — it auto-opens
     // over the hero card whenever IN_TAURI is true and no repo is open yet,
-    // which would otherwise block every `.repo-pick` click behind its scrim.
+    // which would otherwise block every Dashboard-tab click behind its scrim.
     localStorage.setItem("gitcat.setupWizardDismissed", "1");
     const w = window as any;
     // Real listener registry — openRepo()'s graph path registers

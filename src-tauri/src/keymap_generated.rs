@@ -12,7 +12,7 @@ pub const ACCELERATORS: &[(&str, &str)] = &[
     ("new-branch",     "CmdOrCtrl+Shift+N"),
     ("new-window",     "CmdOrCtrl+N"),
     ("open-repo",      "CmdOrCtrl+O"),
-    ("open-terminal",  "CmdOrCtrl+`"),
+    ("open-terminal",  "Ctrl+`"),
     ("pickaxe-search", "CmdOrCtrl+Shift+F"),
     ("settings",       "CmdOrCtrl+,"),
 ];
@@ -33,7 +33,7 @@ mod tests {
     // unknown modifier — which is what a generated table can actually get wrong.
     #[test]
     fn every_accelerator_is_well_formed() {
-        const MODS: [&str; 3] = ["CmdOrCtrl", "Shift", "Alt"];
+        const MODS: [&str; 4] = ["CmdOrCtrl", "Ctrl", "Shift", "Alt"];
         for (id, a) in ACCELERATORS {
             assert!(!a.is_empty(), "{id} has an empty accelerator");
             let parts: Vec<&str> = a.split('+').collect();

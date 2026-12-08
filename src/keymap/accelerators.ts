@@ -16,7 +16,9 @@ export const ACCELERATORS = {
   "code-search": "Mod+KeyF",        // menu.rs:150
   "pickaxe-search": "Mod+Shift+KeyF", // menu.rs:160
   "settings": "Mod+Comma",          // menu.rs:238
-  "open-terminal": "Mod+Backquote", // menu.rs:264
+  // Literal Control, not Mod: on macOS ⌘` is the system "Move focus to next
+  // window" hotkey and never reaches the menu. ⌃` is also VS Code's binding.
+  "open-terminal": "Ctrl+Backquote", // menu.rs:264
   "new-window": "Mod+KeyN",         // menu.rs:324
 } as const;
 

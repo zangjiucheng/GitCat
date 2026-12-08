@@ -1306,8 +1306,8 @@ class SidebarState {
   // guards the row's click handler on `busy` (same shape as every other
   // submodule mutation above), but this method never actually SET either —
   // dead UI paths that made switching into a submodule look like it hung,
-  // with the only real feedback (Tama "thinking", the topbar repo-pick
-  // spinner) easy to miss from all the way down in a scrolled sidebar list.
+  // with the only real feedback (Tama "thinking", the graph's
+  // loading overlay) easy to miss from all the way down in a scrolled sidebar list.
   // `path` (relative, e.g. "vendor/lib-a") is what the row's own spinner and
   // `busy` guard key off — same convention as every mutation above (`path`,
   // not `absolutePath`, matches `s.path` in Sidebar.svelte's template); the

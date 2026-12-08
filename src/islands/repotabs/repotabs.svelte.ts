@@ -13,7 +13,7 @@ import { commands } from "../../ipc/bindings";
 import type { DashboardRepoStatus, LocalBranch, WindowOrigin } from "../../ipc/bindings";
 import { IN_TAURI } from "../../ipc/env";
 import * as bridge from "../../legacy/bridge";
-import { dashboardCtrl, repoBasename } from "../dashboard/dashboard.svelte.ts";
+import { dashboardCtrl } from "../dashboard/dashboard.svelte.ts";
 
 export type RepoTab = {
   path: string;
@@ -246,8 +246,6 @@ class RepoTabsState {
 
     if (!IN_TAURI) {
       this.onRepoOpened(targetPath);
-      const pick = typeof document !== "undefined" ? document.querySelector(".repo-pick .repo-name") : null;
-      if (pick) pick.textContent = repoBasename(targetPath);
       return;
     }
 

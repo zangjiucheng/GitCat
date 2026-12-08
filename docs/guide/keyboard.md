@@ -19,7 +19,7 @@ description: GitCat's command palette and keyboard shortcuts — the ⌘K palett
 | `⌘N` | New window |
 | `⌘F` | Search Code |
 | `⌘⇧F` | Search Commit Content (pickaxe) |
-| `` ⌘` `` | Toggle the built-in terminal |
+| `` ⌃` `` | Toggle the built-in terminal — Control on every platform, not `⌘` |
 
 On Windows and Linux, use `Ctrl` for `⌘`. More: [working-directory keys](/guide/committing), [tab keys](/guide/opening-a-repository#working-on-several-repos-at-once).
 
