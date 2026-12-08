@@ -232,14 +232,48 @@ pub fn create_initial_window(app: &AppHandle<Wry>) -> tauri::Result<()> {
         crate::instance_focus::register(app, p);
     }
     let commit = launch.commit;
-    let (title, w, h) = window_chrome(&arg, commit.is_some());
-    WebviewWindowBuilder::new(app, "main", window_url(&arg, commit.as_deref()))
+    let diff_only = commit.is_some();
+    let (title, w, h) = window_chrome(&arg, diff_only);
+    let window = WebviewWindowBuilder::new(app, "main", window_url(&arg, commit.as_deref()))
         .title(title)
         .inner_size(w, h)
         .min_inner_size(WINDOW_MIN_W, WINDOW_MIN_H)
         .center()
         .build()?;
+    if close_action(cfg!(target_os = "macos"), diff_only) == CloseAction::HideApp {
+        let app = app.clone();
+        window.on_window_event(move |event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                #[cfg(target_os = "macos")]
+                let _ = app.hide();
+                #[cfg(not(target_os = "macos"))]
+                let _ = &app;
+            }
+        });
+    }
     Ok(())
+}
+
+/// What closing this process's window (⌘W, File › Close Window, the red
+/// button) does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CloseAction {
+    /// macOS: hide the app like ⌘H and keep the process running, so the Dock
+    /// icon or ⌘Tab brings the repo back instantly. ⌘Q still quits.
+    HideApp,
+    /// Close the window, which ends this one-window process.
+    Close,
+}
+
+/// macOS apps outlive their windows; elsewhere closing the window quits. A
+/// diff pop-out is throwaway, so it closes everywhere.
+pub(crate) fn close_action(macos: bool, diff_only: bool) -> CloseAction {
+    if macos && !diff_only {
+        CloseAction::HideApp
+    } else {
+        CloseAction::Close
+    }
 }
 
 /// Spawns a FRESH, fully independent GitCat process — not an additional
@@ -367,6 +401,22 @@ mod tests {
     use super::*;
     use git2::Repository;
     use std::path::PathBuf;
+
+    #[test]
+    fn close_on_macos_hides_the_app_instead_of_quitting() {
+        assert_eq!(close_action(true, false), CloseAction::HideApp);
+    }
+
+    #[test]
+    fn close_on_a_diff_popout_still_closes_it() {
+        assert_eq!(close_action(true, true), CloseAction::Close);
+    }
+
+    #[test]
+    fn close_off_macos_is_unchanged() {
+        assert_eq!(close_action(false, false), CloseAction::Close);
+        assert_eq!(close_action(false, true), CloseAction::Close);
+    }
 
     // A fresh, unique temp dir path (not created). Nanosecond + pid keeps
     // parallel test runs from colliding — same pattern as the temp dirs the

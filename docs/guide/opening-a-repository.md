@@ -54,7 +54,7 @@ Use `Ctrl+Tab` / `Ctrl+Shift+Tab` to cycle through Dashboard and repository tabs
 
 For a keyboard-first jump, open the command palette (`⌘K` / `Ctrl+K`) and type part of a repository name: Dashboard and each open tab appear as switch actions, and Enter jumps straight to it without cycling. The switcher only appears while searching, so the empty palette keeps its usual actions and recent commits.
 
-`⌘⇧W` / `Ctrl+Shift+W` closes the selected repository tab; `⌘W` / `Ctrl+W` keeps its native Close Window behavior. Tab shortcuts work while editing ordinary text fields, and stand aside while a dialog, palette, context menu or terminal owns the keyboard. Press **?** for the generated shortcut reference.
+`⌘⇧W` / `Ctrl+Shift+W` closes the selected repository tab; `⌘W` / `Ctrl+W` keeps its native Close Window behavior; on macOS that hides GitCat instead of quitting it, so the Dock icon or `⌘Tab` brings the window straight back (`⌘Q` quits). Tab shortcuts work while editing ordinary text fields, and stand aside while a dialog, palette, context menu or terminal owns the keyboard. Press **?** for the generated shortcut reference.
 
 To view repositories side by side, use **Window ▸ New Window** (`⌘N`) or a Dashboard row's **New window** action.
 
