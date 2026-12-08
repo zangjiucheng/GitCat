@@ -110,6 +110,11 @@ tauri-plugin-devtools = "2.1.0"
 console-subscriber = "0.5"
 tokio = { version = "1", features = ["tracing"] }
 
+# The system-wide summon hotkey (⌃⌥G / Ctrl+Alt+G), registered from Rust only
+# — no JS capability is granted for it. See summon_hotkey.rs for how one window
+# out of many separate processes owns it.
+tauri-plugin-global-shortcut = "2"
+
 # Windows: `gitcat --version` / `--help` from a terminal. Release builds are
 # GUI-subsystem, so cli.rs attaches to the parent console before printing.
 # Already in the tree (tauri, git2, ...), so this promotes a locked version

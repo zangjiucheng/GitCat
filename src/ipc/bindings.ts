@@ -3801,6 +3801,34 @@ async popOutRepo(path: string, origin: WindowOrigin | null) : Promise<void> {
     await TAURI_INVOKE("pop_out_repo", { path, origin });
 },
 /**
+ * JS: `commands.summonHotkeyGet()` — the stored setting and the owner's
+ * registration status.
+ */
+async summonHotkeyGet() : Promise<SummonHotkeyInfo> {
+    return await TAURI_INVOKE("summon_hotkey_get");
+},
+/**
+ * JS: `commands.summonHotkeySet(config)` — store the setting (every window
+ * reads the same file) and have the owner re-register now. The returned
+ * status is the owner's result, so a refusal shows in THIS window's Settings.
+ */
+async summonHotkeySet(config: SummonHotkeyConfig) : Promise<Result<SummonHotkeyInfo, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("summon_hotkey_set", { config }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * JS: `commands.summonHotkeyPause(paused)` — suspend the hotkey while the
+ * Settings recorder listens (so the current chord can be recorded rather than
+ * hiding the window), and resume it after.
+ */
+async summonHotkeyPause(paused: boolean) : Promise<HotkeyStatus> {
+    return await TAURI_INVOKE("summon_hotkey_pause", { paused });
+},
+/**
  * Rebuild the native menu with frontend-supplied labels and swap it in — the
  * runtime half of i18n for the OS menu (PER-80). Called by `syncNativeMenu` in
  * legacy/main.ts on boot (when the locale isn't the English default) and on
@@ -4372,6 +4400,36 @@ fold: boolean }
  * The captured result of ONE plugin hook firing on a lifecycle event.
  */
 export type HookRun = { pluginId: string; event: PluginEvent; output: CommandOutput }
+export type HotkeyState = 
+/**
+ * Turned off in Settings.
+ */
+"off" | 
+/**
+ * Held by GitCat and working.
+ */
+"registered" | 
+/**
+ * The OS refused it — usually another app holds the same chord.
+ */
+"conflict" | 
+/**
+ * Suspended while a Settings window records a new chord.
+ */
+"paused" | 
+/**
+ * Not available here (Wayland, or the OS hotkey service failed to start).
+ */
+"unsupported" | 
+/**
+ * No GitCat window answered for the owner (it is handing over).
+ */
+"unknown"
+export type HotkeyStatus = { state: HotkeyState; chord: string; 
+/**
+ * The OS's own words for a refusal, for the curious; not translated.
+ */
+detail: string | null }
 /**
  * One hunk's selection. `header` is `DiffHunkRow::header` byte-for-byte, as
  * last fetched by `workdir_file_diff` — the anchor this module re-verifies
@@ -5455,6 +5513,12 @@ backupRef: string | null;
  * where the submodule's own tree genuinely had nothing to lose.
  */
 backupPatch: string | null }
+export type SummonHotkeyConfig = { enabled: boolean; 
+/**
+ * Canonical chord, e.g. `Ctrl+Alt+KeyG` (see [`canonical_chord`]).
+ */
+chord: string }
+export type SummonHotkeyInfo = { config: SummonHotkeyConfig; status: HotkeyStatus }
 /**
  * One live progress segment emitted to the frontend during a streaming
  * fetch/pull/push (see `fetch_stream`/`pull_stream`/`push_stream`). Emitted as

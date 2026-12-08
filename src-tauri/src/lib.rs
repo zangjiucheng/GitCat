@@ -65,6 +65,7 @@ pub mod trust; // auto-trust WSL/UNC-path repos libgit2 refuses as "dubious owne
 pub mod watch; // live refresh: watch the open repo's git-dir for externally-made changes
 pub mod windows; // multi-window: spawn a fresh, fully independent GitCat process, optionally pointed directly at a repo
 pub mod tab_transfer; // drag a repo tab out to pop it into a new window, or onto another window's tab bar to merge it there
+pub mod summon_hotkey; // system-wide ⌃⌥G / Ctrl+Alt+G: one window owns the hotkey (OS file lock, parked waiters take over) and hides/shows every window
 pub mod instance_focus; // #39: focus the existing window for an already-open repo instead of duplicating it (per-repo loopback registry)
 pub mod cli; // argv: `--version` / `--help` / unknown-flag handling before Tauri starts, plus the launch path/flags
 pub mod cli_shim; // "Install 'gitcat' command in PATH": writes a VS Code `code`-style launcher (macOS /usr/local/bin, Linux ~/.local/bin, Windows WindowsApps)
@@ -431,6 +432,11 @@ fn specta_builder() -> Builder<tauri::Wry> {
         tab_transfer::tab_drag_end,
         tab_transfer::tab_adopt_into,
         tab_transfer::pop_out_repo,
+        // The system-wide summon hotkey's setting + owner status
+        // (summon_hotkey.rs's own module doc).
+        summon_hotkey::summon_hotkey_get,
+        summon_hotkey::summon_hotkey_set,
+        summon_hotkey::summon_hotkey_pause,
         // Native-menu i18n (PER-80): the frontend pushes the current locale's
         // menu labels here so Rust rebuilds + swaps the OS menu (menu.rs).
         menu::set_app_menu,
@@ -658,6 +664,10 @@ pub fn run() {
             // needs to vary per-process (this process's own `?repo=`
             // argument) in a way static JSON config can't express.
             windows::create_initial_window(app.handle())?;
+            // After the window exists: the hotkey's plugin wants the main
+            // thread's event loop, and the ownership waiter it parks needs
+            // this window's focus listener to already be bound.
+            summon_hotkey::start(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -671,6 +681,9 @@ pub fn run() {
                 // Stop being a drop target for dragged tabs (a crash skips this;
                 // the next probe prunes the dead entry instead).
                 tab_transfer::unregister_live(app_handle);
+                // Hand the summon hotkey to another window now rather than
+                // when this process finally exits.
+                summon_hotkey::release(app_handle);
                 app_handle.state::<terminal::TerminalRegistry>().kill_all();
                 // Stop every running job and give the runners a moment to kill
                 // their process trees: on Unix an in-flight git (and its ssh)
