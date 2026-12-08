@@ -173,6 +173,9 @@ pub fn start_listener(app: &AppHandle<Wry>) {
             // on background-thread AppHandle calls).
             let _ = app.clone().run_on_main_thread(move || {
                 if let Some(w) = app.get_webview_window("main") {
+                    // ⌘W hides the whole app on macOS (windows.rs close_action).
+                    #[cfg(target_os = "macos")]
+                    let _ = app.show();
                     let _ = w.unminimize();
                     let _ = w.show();
                     let _ = w.set_focus();
