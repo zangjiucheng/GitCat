@@ -58,6 +58,10 @@ For a keyboard-first jump, open the command palette (`⌘K` / `Ctrl+K`) and type
 
 To view repositories side by side, use **Window ▸ New Window** (`⌘N`) or a Dashboard row's **New window** action.
 
+Tabs move between windows the way editor tabs do. Drag a tab out of the window and let go over empty space to open it in a window of its own, placed where you dropped it. Let go over another GitCat window's tab bar instead and that window takes the tab at the marked gap. A window whose last tab moves to another window closes, unless its terminal is running, in which case it stays open on Dashboard. Letting go anywhere else inside the window, or pressing `Esc` mid-drag, puts the tab back. From the keyboard, right-click a tab or use **Move Tab to New Window** in the command palette. A window's only tab stays put, since moving it would just reopen the same repository elsewhere.
+
+A window opened for one repository (a moved tab, or **New window**) starts with just that tab and isn't restored on the next launch; your saved tab set belongs to the window you opened normally. Dragging onto another window needs window positions, which Wayland doesn't provide, so on Wayland a tab dragged out always opens a new window.
+
 ## Staying in sync with the outside world
 
 Once a repo is open, GitCat keeps up with changes made **outside** the app — a commit from a terminal, a background fetch, another tool — and refreshes the graph and working-directory view on its own. If you ever want to force a resync, the **Refresh** button in the top bar (or **Repository ▸ Refresh**) does a full reload.
