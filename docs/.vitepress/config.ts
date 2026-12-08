@@ -101,8 +101,7 @@ export default defineConfig({
             { text: "Committing & staging", link: "/guide/committing" },
             { text: "Branches & tags", link: "/guide/branches" },
             { text: "Syncing with remotes", link: "/guide/remotes" },
-            { text: "Cherry-pick, merge & revert", link: "/guide/combining" },
-            { text: "Rebasing", link: "/guide/rebasing" },
+            { text: "Cherry-pick, merge & rebase", link: "/guide/combining" },
           ],
         },
         {
@@ -110,7 +109,6 @@ export default defineConfig({
           items: [
             { text: "Undo & the Safety Manager", link: "/guide/undo-safety" },
             { text: "History & recovery tools", link: "/guide/history-tools" },
-            { text: "Rewriting history", link: "/guide/rewriting-history" },
           ],
         },
         {
@@ -130,9 +128,7 @@ export default defineConfig({
 
     // detailedView: default VitePress local search hides the matched excerpt
     // behind a toggle button, so results show only a section heading with no
-    // clue why it matched or what's actually there — with only 4 short pages
-    // (docs/*.md) to search, that heading-only view is nearly useless. Always
-    // showing the highlighted excerpt is the one-line fix.
+    // clue why it matched. Always showing the highlighted excerpt fixes that.
     search: { provider: "local", options: { detailedView: true } },
 
     footer: {
