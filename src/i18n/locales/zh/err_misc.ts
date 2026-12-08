@@ -9,6 +9,7 @@ export default {
   cannot_open_repo_cap: "无法打开仓库：{detail}",
   not_a_valid_commit: "不是有效的提交：{rev}（{detail}）",
   could_not_run_git: "无法运行 git：{detail}",
+  window_list_lock: "无法锁定窗口列表（{path}）：{detail}",
   git_exited_with_status: "git 退出，状态码 {code}",
   // procutil.rs（RunError::to_ierr）—— 所有 run_with 调用方共用。
   git_timed_out: "git 运行超时（{secs} 秒）",

@@ -64,6 +64,7 @@ pub mod tool_settings; // backlog #12: external diff/merge tool settings + deleg
 pub mod trust; // auto-trust WSL/UNC-path repos libgit2 refuses as "dubious ownership"
 pub mod watch; // live refresh: watch the open repo's git-dir for externally-made changes
 pub mod windows; // multi-window: spawn a fresh, fully independent GitCat process, optionally pointed directly at a repo
+pub mod tab_transfer; // drag a repo tab out to pop it into a new window, or onto another window's tab bar to merge it there
 pub mod instance_focus; // #39: focus the existing window for an already-open repo instead of duplicating it (per-repo loopback registry)
 pub mod cli; // argv: `--version` / `--help` / unknown-flag handling before Tauri starts, plus the launch path/flags
 pub mod cli_shim; // "Install 'gitcat' command in PATH": writes a VS Code `code`-style launcher (macOS /usr/local/bin, Linux ~/.local/bin, Windows WindowsApps)
@@ -424,6 +425,12 @@ fn specta_builder() -> Builder<tauri::Wry> {
         // later `gitcat <same repo>` focuses it (see instance_focus.rs).
         instance_focus::set_open_repo,
         instance_focus::clear_open_repo,
+        // Repo tabs moving between windows (tab_transfer.rs's own module doc).
+        tab_transfer::set_tab_bar_rect,
+        tab_transfer::tab_drag_probe,
+        tab_transfer::tab_drag_end,
+        tab_transfer::tab_adopt_into,
+        tab_transfer::pop_out_repo,
         // Native-menu i18n (PER-80): the frontend pushes the current locale's
         // menu labels here so Rust rebuilds + swaps the OS menu (menu.rs).
         menu::set_app_menu,
@@ -661,6 +668,9 @@ pub fn run() {
             // shell (see terminal.rs's own module doc) gets killed rather
             // than orphaned as a background process once GitCat quits.
             if let tauri::RunEvent::ExitRequested { .. } = event {
+                // Stop being a drop target for dragged tabs (a crash skips this;
+                // the next probe prunes the dead entry instead).
+                tab_transfer::unregister_live(app_handle);
                 app_handle.state::<terminal::TerminalRegistry>().kill_all();
                 // Stop every running job and give the runners a moment to kill
                 // their process trees: on Unix an in-flight git (and its ssh)

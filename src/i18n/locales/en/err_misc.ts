@@ -12,6 +12,7 @@ export default {
   cannot_open_repo_cap: "Cannot open repository: {detail}",
   not_a_valid_commit: "Not a valid commit: {rev} ({detail})",
   could_not_run_git: "Could not run git: {detail}",
+  window_list_lock: "Could not lock the window list ({path}): {detail}",
   git_exited_with_status: "git exited with status {code}",
   // procutil.rs (RunError::to_ierr) — shared by every run_with caller.
   git_timed_out: "git timed out after {secs}s",

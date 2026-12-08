@@ -3763,6 +3763,44 @@ async clearOpenRepo() : Promise<void> {
     await TAURI_INVOKE("clear_open_repo");
 },
 /**
+ * JS: `commands.setTabBarRect(rect)` — the frontend reports where its tab bar
+ * is (client CSS px), or `null` when it can't take tabs. Plain sync `fn`: it
+ * only swaps a value under an uncontended in-process lock.
+ */
+async setTabBarRect(rect: TabBarRect | null) : Promise<void> {
+    await TAURI_INVOKE("set_tab_bar_rect", { rect });
+},
+/**
+ * JS: `commands.tabDragProbe(hint)` — while a tab is dragged OUTSIDE its own
+ * window: which other window's tab bar is under the cursor? With `hint`, that
+ * window also shows an insertion marker (and the previous one drops its own).
+ */
+async tabDragProbe(hint: boolean) : Promise<TabDropProbe> {
+    return await TAURI_INVOKE("tab_drag_probe", { hint });
+},
+/**
+ * JS: `commands.tabDragEnd()` — the drag is over; clear any hover marker this
+ * window put on another one.
+ */
+async tabDragEnd() : Promise<void> {
+    await TAURI_INVOKE("tab_drag_end");
+},
+/**
+ * JS: `commands.tabAdoptInto(port, path, clientX)` — hand the repo to the
+ * window on `port`. `true` once that window has accepted it; only then may
+ * the caller drop its own tab.
+ */
+async tabAdoptInto(port: number, path: string, clientX: number) : Promise<boolean> {
+    return await TAURI_INVOKE("tab_adopt_into", { port, path, clientX });
+},
+/**
+ * JS: `commands.popOutRepo(path, origin)` — open `path` in a NEW window (its
+ * own process), placed at `origin` when given. The caller removes the tab.
+ */
+async popOutRepo(path: string, origin: WindowOrigin | null) : Promise<void> {
+    await TAURI_INVOKE("pop_out_repo", { path, origin });
+},
+/**
  * Rebuild the native menu with frontend-supplied labels and swap it in — the
  * runtime half of i18n for the OS menu (PER-80). Called by `syncNativeMenu` in
  * legacy/main.ts on boot (when the locale isn't the English default) and on
@@ -5434,6 +5472,22 @@ phase: string;
  * One raw git progress segment (see `procutil::feed_progress`'s `\r`/`\n` split).
  */
 line: string }
+/**
+ * The tab bar's drop zone in this window's client (CSS px) space, pushed by
+ * the frontend whenever the bar is laid out. `None` = this window takes no
+ * tabs (a diff-only window, or the bar is not mounted yet).
+ */
+export type TabBarRect = { left: number; top: number; right: number; bottom: number }
+export type TabDropProbe = { 
+/**
+ * Another window whose tab bar is under the cursor.
+ */
+target: TabDropTarget | null; 
+/**
+ * Where a popped-out window should go; `None` = let the OS decide.
+ */
+origin: WindowOrigin | null }
+export type TabDropTarget = { port: number; clientX: number }
 export type TagObject = { sha: string; name: string; tagger: PlumbingPerson | null; message: string; targetOid: string; targetKind: string }
 /**
  * A loaded Tama SKIN, ready for the frontend: `poses` maps each built-in pose
@@ -5639,6 +5693,10 @@ export type VisibleBranches = { local: string[] | null; remote: string[] | null;
  * See `TrackedRepo::auto_branch_visibility`'s own doc comment.
  */
 auto: boolean }
+/**
+ * Window placement for a popped-out tab (logical desktop px, top-left).
+ */
+export type WindowOrigin = { x: number; y: number }
 /**
  * One working-tree/index entry. `status` reuses `FileChange`'s vocabulary
  * (A/M/D/R/T) plus `"?"` for untracked (git's own porcelain symbol; distinct

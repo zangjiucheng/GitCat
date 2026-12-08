@@ -84,13 +84,20 @@ enum InitialArg {
 /// `NotRepo`/`None` window has nothing to select, so it's silently dropped
 /// for those (nothing reads `?commit=` unless `?repo=` is also present; see
 /// `legacy/main.ts`'s boot sequence).
-fn window_url(arg: &InitialArg, commit: Option<&str>) -> WebviewUrl {
+///
+/// `solo` marks a window spawned to show ONE repo (`--new-window`: a popped-out
+/// tab or the Dashboard's "Open in New Window"). Its frontend starts with just
+/// that tab instead of restoring the saved tab set, and does not write the
+/// saved set (see repotabs.svelte.ts's `restoreFromStorage`).
+fn window_url(arg: &InitialArg, commit: Option<&str>, solo: bool) -> WebviewUrl {
     match arg {
         InitialArg::Repo(p) => {
             let mut url = format!("index.html?repo={}", enc(p));
             if let Some(sha) = commit {
                 url.push_str("&commit=");
                 url.push_str(&enc(sha));
+            } else if solo {
+                url.push_str("&solo=1");
             }
             WebviewUrl::App(url.into())
         }
@@ -234,12 +241,24 @@ pub fn create_initial_window(app: &AppHandle<Wry>) -> tauri::Result<()> {
     let commit = launch.commit;
     let diff_only = commit.is_some();
     let (title, w, h) = window_chrome(&arg, diff_only);
-    let window = WebviewWindowBuilder::new(app, "main", window_url(&arg, commit.as_deref()))
+    let builder = WebviewWindowBuilder::new(app, "main", window_url(&arg, commit.as_deref(), launch.new_window))
         .title(title)
         .inner_size(w, h)
-        .min_inner_size(WINDOW_MIN_W, WINDOW_MIN_H)
-        .center()
-        .build()?;
+        .min_inner_size(WINDOW_MIN_W, WINDOW_MIN_H);
+    // A tab dragged out of another window opens where it was dropped.
+    let builder = match launch.at {
+        Some((x, y)) if !diff_only => builder.position(x as f64, y as f64),
+        _ => builder.center(),
+    };
+    let window = builder.build()?;
+    // Focus order is how a dragged tab picks between overlapping windows (see
+    // tab_transfer.rs); a fresh window counts as just focused.
+    crate::tab_transfer::note_focused();
+    window.on_window_event(|event| {
+        if let tauri::WindowEvent::Focused(true) = event {
+            crate::tab_transfer::note_focused();
+        }
+    });
     if close_action(cfg!(target_os = "macos"), diff_only) == CloseAction::HideApp {
         let app = app.clone();
         window.on_window_event(move |event| {
@@ -294,6 +313,29 @@ pub(crate) fn close_action(macos: bool, diff_only: bool) -> CloseAction {
 /// `--commit=<sha>` argv flag, read back by `cli::parse`. The repo path goes
 /// last, after `--`, so a path is never mistaken for a flag.
 pub fn spawn_new_window(repo_path: Option<&str>, commit_sha: Option<&str>) {
+    spawn_new_window_at(repo_path, commit_sha, None);
+}
+
+/// The argv a spawned window gets for `repo_path` (nothing without one): the
+/// flags, then `--`, then the path, so a path is never read as a flag.
+fn new_window_args(repo_path: &str, commit_sha: Option<&str>, at: Option<(i32, i32)>) -> Vec<String> {
+    // `--new-window` tells the new instance to skip the #39 already-open dedup
+    // — this is an explicit "Open in New Window", which SHOULD get its own.
+    let mut args = vec!["--new-window".to_string()];
+    if let Some(sha) = commit_sha {
+        args.push(format!("--commit={sha}"));
+    }
+    if let Some((x, y)) = at {
+        args.push(format!("--at={x},{y}"));
+    }
+    args.push("--".into());
+    args.push(repo_path.into());
+    args
+}
+
+/// [`spawn_new_window`], placing the new window's top-left at `at` (logical
+/// desktop px) — a tab dragged out lands where it was dropped.
+pub fn spawn_new_window_at(repo_path: Option<&str>, commit_sha: Option<&str>, at: Option<(i32, i32)>) {
     let exe = match std::env::current_exe() {
         Ok(p) => p,
         Err(e) => {
@@ -322,14 +364,7 @@ pub fn spawn_new_window(repo_path: Option<&str>, commit_sha: Option<&str>) {
         let mut cmd = Command::new("open");
         cmd.arg("-n").arg("-a").arg(&bundle);
         if let Some(p) = repo_path {
-            // `--new-window` after the repo reaches the new instance's argv and
-            // tells it to skip the #39 already-open dedup — this is the explicit
-            // "Open in New Window" action, which SHOULD get its own window.
-            cmd.arg("--args").arg("--new-window");
-            if let Some(sha) = commit_sha {
-                cmd.arg(format!("--commit={sha}"));
-            }
-            cmd.arg("--").arg(p);
+            cmd.arg("--args").args(new_window_args(p, commit_sha, at));
         }
         match cmd.spawn() {
             Ok(_) => return,
@@ -342,11 +377,7 @@ pub fn spawn_new_window(repo_path: Option<&str>, commit_sha: Option<&str>) {
     // foreground on its own, so no LaunchServices dance is needed.
     let mut cmd = Command::new(&exe);
     if let Some(p) = repo_path {
-        cmd.arg("--new-window"); // explicit new window: skip the #39 dedup
-        if let Some(sha) = commit_sha {
-            cmd.arg(format!("--commit={sha}"));
-        }
-        cmd.arg("--").arg(p);
+        cmd.args(new_window_args(p, commit_sha, at));
     }
     cmd.no_console_window();
     if let Err(e) = cmd.spawn() {
@@ -487,22 +518,22 @@ mod tests {
 
     #[test]
     fn window_url_carries_repo_vs_error_vs_none() {
-        assert!(matches!(window_url(&InitialArg::None, None), WebviewUrl::App(p) if p.to_str() == Some("index.html")));
-        let repo = window_url(&InitialArg::Repo("/tmp/x y".into()), None);
+        assert!(matches!(window_url(&InitialArg::None, None, false), WebviewUrl::App(p) if p.to_str() == Some("index.html")));
+        let repo = window_url(&InitialArg::Repo("/tmp/x y".into()), None, false);
         assert!(matches!(&repo, WebviewUrl::App(p) if p.to_str().unwrap().starts_with("index.html?repo=") && p.to_str().unwrap().contains("%20")));
-        let err = window_url(&InitialArg::NotRepo("/tmp/x y".into()), None);
+        let err = window_url(&InitialArg::NotRepo("/tmp/x y".into()), None, false);
         assert!(matches!(&err, WebviewUrl::App(p) if p.to_str().unwrap().starts_with("index.html?repoError=")));
     }
 
     #[test]
     fn window_url_appends_commit_only_for_a_real_repo() {
-        let repo = window_url(&InitialArg::Repo("/tmp/x".into()), Some("deadbeef"));
+        let repo = window_url(&InitialArg::Repo("/tmp/x".into()), Some("deadbeef"), true);
         assert!(matches!(&repo, WebviewUrl::App(p) if p.to_str().unwrap() == "index.html?repo=%2Ftmp%2Fx&commit=deadbeef"));
         // A commit sha is meaningless without a repo to select it in — dropped
         // silently for NotRepo/None rather than producing a dangling `?commit=`.
-        let err = window_url(&InitialArg::NotRepo("/tmp/x".into()), Some("deadbeef"));
+        let err = window_url(&InitialArg::NotRepo("/tmp/x".into()), Some("deadbeef"), false);
         assert!(matches!(&err, WebviewUrl::App(p) if !p.to_str().unwrap().contains("commit")));
-        let none = window_url(&InitialArg::None, Some("deadbeef"));
+        let none = window_url(&InitialArg::None, Some("deadbeef"), false);
         assert!(matches!(&none, WebviewUrl::App(p) if !p.to_str().unwrap().contains("commit")));
     }
 
@@ -522,10 +553,28 @@ mod tests {
     #[test]
     fn spawn_new_window_argv_round_trips_through_cli_parse() {
         // The argv spawn_new_window builds (flags, then `--`, then the path).
-        let argv = ["--new-window", "--commit=deadbeef", "--", "/tmp/-x"].map(String::from);
+        let argv = new_window_args("/tmp/-x", Some("deadbeef"), None);
+        assert_eq!(argv, ["--new-window", "--commit=deadbeef", "--", "/tmp/-x"]);
         let crate::cli::CliAction::Launch(l) = crate::cli::parse(argv) else { panic!("not a launch") };
         assert_eq!(l.path.as_deref(), Some("/tmp/-x"));
         assert!(l.new_window);
         assert_eq!(l.commit.as_deref(), Some("deadbeef"));
+        assert_eq!(l.at, None);
+    }
+
+    #[test]
+    fn a_popped_out_tab_carries_its_drop_point() {
+        let argv = new_window_args("/r", None, Some((-300, 25)));
+        let crate::cli::CliAction::Launch(l) = crate::cli::parse(argv) else { panic!("not a launch") };
+        assert_eq!(l.at, Some((-300, 25)));
+        assert!(l.new_window && l.commit.is_none());
+    }
+
+    #[test]
+    fn a_new_window_repo_boots_solo_but_a_diff_window_does_not_need_to() {
+        let solo = window_url(&InitialArg::Repo("/tmp/x".into()), None, true);
+        assert!(matches!(&solo, WebviewUrl::App(p) if p.to_str().unwrap() == "index.html?repo=%2Ftmp%2Fx&solo=1"));
+        let normal = window_url(&InitialArg::Repo("/tmp/x".into()), None, false);
+        assert!(matches!(&normal, WebviewUrl::App(p) if !p.to_str().unwrap().contains("solo")));
     }
 }
