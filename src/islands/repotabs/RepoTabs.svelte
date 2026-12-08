@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { repoTabsCtrl } from "./repotabs.svelte.ts";
+  import { tabDrag } from "./tabdrag.svelte.ts";
   import { projectSwitcherCtrl } from "../projectswitcher/projectswitcher.svelte.ts";
   import { dashboardCtrl, repoBasename, isWslPath } from "../dashboard/dashboard.svelte.ts";
   import { contextMenuCtrl } from "../contextmenu/contextmenu.svelte.ts";
@@ -14,8 +15,6 @@
   import X from "@lucide/svelte/icons/x";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
 
-  let dragPath = $state<string | null>(null);
-  let dragOverPath = $state<string | null>(null);
   let searchEl: HTMLInputElement | undefined = $state();
 
   // The overview covers the repository panes. Keep their shortcuts and focus
@@ -38,13 +37,32 @@
     };
   });
 
+  // The insertion marker: this window's own drag, or a tab hovering in from
+  // another window.
+  const markerSlot = $derived(tabDrag.slot ?? tabDrag.remoteSlot);
+
+  function tabMenu(path: string) {
+    return [
+      ...repoMenuItems(path),
+      {
+        id: "move-new-window",
+        label: t("repotabs.move_to_new_window"),
+        disabled: !repoTabsCtrl.canPopOut(path),
+        separatorBefore: true,
+        run: () => void repoTabsCtrl.moveToNewWindow(path),
+      },
+    ];
+  }
+
   onMount(() => {
+    const disconnect = tabDrag.connectWindow();
     const onFocus = () => void repoTabsCtrl.refreshStatuses();
     window.addEventListener("focus", onFocus);
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") void repoTabsCtrl.refreshStatuses();
     }, 30_000);
     return () => {
+      disconnect();
       window.removeEventListener("focus", onFocus);
       clearInterval(timer);
     };
@@ -88,20 +106,28 @@
   </button>
 
   <div class="rt-scroll">
-    {#each repoTabsCtrl.tabs as tab (tab.path)}
+    {#each repoTabsCtrl.tabs as tab, i (tab.path)}
       {@const active = !repoTabsCtrl.dashboardActive && repoTabsCtrl.activePath === tab.path}
       {@const name = repoBasename(tab.path)}
+      {@const dragged = tabDrag.path === tab.path}
       <div
         class="rt-tab"
         class:active
-        class:drag-over={dragOverPath === tab.path && dragPath !== tab.path}
+        class:dragging={dragged}
+        class:detached={dragged && tabDrag.zone !== "bar"}
+        class:drop-before={markerSlot === i}
+        class:drop-after={markerSlot === repoTabsCtrl.tabs.length && i === repoTabsCtrl.tabs.length - 1}
+        style:transform={dragged && tabDrag.zone === "bar" ? `translateX(${tabDrag.dx}px)` : null}
         role="tab"
         tabindex="0"
         aria-selected={active}
         aria-busy={repoTabsCtrl.switching && active}
         title={tab.error ? `${tab.path}\n${tab.error}` : tab.path}
-        draggable="true"
-        onclick={() => void repoTabsCtrl.selectTab(tab.path)}
+        data-path={tab.path}
+        onclick={() => {
+          if (tabDrag.consumeClick()) return;
+          void repoTabsCtrl.selectTab(tab.path);
+        }}
         onauxclick={(e) => {
           if (e.button === 1) {
             e.preventDefault();
@@ -110,7 +136,7 @@
         }}
         oncontextmenu={(e) => {
           e.preventDefault();
-          contextMenuCtrl.open(repoMenuItems(tab.path), e.clientX, e.clientY);
+          contextMenuCtrl.open(tabMenu(tab.path), e.clientX, e.clientY);
         }}
         onkeydown={(e) => {
           if (e.target !== e.currentTarget) return;
@@ -119,30 +145,11 @@
             void repoTabsCtrl.selectTab(tab.path);
           }
         }}
-        ondragstart={(e) => {
-          dragPath = tab.path;
-          e.dataTransfer?.setData("text/plain", tab.path);
-        }}
-        ondragover={(e) => {
-          if (!dragPath || dragPath === tab.path) return;
-          e.preventDefault();
-          dragOverPath = tab.path;
-        }}
-        ondragleave={() => {
-          if (dragOverPath === tab.path) dragOverPath = null;
-        }}
-        ondrop={(e) => {
-          e.preventDefault();
-          if (dragPath && dragPath !== tab.path) {
-            repoTabsCtrl.moveTab(dragPath, tab.path);
-          }
-          dragPath = null;
-          dragOverPath = null;
-        }}
-        ondragend={() => {
-          dragPath = null;
-          dragOverPath = null;
-        }}
+        onpointerdown={(e) => tabDrag.down(e, tab.path, e.currentTarget)}
+        onpointermove={(e) => tabDrag.move(e)}
+        onpointerup={(e) => void tabDrag.up(e)}
+        onpointercancel={() => tabDrag.cancel()}
+        onlostpointercapture={() => tabDrag.cancel()}
       >
         <span class="rt-name">{name}</span>
         {#if tab.error}<span class="rt-conflict" aria-label={tab.error}>&#9888;</span>{/if}

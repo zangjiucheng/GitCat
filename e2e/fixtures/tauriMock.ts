@@ -811,6 +811,16 @@ function makeInvokeHandler(repo: TempRepo, calls: RecordedCall[], sync: PendingS
         });
         return true;
       }
+      // Tab drag between windows (tab_transfer.rs): this harness is one
+      // window, so there is never another tab bar under the cursor.
+      case "set_tab_bar_rect":
+      case "tab_drag_end":
+        return null;
+      case "tab_drag_probe":
+        return { target: null, origin: null };
+      case "pop_out_repo":
+        calls.push({ cmd, args });
+        return null;
       // @tauri-apps/api/event's listen/unlisten/emit via invoke — unused by the
       // graph stream (that goes through window.__TAURI__.event.listen below).
       // No test here drives these, so they stay inert stubs.

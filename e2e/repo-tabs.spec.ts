@@ -51,3 +51,21 @@ test("restores the repository tab after reload and cycles via Ctrl+Tab", async (
   await expect(page.locator(".rt-dash-pane")).toHaveCount(0);
   await expect(repository).toHaveAttribute("aria-selected", "true");
 });
+
+test("the tab menu offers Move Tab to New Window, but not for the window's only tab", async ({ page, repo }) => {
+  repo.writeFile("README.md", "# move\n");
+  repo.commit("Initial commit");
+  await page.goto("/");
+  await page.locator(".repo-pick").click();
+  await page.locator(".db-add").click();
+  const tab = page.locator(".rt-tab:not(.rt-dash)");
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+  await tab.click({ button: "right" });
+  const item = page.locator(".ctxmenu .ctxmenu-item", { hasText: "Move Tab to New Window" });
+  await expect(item).toBeVisible();
+  // One repository: popping it out would only reopen it elsewhere and leave
+  // this window empty.
+  await expect(item).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".ctxmenu")).toHaveCount(0);
+});
