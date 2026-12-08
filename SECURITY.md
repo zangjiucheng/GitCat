@@ -111,7 +111,7 @@ newest version before reporting — Help → About shows the version you are run
 
 | Version | Supported |
 | ------- | --------- |
-| latest `1.3.x` | ✅ |
+| latest `1.6.x` | ✅ |
 | older | ❌ |
 
 > Tip: enable **Private vulnerability reporting** under *Settings → Code security and analysis* so the "Report a vulnerability" button above is available to everyone.
