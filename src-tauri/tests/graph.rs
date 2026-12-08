@@ -651,6 +651,29 @@ fn fold_off_stream_unchanged() {
 }
 
 #[test]
+fn ancestor_flags_match_stream_row_count_and_order_outside_fold_mode() {
+    // build_repo has a merge (c4) and a side branch (feature at c2); HEAD on
+    // feature makes c3/c4 non-ancestors — a real mix, positionally checked.
+    let (repo, c) = build_repo();
+    repo.must(&["checkout", "-q", "feature"]);
+    let path = repo.path();
+    let head_anc: HashSet<String> = repo.must(&["rev-list", "HEAD"]).lines().map(str::to_string).collect();
+
+    // `expanded` is meaningless with fold off and must not change anything.
+    for expanded in [HashSet::new(), oid_set(&[&c[1]])] {
+        let batches = stream_with(&path, false, &expanded, 2, usize::MAX);
+        let oids = all_oids(&batches);
+        let af = head_ancestor_flags_core(&path, None, None, false, &expanded);
+        assert_eq!(oids.len(), 5);
+        assert_eq!(af.n, oids.len(), "one flag per streamed row");
+        assert_eq!(af.flags.len(), af.n);
+        let want: Vec<bool> = oids.iter().map(|o| head_anc.contains(o)).collect();
+        assert_eq!(af.flags, want, "flags[i] is row i's, in stream order");
+        assert!(want.contains(&true) && want.contains(&false));
+    }
+}
+
+#[test]
 fn ancestor_flags_match_stream_row_count_and_order_in_fold_mode() {
     // main: c0..c9; HEAD on `side` at c2, so c9..c3 are NOT ancestors of HEAD
     // and c2..c0 are — a true/false mix across a fold row.

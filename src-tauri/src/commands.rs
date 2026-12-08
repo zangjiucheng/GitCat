@@ -639,7 +639,8 @@ fn head_ancestor_set(path: &str) -> HashSet<git2::Oid> {
 /// revwalk `stream_graph_core` does (same visibility, same `MAX_LIVE_COMMITS`
 /// cap, same folding) but emits a bare `Vec<bool>` instead of `CommitMeta`
 /// + gap segments — so `flags[i]` lines up with graph row `i` by
-/// construction. That alignment only holds while the reachable set is unchanged
+/// construction. With `fold == false` it skips layout entirely (one row per
+/// walked commit, so one bool per commit is already aligned). That alignment only holds while the reachable set is unchanged
 /// (which the frontend's Gate A/B have already established); `n` is returned so
 /// the frontend can defend against a set that changed under it (apply only if
 /// `n` still equals its loaded row count).
@@ -651,9 +652,22 @@ pub fn head_ancestor_flags_core(
     expanded: &HashSet<git2::Oid>,
 ) -> AncestorFlags {
     let head_ancestors = head_ancestor_set(path);
+    let mut flags: Vec<bool> = Vec::new();
+    if !fold {
+        // Outside focus mode the stream emits exactly one row per walked
+        // commit, in walk order, so one membership test per commit lines up —
+        // no layout pass (O(lanes) per commit on a wide repo) needed.
+        let _ = walk_repo(path, visible_local, visible_remote, |raw, _| {
+            if flags.len() >= MAX_LIVE_COMMITS {
+                return false;
+            }
+            flags.push(head_ancestors.contains(&raw.id));
+            true
+        });
+        return AncestorFlags { n: flags.len(), flags };
+    }
     let head_oid = head_commit_oid(path);
     let mut folder = FoldingLayout::new(fold, expanded.clone());
-    let mut flags: Vec<bool> = Vec::new();
     // Mirrors `stream_graph_core` EXACTLY so the row count/order (and thus
     // every index) matches: the same folder, the same pinned test, the same
     // walked-commits cap, `finish()` after the walk. A fold row's flag is its
@@ -666,9 +680,7 @@ pub fn head_ancestor_flags_core(
         if folder.walked() >= MAX_LIVE_COMMITS {
             return false;
         }
-        // Only consulted when folding — spare the oid-to-string per commit otherwise.
-        let pinned = fold
-            && (refs.get(&raw.id.to_string()).is_some_and(|chips| !chips.is_empty()) || Some(raw.id) == head_oid);
+        let pinned = refs.get(&raw.id.to_string()).is_some_and(|chips| !chips.is_empty()) || Some(raw.id) == head_oid;
         push_flags(folder.push(raw, pinned));
         true
     });
