@@ -109,6 +109,8 @@ export default {
   refresh_h: "重新加载提交图、引用和工作区状态",
   close_repo: "关闭仓库",
   close_repo_h: "关闭当前仓库,回到开始界面",
+  move_tab_new_window: "将标签页移到新窗口",
+  move_tab_new_window_h: "在单独的窗口中打开当前仓库标签页",
   toggle_theme: "切换主题",
   toggle_theme_h: "在浅色和深色之间切换",
   about: "关于 GitCat",

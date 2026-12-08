@@ -109,6 +109,8 @@ export default {
   refresh_h: "그래프, 참조, 작업 트리 상태를 다시 불러와요",
   close_repo: "저장소 닫기",
   close_repo_h: "이 저장소를 닫고 시작 화면으로 돌아가요",
+  move_tab_new_window: "탭을 새 창으로 이동",
+  move_tab_new_window_h: "현재 저장소 탭을 별도 창에서 열어요",
   toggle_theme: "테마 전환",
   toggle_theme_h: "밝은 테마와 어두운 테마를 전환해요",
   about: "GitCat 정보",
