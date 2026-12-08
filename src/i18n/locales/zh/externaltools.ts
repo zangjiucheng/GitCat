@@ -36,6 +36,8 @@ export default {
   form_id_ph: "id… 例如 vscode-diff(小写字母、数字、连字符)",
   form_name_ph: "名称… 例如 VS Code (diff)",
   form_cmd_ph: "命令…(diff/merge 可用 $LOCAL/$REMOTE/$BASE/$MERGED)",
+  form_cmd_ph_editor: "命令…(例如 code {path};{path} 为目录)",
+  editor_tool: "编辑器",
   update_tool: "更新工具",
   add_tool: "添加工具",
   saving: "保存中…",

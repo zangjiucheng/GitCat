@@ -129,4 +129,6 @@ export default {
   unfocus_pinned_h: "집중하기 전의 그래프로 돌아가요",
   collapse_folds: "펼친 커밋 모두 접기",
   collapse_folds_h: "펼친 커밋 묶음을 모두 다시 한 줄로 접어요 (집중)",
+  remove_temp_worktrees: "임시 워크트리 제거",
+  remove_temp_worktrees_h: "“프로젝트로 열기”로 만든 임시 워크트리 삭제",
 };

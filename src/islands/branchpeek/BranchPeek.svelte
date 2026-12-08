@@ -13,6 +13,7 @@
   import FileText from "@lucide/svelte/icons/file-text";
   import FileIcon from "@lucide/svelte/icons/file";
   import ExternalLink from "@lucide/svelte/icons/external-link";
+  import FolderOpen from "@lucide/svelte/icons/folder-open";
   import Copy from "@lucide/svelte/icons/copy";
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
@@ -61,6 +62,10 @@
             <span class="bp-dot">·</span>{t("branchpeek.subtitle")}
           </p>
         </div>
+        <button class="btn ghost bp-project" onclick={() => ctrl.openAsProject()} disabled={ctrl.projectBusy}>
+          {#if ctrl.projectBusy}<span class="spinner"></span>{:else}<FolderOpen size={14} aria-hidden="true" />{/if}
+          {t("branchpeek.open_as_project")}
+        </button>
         <button class="cp-x" onclick={() => ctrl.close()} aria-label={t("common.close")}>
           <X size={16} aria-hidden="true" />
         </button>

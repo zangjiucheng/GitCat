@@ -133,4 +133,6 @@ export default {
   unfocus_pinned_h: "Bring back the graph you had before Focus",
   collapse_folds: "Collapse All Folds",
   collapse_folds_h: "Fold every expanded run of commits back into one row (Focus)",
+  remove_temp_worktrees: "Remove temp worktrees",
+  remove_temp_worktrees_h: "Delete the temp worktrees made by Open as project",
 };

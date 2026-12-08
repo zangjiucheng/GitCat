@@ -589,6 +589,40 @@ async openBranchFileExternally(path: string, branch: string, file: string) : Pro
 }
 },
 /**
+ * Check `branch` out into its temp worktree, then open that dir.
+ * JS: `commands.openBranchAsProject(path, branch)`.
+ */
+async openBranchAsProject(path: string, branch: string) : Promise<Result<OpenedProject, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_branch_as_project", { path, branch }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * JS: `commands.listPeekWorktrees(path)`.
+ */
+async listPeekWorktrees(path: string) : Promise<Result<PeekWorktreeInfo[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_peek_worktrees", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * JS: `commands.removePeekWorktrees(path)`.
+ */
+async removePeekWorktrees(path: string) : Promise<Result<number, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_peek_worktrees", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Create a tag. `target` is an optional commit-ish; defaults to HEAD when
  * omitted (mirrors `create_branch`'s `start_point` handling exactly: the arg
  * is simply left off the git invocation and git itself defaults to HEAD —
@@ -4500,6 +4534,11 @@ kind: ToolKind;
  * other `cmd` in this module.
  */
 cmd: string }
+export type OpenedProject = { path: string; stale: boolean; openedWith: OpenedWith }
+/**
+ * Which launcher actually ran (reported to the UI).
+ */
+export type OpenedWith = "editor" | "code" | "system"
 /**
  * One declarative widget inside a [`PluginPanel`] (PER-45) — a FIXED, closed
  * vocabulary GitCat renders ITSELF. A panel runs NO plugin code: the only way
@@ -4554,6 +4593,10 @@ data: string; width: number; height: number;
  * Total pages in the document.
  */
 pageCount: number }
+/**
+ * A registered temp worktree of this repo, and whether it has local edits.
+ */
+export type PeekWorktreeInfo = { path: string; dirty: boolean }
 /**
  * One author/committer identity. `t` is a unix timestamp; the frontend formats it.
  */
@@ -5431,7 +5474,11 @@ export type ToolKind =
 /**
  * A print-only commit-message command (like [`ToolSettings::commit_msg_command`]).
  */
-"commit"
+"commit" | 
+/**
+ * An editor opened on a folder (`{path}` placeholder), e.g. `code {path}`.
+ */
+"editor"
 /**
  * App-level (NOT per-repo) tool preferences — a personal cross-repo setting
  * exactly like a real git client's tool prefs, persisted as one small JSON
@@ -5462,7 +5509,7 @@ tools?: NamedTool[];
  * See [`configured_diff_tool`]/[`configured_merge_tool`]/
  * [`resolve_commit_command`] for the precedence.
  */
-activeDiffToolId?: string | null; activeMergeToolId?: string | null; activeCommitToolId?: string | null }
+activeDiffToolId?: string | null; activeMergeToolId?: string | null; activeCommitToolId?: string | null; activeEditorToolId?: string | null }
 export type TrackedRepo = { path: string; 
 /**
  * Unix seconds this repo was last OPENED through this app (via

@@ -283,4 +283,5 @@ export default {
   collapse_folds_tip: "把展开过的提交串重新折叠成一行",
   couldnt_save_pins: "无法保存已固定的分支。",
   couldnt_save_focus: "无法保存聚焦设置。",
+  open_as_project: "作为项目打开",
 };

@@ -39,6 +39,7 @@ import { projectSwitcherCtrl } from "../projectswitcher/projectswitcher.svelte.t
 import { externalToolsCtrl } from "../externaltools/externaltools.svelte.ts";
 import { pluginsCtrl } from "../plugins/plugins.svelte.ts";
 import { settingsCtrl } from "../settings/settings.svelte.ts";
+import { cleanupPeekWorktrees } from "../branchpeek/branchpeek.svelte.ts";
 import { danglingRecoveryCtrl } from "../danglingrecovery/danglingrecovery.svelte.ts";
 import { repoFilesCtrl } from "../repofiles/repofiles.svelte.ts";
 import { filterRepoCtrl } from "../filterrepo/filterrepo.svelte.ts";
@@ -303,6 +304,14 @@ function buildActions(withSwitcher: boolean): ActionItem[] {
     label: t("cmdk.external_tools"),
     hint: t("cmdk.external_tools_h"),
     run: () => externalToolsCtrl.show(),
+  },
+  // Peek worktree cleanup: lists on demand only (never on repo open).
+  {
+    type: "action",
+    id: "remove-temp-worktrees",
+    label: t("cmdk.remove_temp_worktrees"),
+    hint: t("cmdk.remove_temp_worktrees_h"),
+    run: () => void cleanupPeekWorktrees(bridge.CUR_REPO as unknown as string),
   },
   // Plugins manager — app-level like External Tools (no repo needed), its own
   // VS Code Extensions-style view (see plugins.svelte.ts).

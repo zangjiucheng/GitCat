@@ -64,6 +64,7 @@ class ExternalToolsState {
   activeDiffToolId = $state<string | null>(null);
   activeMergeToolId = $state<string | null>(null);
   activeCommitToolId = $state<string | null>(null);
+  activeEditorToolId = $state<string | null>(null);
   toolsBusy = $state(false); // a named-tool add/remove/select in flight — re-entrancy lock
 
   // Add/edit-a-named-tool inline form. `editingId` is null for "add", or the
@@ -99,13 +100,23 @@ class ExternalToolsState {
     this.activeDiffToolId = s.activeDiffToolId ?? null;
     this.activeMergeToolId = s.activeMergeToolId ?? null;
     this.activeCommitToolId = s.activeCommitToolId ?? null;
+    this.activeEditorToolId = s.activeEditorToolId ?? null;
   }
 
   // --- Named tools (PER-44) -------------------------------------------------
 
   // The active tool id for a kind — drives each row's "Active" indicator.
   activeIdFor(kind: ToolKind): string | null {
-    return kind === "diff" ? this.activeDiffToolId : kind === "merge" ? this.activeMergeToolId : this.activeCommitToolId;
+    switch (kind) {
+      case "diff":
+        return this.activeDiffToolId;
+      case "merge":
+        return this.activeMergeToolId;
+      case "commit":
+        return this.activeCommitToolId;
+      case "editor":
+        return this.activeEditorToolId;
+    }
   }
 
   isActive(tool: NamedTool): boolean {
@@ -115,7 +126,8 @@ class ExternalToolsState {
   private applyActive(kind: ToolKind, id: string | null): void {
     if (kind === "diff") this.activeDiffToolId = id;
     else if (kind === "merge") this.activeMergeToolId = id;
-    else this.activeCommitToolId = id;
+    else if (kind === "commit") this.activeCommitToolId = id;
+    else this.activeEditorToolId = id;
   }
 
   resetToolForm(): void {

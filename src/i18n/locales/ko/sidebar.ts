@@ -281,4 +281,5 @@ export default {
   collapse_folds_tip: "펼친 커밋 묶음을 모두 다시 한 줄로 접어요",
   couldnt_save_pins: "고정한 브랜치를 저장하지 못했어요.",
   couldnt_save_focus: "집중 설정을 저장하지 못했어요.",
+  open_as_project: "프로젝트로 열기",
 };

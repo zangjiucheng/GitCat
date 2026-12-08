@@ -129,4 +129,6 @@ export default {
   unfocus_pinned_h: "回到聚焦之前的提交图",
   collapse_folds: "全部重新折叠",
   collapse_folds_h: "把展开过的提交串重新折叠成一行(聚焦)",
+  remove_temp_worktrees: "移除临时工作树",
+  remove_temp_worktrees_h: "删除“作为项目打开”创建的临时工作树",
 };

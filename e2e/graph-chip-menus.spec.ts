@@ -65,6 +65,7 @@ test("right-clicking a remote branch's chip opens its menu", async ({ page, repo
     "Compare with current branch",
     "Pin",
     "Copy name",
+    "Open as project",
     "Delete on remote…",
   ]);
   await menu(page).getByRole("button", { name: "Compare with current branch" }).click();

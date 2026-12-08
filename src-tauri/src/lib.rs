@@ -2,6 +2,7 @@ pub mod ai_resolve; // LLM Resolver: opt-in model suggestion for one conflict hu
 pub mod askpass; // SSH askpass helper: this same exe, re-launched, answers ssh's host-key-confirmation prompt via a native dialog — see its own module doc
 pub mod blame; // read-only line-annotation (git blame) view
 pub mod branch_peek; // read-only branch file browser: list/read/materialize a blob from another branch
+pub mod peek_worktree; // open a branch as a project: detached temp worktree under gitcat-peek/
 pub mod blocking; // run a repo-touching command's body off the main thread — see its own doc comment
 pub mod code_search; // Search Code: git-grep-based full-text search of the current checkout (or a chosen historical commit)
 pub mod commands;
@@ -126,6 +127,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
         branch_peek::list_branch_tree,
         branch_peek::read_branch_file,
         branch_peek::open_branch_file_externally,
+        peek_worktree::open_branch_as_project,
+        peek_worktree::list_peek_worktrees,
+        peek_worktree::remove_peek_worktrees,
         // Tags: create/delete/push
         git_tag::create_tag,
         git_tag::delete_tag,

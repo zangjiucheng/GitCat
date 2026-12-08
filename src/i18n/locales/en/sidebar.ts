@@ -342,4 +342,5 @@ export default {
   collapse_folds_tip: "Fold every expanded run of commits back into one row",
   couldnt_save_pins: "Couldn't save the pinned branches.",
   couldnt_save_focus: "Couldn't save the Focus setting.",
+  open_as_project: "Open as project",
 };
