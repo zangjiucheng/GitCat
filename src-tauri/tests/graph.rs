@@ -15,6 +15,7 @@ mod common;
 use std::collections::HashSet;
 
 use gitcat_lib::commands::{ancestors_of, build_graph, head_ancestor_flags_core, stream_graph_core};
+use gitcat_lib::layout::MAX_RUN;
 use gitcat_lib::model::GraphBatch;
 use common::short;
 
@@ -567,6 +568,38 @@ fn linear_repo(tag: &str, n: usize) -> (common::TempRepo, Vec<String>) {
     (repo, oids)
 }
 
+/// `linear_repo` for long chains: `n` empty commits on `main` via ONE
+/// `git fast-import` (thousands of `git commit` spawns would dominate the
+/// test), `root` tagging the first. Returns the oids oldest first.
+fn long_linear_repo(tag: &str, n: usize) -> (common::TempRepo, Vec<String>) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let repo = common::TempRepo::init(tag);
+    let mut stream = Vec::<u8>::new();
+    for i in 0..n {
+        let ts = 1_700_000_000 + i;
+        let msg = format!("c{i}\n");
+        stream.extend_from_slice(b"commit refs/heads/main\n");
+        stream.extend_from_slice(format!("committer T <t@example.com> {ts} +0000\n").as_bytes());
+        stream.extend_from_slice(format!("data {}\n{msg}\n", msg.len()).as_bytes());
+    }
+    let mut child = Command::new("git")
+        .args(["-C", &repo.path(), "fast-import", "--quiet"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn git fast-import");
+    let _ = child.stdin.take().unwrap().write_all(&stream);
+    let output = child.wait_with_output().expect("wait on git fast-import");
+    assert!(output.status.success(), "git fast-import failed: {}", String::from_utf8_lossy(&output.stderr));
+    repo.must(&["reset", "-q", "--hard"]);
+    let oids: Vec<String> = repo.must(&["rev-list", "--reverse", "main"]).lines().map(str::to_string).collect();
+    assert_eq!(oids.len(), n);
+    repo.must(&["tag", "root", &oids[0]]);
+    (repo, oids)
+}
+
 fn oid_set(oids: &[&str]) -> HashSet<git2::Oid> {
     oids.iter().filter_map(|s| git2::Oid::from_str(s).ok()).collect()
 }
@@ -670,4 +703,47 @@ fn long_chain_respects_cap_and_flushes() {
     let fold = rows.iter().find_map(|r| r.fold.as_ref()).expect("the held run is released at the cap");
     assert_eq!(fold.members[0], c[198]);
     assert_eq!(all_oids(&batches)[0], c[199]);
+}
+
+#[test]
+fn focus_stream_on_a_run_longer_than_max_run_streams_before_the_walk_ends() {
+    // One untagged linear stretch of 3*MAX_RUN+10 commits between the tip
+    // (main + HEAD) and the root (tag): without the run cap nothing at all
+    // would flush until the root arrived.
+    let n = 3 * MAX_RUN + 10;
+    let (repo, c) = long_linear_repo("fold_max_run", n);
+    let walked = std::cell::Cell::new(0usize);
+    let mut first_batch_at: Option<usize> = None;
+    let mut batches: Vec<GraphBatch> = Vec::new();
+    stream_graph_core(
+        &repo.path(),
+        None,
+        None,
+        true,
+        &HashSet::new(),
+        1,
+        100,
+        usize::MAX,
+        || {
+            walked.set(walked.get() + 1);
+            false
+        },
+        |b| {
+            if first_batch_at.is_none() {
+                first_batch_at = Some(walked.get());
+            }
+            batches.push(b);
+        },
+    );
+
+    let first = first_batch_at.expect("at least one batch");
+    assert!(first < n, "the first batch must arrive while the walk is still going (arrived after {first} of {n} commits)");
+    assert!(batches.len() > 1, "a run longer than MAX_RUN must not ship as one final batch");
+
+    let rows = reconstruct(&batches).rows;
+    let sizes: Vec<usize> = rows.iter().filter_map(|r| r.fold.as_ref().map(|f| f.members.len())).collect();
+    assert_eq!(sizes, vec![MAX_RUN, MAX_RUN, MAX_RUN, 8], "stacked fold rows of at most MAX_RUN commits");
+    assert_eq!(all_oids(&batches)[0], c[n - 1]);
+    assert_eq!(all_oids(&batches).last(), Some(&c[0]));
+    assert_eq!(sizes.iter().sum::<usize>() + 2, n, "every commit lands in exactly one row");
 }

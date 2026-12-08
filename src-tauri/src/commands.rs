@@ -379,7 +379,9 @@ fn stream_graph(app: &AppHandle<Wry>, gen: u64, path: &str, expanded: &[String])
 /// `fold` (focus mode) runs the walk through a [`FoldingLayout`]: linear runs
 /// of unpinned commits come out as one fold row each (`CommitMeta.fold`),
 /// except runs holding any oid in `expanded`. A held run emits nothing until
-/// its terminator arrives, so `finish()` runs on every exit but a cancel — at
+/// its terminator arrives or it reaches `layout::MAX_RUN` members (then it
+/// closes early, so a long linear history still streams). `finish()` runs on
+/// every exit but a cancel — at
 /// the end of history, at the cap, and after a walk error — and its rows go
 /// through the same one-row lag before the final flush. `max_commits` counts
 /// walked commits (held fold members included), not rows.

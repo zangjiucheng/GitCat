@@ -172,6 +172,12 @@ impl LayoutBuilder {
 /// emitted as their plain commits.
 pub const MIN_FOLD: usize = 3;
 
+/// Longest run [`FoldingLayout`] holds: a run that reaches this many members
+/// is closed at once (terminated at its own `next`), so a long linear history
+/// streams as stacked fold rows instead of being held — in memory and off
+/// screen — until the walk ends.
+pub const MAX_RUN: usize = 2_000;
+
 /// One row [`FoldingLayout`] emits: a real commit, or a fold row standing in
 /// for a linear run of commits (members newest first).
 pub enum EmittedRow {
@@ -202,7 +208,10 @@ struct HeldRun {
 /// that targeted `members[0]` and hands it to the terminator, so lanes stay
 /// connected. Shorter or expanded runs are pushed member by member. Either
 /// way the run lands just above its terminator, not where it began (a
-/// user-approved trade-off that keeps first paint streaming).
+/// user-approved trade-off). A held run emits nothing until it closes, so a
+/// run that reaches [`MAX_RUN`] members closes early, terminated at its own
+/// `next`: a long linear history comes out as stacked fold rows of at most
+/// `MAX_RUN` commits each, while the walk is still going.
 ///
 /// With `fold == false` this is exactly a `LayoutBuilder`, one row per push.
 pub struct FoldingLayout {
@@ -236,10 +245,21 @@ impl FoldingLayout {
         let children = self.builder.incoming_count(c.id) + held_children;
         let foldable = !pinned && c.parents.len() == 1 && children == 1;
         if foldable {
-            if let Some(h) = self.held.iter_mut().find(|h| h.next == c.id) {
+            if let Some(i) = self.held.iter().position(|h| h.next == c.id) {
+                let h = &mut self.held[i];
                 h.next = c.parents[0];
                 h.members.push(c);
-                return Vec::new();
+                if h.members.len() < MAX_RUN {
+                    return Vec::new();
+                }
+                // Full: close it now, terminated at its own `next`. That commit
+                // then has exactly one incoming lane (this row's) and starts a
+                // fresh run when it arrives.
+                let h = self.held.remove(i);
+                let terminator = h.next;
+                let mut out = Vec::new();
+                self.close(h, terminator, &mut out);
+                return out;
             }
         }
 
@@ -976,6 +996,43 @@ mod fold_tests {
         assert_lanes_connect(&rows);
         assert_eq!(lanes(&rows), [0, 1, 0, 1, 1]);
         assert!(fl.finish().is_empty(), "a second finish has nothing left to close");
+    }
+
+    #[test]
+    fn long_run_is_capped_at_max_run_and_emitted_while_walking() {
+        // tip (pinned) -> 2*MAX_RUN+5 unpinned commits -> root (pinned).
+        let n = 2 * MAX_RUN + 5;
+        let id = |i: usize| Oid::from_str(&format!("{:040x}", i + 1)).unwrap();
+        let mut fl = FoldingLayout::new(true, HashSet::new());
+        let mut rows = Vec::new();
+        let mut first_out_at = None;
+        for i in 0..n + 2 {
+            let parents = if i + 1 < n + 2 { vec![id(i + 1)] } else { vec![] };
+            let pinned = i == 0 || i == n + 1;
+            let out = fl.push(raw(id(i), &parents, n + 2 - i), pinned);
+            if i > 0 && !out.is_empty() && first_out_at.is_none() {
+                first_out_at = Some(i);
+            }
+            rows.extend(out);
+        }
+        rows.extend(fl.finish());
+        assert_lanes_connect(&rows);
+
+        let folds: Vec<usize> = rows
+            .iter()
+            .filter_map(|(r, _)| match r {
+                EmittedRow::Fold(ms) => Some(ms.len()),
+                EmittedRow::Commit(_) => None,
+            })
+            .collect();
+        assert_eq!(folds, [MAX_RUN, MAX_RUN, 5], "the run is cut into MAX_RUN-sized fold rows");
+        assert_eq!(rows.len(), 2 + folds.len(), "tip, the fold rows, root");
+        assert_eq!(
+            first_out_at,
+            Some(MAX_RUN),
+            "the first fold row comes out as soon as the run reaches MAX_RUN, not at the end of the walk"
+        );
+        assert!(lanes(&rows).iter().all(|l| *l == 0));
     }
 
     #[test]

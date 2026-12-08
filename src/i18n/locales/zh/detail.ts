@@ -90,7 +90,7 @@ export default {
   parent_blame_failed: "无法解析父 commit,无法对已删除文件执行追溯。",
   parent_history_failed: "无法解析父 commit,无法显示已删除文件的历史。",
   parent_resolve_failed: "无法解析父 commit —— {e}",
-  // 专注模式的折叠行:一串提交显示成图中的一行。
+  // 聚焦(已固定的分支)下的折叠行:一串提交显示成图中的一行。
   fold_title: "已折叠 {n} 个提交",
   fold_range: "{from} – {to}",
   fold_hint: "一段没有分支或标签指向的连续提交。展开后可以逐个查看。",

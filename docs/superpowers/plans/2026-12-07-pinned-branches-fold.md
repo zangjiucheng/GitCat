@@ -27,7 +27,7 @@
 ## Review Focus
 - Committing on a pinned branch while a run is expanded → the run stays expanded (Task 2 test `expanded_survives_tip_moving_into_run`).
 - A pinned branch that was deleted → focus still loads (HEAD + the rest); Pinned section shows it greyed with Unpin (Task 1 + Task 6 tests).
-- Very long linear history in focus mode (100k-commit chain, no refs) → one fold row; batch flush and cap stay bounded (Task 3 test `long_chain_respects_cap_and_flushes`).
+- Very long linear history in focus mode (100k-commit chain, no refs) → stacked fold rows of at most `MAX_RUN` (2,000) commits each, emitted while the walk runs (a held run closes at `MAX_RUN`), so first paint streams and memory stays bounded; batch flush and cap stay bounded (tests `long_run_is_capped_at_max_run_and_emitted_while_walking`, `focus_stream_on_a_run_longer_than_max_run_streams_before_the_walk_ends`, `long_chain_respects_cap_and_flushes`).
 - Keyboard ↑/↓ across a fold row → it highlights, detail shows the fold summary, nothing commit-only fires (Task 5 test).
 - Jump from ⌘K/blame/sidebar to a sha inside a fold → fold expands, commit selected after reload (Task 4 test `goToOid_into_fold_requests_expand_then_reselects`).
 
