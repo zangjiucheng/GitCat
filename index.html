@@ -17,6 +17,7 @@
   --text:#1E1A16; --muted:#6B635A; --accent:#B4531C; --on-accent:#FFFFFF; --accent2:#2E8B72;
   --danger:#C8383C; --warning:#946800; --success:#2F7D45;
   --l0:#0E9C86; --l1:#D6497A; --l2:#4E5FE0; --l3:#C07E12; --l4:#8B45C4; --l5:#1488BE; --l6:#579A1C;
+  --brand-hi:#D9953F; --brand-lo:#B5702A;
   --fur:#E0A75C; --fur-shade:#C88A3E; --fur-line:#6A4E2D; --ear-in:#ED96A4;
   --skin:#F9E2CA; --skin-line:#BE8C63; --eye:#B0680E; --eye-dark:#7E4A0E; --eye-lite:#E7A63E;
   --sweater:#F3E6D0; --sweater-line:#C6B088; --mouth:#B85F58;
@@ -33,6 +34,7 @@
   --text:#EFE9E2; --muted:#A69C91; --accent:#F2A15E; --on-accent:#1A1209; --accent2:#5FD0B4;
   --danger:#F06A5B; --warning:#E6C04F; --success:#5FC98A;
   --l0:#3FD3B6; --l1:#F98CAD; --l2:#8AA0FF; --l3:#F6BA50; --l4:#C79BF0; --l5:#5ED0EA; --l6:#A9DC5F;
+  --brand-hi:#F6C27E; --brand-lo:#E0954A;
   --fur:#E1A85C; --fur-shade:#C6883C; --fur-line:#3B2C1B; --ear-in:#DC8B99;
   --skin:#F2D4B4; --skin-line:#8C6C4C; --eye:#F5B843; --eye-dark:#A96C14; --eye-lite:#FFD888;
   --sweater:#EADCC0; --sweater-line:#B49D74; --mouth:#CB6F65; color-scheme:dark;
@@ -42,6 +44,7 @@
   --text:#1E1A16; --muted:#6B635A; --accent:#B4531C; --on-accent:#FFFFFF; --accent2:#2E8B72;
   --danger:#C8383C; --warning:#946800; --success:#2F7D45;
   --l0:#0E9C86; --l1:#D6497A; --l2:#4E5FE0; --l3:#C07E12; --l4:#8B45C4; --l5:#1488BE; --l6:#579A1C;
+  --brand-hi:#D9953F; --brand-lo:#B5702A;
   --fur:#E0A75C; --fur-shade:#C88A3E; --fur-line:#6A4E2D; --ear-in:#ED96A4;
   --skin:#F9E2CA; --skin-line:#BE8C63; --eye:#B0680E; --eye-dark:#7E4A0E; --eye-lite:#E7A63E;
   --sweater:#F3E6D0; --sweater-line:#C6B088; --mouth:#B85F58; color-scheme:light;
@@ -51,6 +54,7 @@
   --text:#EFE9E2; --muted:#A69C91; --accent:#F2A15E; --on-accent:#1A1209; --accent2:#5FD0B4;
   --danger:#F06A5B; --warning:#E6C04F; --success:#5FC98A;
   --l0:#3FD3B6; --l1:#F98CAD; --l2:#8AA0FF; --l3:#F6BA50; --l4:#C79BF0; --l5:#5ED0EA; --l6:#A9DC5F;
+  --brand-hi:#F6C27E; --brand-lo:#E0954A;
   --fur:#E1A85C; --fur-shade:#C6883C; --fur-line:#3B2C1B; --ear-in:#DC8B99;
   --skin:#F2D4B4; --skin-line:#8C6C4C; --eye:#F5B843; --eye-dark:#A96C14; --eye-lite:#FFD888;
   --sweater:#EADCC0; --sweater-line:#B49D74; --mouth:#CB6F65; color-scheme:dark;
@@ -207,8 +211,12 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
    instead of ever silently hiding a real button. */
 .tb-left{display:flex;align-items:center;gap:10px;flex:1}
 .tb-right{display:flex;align-items:center;gap:8px;flex:1;justify-content:flex-end}
-.brand{display:flex;align-items:center;gap:7px;font-family:var(--display);font-weight:700;letter-spacing:.2px;flex:none}
-.brand .mark{width:24px;height:24px;flex:none}
+/* Wordmark only — no icon. Pacifico (OFL, bundled in src/assets/fonts) painted
+   with a per-theme amber gradient (--brand-hi/--brand-lo). The padding keeps
+   background-clip from shaving the script's swash tails. */
+.brand{font-family:"GitCat Brand",var(--display);font-size:24px;line-height:1.15;padding:0 4px 3px 2px;
+  background:linear-gradient(180deg,var(--brand-hi),var(--brand-lo));-webkit-background-clip:text;background-clip:text;
+  color:transparent;white-space:nowrap;user-select:none;flex:none}
 .tb-ic{width:14px;height:14px;flex:none}
 /* .ico is .tb-ic's sibling for every OTHER icon in the app (buttons/notes/
    status glyphs outside the topbar itself) — same reasoning, same visual
@@ -2482,22 +2490,7 @@ body.diff-only .modal-foot{display:none}
          differ (they almost always do here). This is the one that's actually
          correct for both cases. -->
     <div class="tb-left">
-    <!-- Same mark as the app icon (design/assets/app-icon.svg -> src-tauri/icons/)
-         inlined here instead of an <img>, so it stays crisp at any DPI and needs
-         no separate asset request — mirrors how .mark was already inline SVG. -->
-    <div class="brand"><svg class="mark" viewBox="0 0 1024 1024" aria-hidden="true">
-      <defs><linearGradient id="appIconBg" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#E7B36A"/><stop offset="100%" stop-color="#C88A3E"/>
-      </linearGradient></defs>
-      <rect x="0" y="0" width="1024" height="1024" rx="220" ry="220" fill="url(#appIconBg)"/>
-      <g fill="#F5E9D3" stroke="#6A4E2D" stroke-width="14" stroke-linejoin="round">
-        <ellipse cx="512" cy="640" rx="205" ry="172"/>
-        <ellipse cx="291" cy="447" rx="98" ry="119" transform="rotate(-18 291 447)"/>
-        <ellipse cx="435" cy="330" rx="103" ry="128"/>
-        <ellipse cx="589" cy="330" rx="103" ry="128"/>
-        <ellipse cx="733" cy="447" rx="98" ry="119" transform="rotate(18 733 447)"/>
-      </g>
-    </svg>GitCat</div>
+    <div class="brand">GitCat</div>
     <!-- Icons below are ONE small hand-drawn-consistent set (16x16, 1.6
          stroke, round caps/joins — same family the .mark/Tama SVGs already
          use) replacing the topbar's old mix of font-rendered Unicode glyphs
