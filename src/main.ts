@@ -6,6 +6,7 @@
 // listeners exist even if legacy/main.ts throws during module evaluation. See
 // src/keymap/boot.ts for what the hoist does and does not buy.
 import "./keymap/boot.ts";
+import "./assets/fonts/brand-font.css";
 import "./legacy/main.ts";
 import { mount } from "svelte";
 import Resolver from "./islands/resolver/Resolver.svelte";

@@ -1,0 +1,7 @@
+/* The top-bar wordmark's face: Pacifico, subset to printable ASCII.
+   Licensed under the SIL Open Font License 1.1 — see Pacifico-OFL.txt. */
+@font-face {
+  font-family: "GitCat Brand";
+  src: url("./pacifico-latin.woff2") format("woff2");
+  font-display: block;
+}
