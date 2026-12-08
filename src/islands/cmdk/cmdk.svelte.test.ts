@@ -37,7 +37,7 @@ vi.mock("../../legacy/bridge", () => ({
 
 import * as bridge from "../../legacy/bridge";
 import { defineScopes } from "../../keymap/scopedefs.ts";
-import { cmdkCtrl } from "./cmdk.svelte.ts";
+import { cmdkCtrl, CMD_CAP, RECENT_MIN } from "./cmdk.svelte.ts";
 import { FoldIndex } from "../../legacy/folds.ts";
 import { plumbing } from "../plumbing/plumbing.svelte.ts";
 import { repoTabsCtrl } from "../repotabs/repotabs.svelte.ts";
@@ -118,6 +118,16 @@ describe("filter", () => {
     const kinds = cmdkCtrl.results.map((r: any) => r.type);
     expect(kinds.filter((t) => t === "action").length).toBe(50);
     expect(kinds.filter((t) => t === "commit").length).toBe(1);
+  });
+
+  it("with no query, actions filling the cap still leave room for recent commits", () => {
+    setBackendGraph(
+      Array.from({ length: 30 }, (_, i) => ({ sha: `c${String(i).padStart(6, "0")}`, subject: `commit ${i}`, an: { n: "Dev" }, refs: [] })),
+    );
+    cmdkCtrl.show();
+    const kinds = cmdkCtrl.results.map((r: any) => r.type);
+    expect(kinds.filter((t) => t === "action").length).toBeGreaterThanOrEqual(CMD_CAP);
+    expect(kinds.filter((t) => t === "commit").length).toBe(RECENT_MIN);
   });
 
   it("lists the temp-worktree cleanup action for 'worktree'", () => {

@@ -58,6 +58,10 @@ import { commands } from "../../ipc/bindings";
 
 export const CMD_CAP = 50;
 const CMD_BUF = 250;
+// With no query the actions are a fixed menu that can by itself reach CMD_CAP
+// (plugin commands add to it), so recent commits get a floor of their own
+// instead of whatever room the menu leaves.
+export const RECENT_MIN = 10;
 const REF_DEFAULT = 12;
 
 // `oid` = a commit folded away in focus mode (no row of its own): picking it
@@ -892,7 +896,8 @@ class CmdkState {
     // it. The fold index still knows it: offer it, and let goToOid expand it.
     const folded = toks.length === 1 ? this.foldedCommit(toks[0]) : null;
     if (folded && res.length < CMD_CAP) res.push(folded);
-    if (res.length < CMD_CAP) {
+    const cap = toks.length ? CMD_CAP : Math.max(CMD_CAP, res.length + RECENT_MIN);
+    if (res.length < cap) {
       const buf: CmdItem[] = [];
       for (let i = 0; i < this.items.length; i++) {
         const it = this.items[i];
@@ -905,7 +910,7 @@ class CmdkState {
         }
       }
       if (toks.length) buf.sort((a, b) => this.cmdScore(a, toks) - this.cmdScore(b, toks));
-      for (let i = 0; i < buf.length && res.length < CMD_CAP; i++) res.push(buf[i]);
+      for (let i = 0; i < buf.length && res.length < cap; i++) res.push(buf[i]);
     }
     this.results = res;
     this.sel = 0;
