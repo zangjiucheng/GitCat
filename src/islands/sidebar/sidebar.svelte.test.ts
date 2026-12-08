@@ -2972,6 +2972,72 @@ describe("pinned branches + focus", () => {
     expect(sidebarCtrl.expandedCount).toBe(2);
   });
 
+  it("a repo switch whose pin read fails never writes the old repo's pins into the new one", async () => {
+    mockInTauri = true;
+    vi.mocked(commands.listRefs).mockResolvedValue(ok({ head: "main", locals: [], remotes: [], tags: [] }));
+    vi.mocked(commands.getPinned).mockResolvedValueOnce(ok({ refs: ["refs/heads/old-only"], focus: true }));
+    await sidebarCtrl.refresh("/old");
+    expect(sidebarCtrl.pinned).toEqual(["refs/heads/old-only"]);
+
+    vi.mocked(commands.getPinned).mockResolvedValueOnce(err("registry unreadable"));
+    await sidebarCtrl.refresh("/repo");
+    expect(sidebarCtrl.pinned).toEqual([]);
+    expect(sidebarCtrl.focusPinned).toBe(false);
+
+    await sidebarCtrl.togglePin("refs/heads/new");
+    expect(commands.setPinned).toHaveBeenLastCalledWith("/repo", ["refs/heads/new"]);
+  });
+
+  it("a repo switch clears the old repo's pins before the new read lands", async () => {
+    mockInTauri = true;
+    vi.mocked(commands.listRefs).mockResolvedValue(ok({ head: "main", locals: [], remotes: [], tags: [] }));
+    vi.mocked(commands.getPinned).mockResolvedValueOnce(ok({ refs: ["refs/heads/old-only"], focus: true }));
+    await sidebarCtrl.refresh("/old");
+    let land!: (v: Awaited<ReturnType<typeof commands.getPinned>>) => void;
+    vi.mocked(commands.getPinned).mockReturnValueOnce(new Promise((r) => (land = r)));
+    const pending = sidebarCtrl.refresh("/repo");
+    expect(sidebarCtrl.pinned).toEqual([]);
+    expect(sidebarCtrl.focusPinned).toBe(false);
+    land(ok({ refs: ["refs/heads/main"], focus: false }));
+    await pending;
+    expect(sidebarCtrl.pinned).toEqual(["refs/heads/main"]);
+  });
+
+  it("a pin read that throws clears too", async () => {
+    mockInTauri = true;
+    vi.mocked(commands.listRefs).mockResolvedValue(ok({ head: "main", locals: [], remotes: [], tags: [] }));
+    vi.mocked(commands.getPinned).mockResolvedValueOnce(ok({ refs: ["refs/heads/old-only"], focus: true }));
+    await sidebarCtrl.refresh("/old");
+    vi.mocked(commands.getPinned).mockRejectedValueOnce(new Error("ipc down"));
+    await sidebarCtrl.refresh("/repo");
+    expect(sidebarCtrl.pinned).toEqual([]);
+    expect(sidebarCtrl.focusPinned).toBe(false);
+  });
+
+  it("a slow pin read for the previous repo can't land on the new one", async () => {
+    mockInTauri = true;
+    vi.mocked(commands.listRefs).mockResolvedValue(ok({ head: "main", locals: [], remotes: [], tags: [] }));
+    let landOld!: (v: Awaited<ReturnType<typeof commands.getPinned>>) => void;
+    vi.mocked(commands.getPinned).mockReturnValueOnce(new Promise((r) => (landOld = r)));
+    const old = sidebarCtrl.refresh("/old");
+    vi.mocked(commands.getPinned).mockResolvedValueOnce(ok({ refs: ["refs/heads/main"], focus: false }));
+    await sidebarCtrl.refresh("/repo");
+    landOld(ok({ refs: ["refs/heads/old-only"], focus: true }));
+    await old;
+    expect(sidebarCtrl.pinned).toEqual(["refs/heads/main"]);
+    expect(sidebarCtrl.focusPinned).toBe(false);
+  });
+
+  it("reset() forgets the pins, the focus flag and the expanded count", () => {
+    sidebarCtrl.pinned = ["refs/heads/main"];
+    sidebarCtrl.focusPinned = true;
+    sidebarCtrl.expandedCount = 4;
+    sidebarCtrl.reset();
+    expect(sidebarCtrl.pinned).toEqual([]);
+    expect(sidebarCtrl.focusPinned).toBe(false);
+    expect(sidebarCtrl.expandedCount).toBe(0);
+  });
+
   it("togglePin adds then removes a ref, persisting full ref names via setPinned", async () => {
     mockInTauri = true;
     await sidebarCtrl.togglePin("refs/heads/feature");

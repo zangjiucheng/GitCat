@@ -862,19 +862,34 @@ class SidebarState {
     }
   }
 
+  // The repo `pinned`/`focusPinned` were last read for. Pins are per repo and
+  // togglePin writes `[...pinned, ref]`, so the old repo's list must never
+  // outlive a switch: cleared before the new read, and on a failed read.
+  private pinnedRepo: string | null = null;
+
   async refreshPinned(repo: string): Promise<void> {
     this.expandedCount = expandedFor(repo).length;
+    if (this.pinnedRepo !== repo) this.clearPinned();
+    this.pinnedRepo = repo;
     try {
       const r = await commands.getPinned(repo);
+      if (this.pinnedRepo !== repo) return; // switched away while reading
       if (r.status !== "ok") {
         console.error("get_pinned", r.error);
+        this.clearPinned();
         return;
       }
       this.pinned = r.data.refs;
       this.focusPinned = r.data.focus;
     } catch (e) {
       console.error("get_pinned", e);
+      if (this.pinnedRepo === repo) this.clearPinned();
     }
+  }
+
+  private clearPinned(): void {
+    this.pinned = [];
+    this.focusPinned = false;
   }
 
   // ── pinned branches + focus (repo-scoped, persisted) ─────────────────────
@@ -1755,6 +1770,9 @@ class SidebarState {
     this.remoteMenu = null;
     this.pushMenu = null;
     this.hasRepo = false;
+    this.clearPinned();
+    this.pinnedRepo = null;
+    this.expandedCount = 0;
     // A held jump warning names a ref by name (see warnJumpFailed) — firing it
     // after the repo is closed would have Tama scolding about a branch of a
     // repo that is no longer open. Same "drop anything still pending" reasoning
