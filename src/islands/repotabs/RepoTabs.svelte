@@ -152,6 +152,7 @@
         onlostpointercapture={() => tabDrag.cancel()}
       >
         <span class="rt-name">{name}</span>
+        {#if isWslPath(tab.path)}<span class="row-chip wsl" title={t("dashboard.wsl_tip")}>WSL</span>{/if}
         {#if tab.error}<span class="rt-conflict" aria-label={tab.error}>&#9888;</span>{/if}
         {#if tab.status?.branch}
           <span class="rt-branch mono">{tab.status.branch}</span>

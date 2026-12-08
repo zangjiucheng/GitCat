@@ -295,9 +295,9 @@ class DashboardState {
       if (res.status === "ok") {
         this.applyTrackedList(res.data);
         this.error = "";
-        // Always open it immediately — the empty-hero/sidebar/topbar's own
-        // "Open a repository…" all funnel here now (see Detail.svelte/
-        // Sidebar.svelte/legacy/main.ts's `.repo-pick` handler), and picking
+        // Always open it immediately — the empty-hero/sidebar/Dashboard tab's
+        // "Open a repository…"/"Add repository…" all funnel here now (see
+        // Detail.svelte/Sidebar.svelte/RepoTabs.svelte), and picking
         // a folder should feel like "go there", not "file it away for
         // later": leaving a freshly-added repo merely tracked (even when
         // some OTHER repo was already open) meant hunting for its new row in

@@ -16,7 +16,7 @@
 // main.ts only auto-calls start() once per install, not once per launch:
 // it's a FIRST-RUN flow, not a "no repo currently open" nag — a user who's
 // already been through it (skip or finish) knows where the "Open a
-// repository…" hero button / topbar repo-picker are. hasBeenDismissed()
+// repository…" hero button / Dashboard tab are. hasBeenDismissed()
 // persists that (localStorage, app-wide — not per-repo, since deciding
 // whether to interrupt at boot happens before any repo is even chosen).
 // openDemo() (design-mode preview) deliberately ignores this, so iterating

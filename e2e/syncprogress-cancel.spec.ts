@@ -17,10 +17,12 @@ async function openFixtureRepo(page: Page, repo: TempRepo) {
   await page.goto("/");
   // Same path a user takes (see open-repo.spec.ts): the repo chip opens the
   // dashboard, whose "+ Add repository…" picks the folder and opens it.
-  await page.locator(".repo-pick").click();
-  await page.locator(".db-add").click();
+  await page.locator(".rt-dash").click();
+  await page.locator(".rt-db-add").click();
+  // The Dashboard tab stays up (search focused) until the repo has loaded.
+  await expect(page.locator(".rt-dash-pane")).toHaveCount(0);
   const repoName = repo.dir.replace(/[/\\]+$/, "").split(/[/\\]/).pop()!;
-  await expect(page.locator(".repo-pick .repo-name")).toHaveText(repoName);
+  await expect(page.locator(".rt-tab.active .rt-name")).toHaveText(repoName);
 }
 
 async function startFetch(page: Page, calls: RecordedCall[]): Promise<string> {

@@ -51,8 +51,10 @@ test("re-selecting the commit already on screen does not flash the panel", async
   repo.commit("Add the widget");
 
   await page.goto("/");
-  await page.locator(".repo-pick").click();
-  await page.locator(".db-add").click();
+  await page.locator(".rt-dash").click();
+  await page.locator(".rt-db-add").click();
+  // The Dashboard tab stays up (search focused) until the repo has loaded.
+  await expect(page.locator(".rt-dash-pane")).toHaveCount(0);
   await expect(page.locator("#cntLocal")).toHaveText("1");
 
   await page.locator('#refLocal [data-branch="main"]').click();
@@ -91,8 +93,10 @@ test("switching to a different commit still loads it", async ({ page, repo }) =>
   repo.checkout("main");
 
   await page.goto("/");
-  await page.locator(".repo-pick").click();
-  await page.locator(".db-add").click();
+  await page.locator(".rt-dash").click();
+  await page.locator(".rt-db-add").click();
+  // The Dashboard tab stays up (search focused) until the repo has loaded.
+  await expect(page.locator(".rt-dash-pane")).toHaveCount(0);
   await expect(page.locator("#cntLocal")).toHaveText("2");
 
   const folder = page
@@ -121,8 +125,10 @@ test("the working tree keeps the diff you were reading across a refresh", async 
   repo.writeFile("todo.txt", "buy milk\n");
 
   await page.goto("/");
-  await page.locator(".repo-pick").click();
-  await page.locator(".db-add").click();
+  await page.locator(".rt-dash").click();
+  await page.locator(".rt-db-add").click();
+  // The Dashboard tab stays up (search focused) until the repo has loaded.
+  await expect(page.locator(".rt-dash-pane")).toHaveCount(0);
   // Without this, ⌘⇧U can fire before openRepo()'s async chain has set
   // CUR_REPO, which makes selectWorkdir() a no-op — invisible at low CI load
   // (the chain wins the race anyway) but the exact shape of the flake seen
@@ -170,8 +176,10 @@ test("switching commits crossfades in place instead of shuffling the panel", asy
   repo.checkout("main");
 
   await page.goto("/");
-  await page.locator(".repo-pick").click();
-  await page.locator(".db-add").click();
+  await page.locator(".rt-dash").click();
+  await page.locator(".rt-db-add").click();
+  // The Dashboard tab stays up (search focused) until the repo has loaded.
+  await expect(page.locator(".rt-dash-pane")).toHaveCount(0);
   await expect(page.locator("#cntLocal")).toHaveText("2");
   await page
     .locator("#refLocal .ref-folder")

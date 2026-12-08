@@ -174,13 +174,13 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
 .rt-open-chip{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent);border-color:color-mix(in srgb,var(--accent) 35%,transparent)}
 
 /* ============================== TOP BAR ==============================
-   Three zones, left to right: [brand + repo IDENTITY: repo-pick, branch
+   Three zones, left to right: [wordmark + repo IDENTITY: branch
    pill] -> search -> [repo/global ACTIONS: sync actions, Undo, theme].
-   Fetch/Pull/Push sit with Undo/theme (all actions), not with repo-pick/
+   Fetch/Pull/Push sit with Undo/theme (all actions), not with the
    branch-pill (identity/context) — a deliberate split, not "everything
    about the repo in one place", per direct feedback that grouping by
    identity-vs-action reads clearer than grouping by subject-matter. Every
-   chip-like control (.repo-pick/.branch-pill/.tb-btn) shares ONE padding
+   chip-like control (.branch-pill/.tb-btn) shares ONE padding
    rhythm (6px 10px) and ONE icon system (.tb-ic — see the HTML comment
    above the markup for why this replaced the old per-button Unicode
    glyphs) so the bar reads as one designed surface instead of several
@@ -212,11 +212,16 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
 .tb-left{display:flex;align-items:center;gap:10px;flex:1}
 .tb-right{display:flex;align-items:center;gap:8px;flex:1;justify-content:flex-end}
 /* Wordmark only — no icon. Pacifico (OFL, bundled in src/assets/fonts) painted
-   with a per-theme amber gradient (--brand-hi/--brand-lo). The padding keeps
-   background-clip from shaving the script's swash tails. */
-.brand{font-family:"GitCat Brand",var(--display);font-size:24px;line-height:1.15;padding:0 4px 3px 2px;
+   with a per-theme amber gradient (--brand-hi/--brand-lo). line-height:normal
+   is load-bearing: the G's tail reaches Pacifico's full descent, and
+   background-clip paints only inside the box, so any tighter line box cuts it
+   off. The ink sits ~.45em below the box top (empty ascent), so the negative
+   margin re-centres the letters in the bar; the right padding keeps the
+   final swash from being shaved. pointer-events:none because that empty
+   ascent pokes ~4px up over the tab bar and must not eat its clicks. */
+.brand{font-family:"GitCat Brand",var(--display);font-size:24px;line-height:normal;padding:0 6px 0 2px;margin-top:-.45em;
   background:linear-gradient(180deg,var(--brand-hi),var(--brand-lo));-webkit-background-clip:text;background-clip:text;
-  color:transparent;white-space:nowrap;user-select:none;flex:none}
+  color:transparent;white-space:nowrap;user-select:none;pointer-events:none;flex:none}
 .tb-ic{width:14px;height:14px;flex:none}
 /* .ico is .tb-ic's sibling for every OTHER icon in the app (buttons/notes/
    status glyphs outside the topbar itself) — same reasoning, same visual
@@ -225,21 +230,10 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
    fit (e.g. inline within running text, where a small negative
    vertical-align keeps the icon from sitting high against the baseline). */
 .ico{flex:none;vertical-align:-2px}
-/* Repo identity cluster: which repo, which submodule chain, which branch —
+/* Repo identity cluster: which branch (the repo itself is named by its tab) —
    grouped with a tighter gap than the bar's own outer 10px so these three
    read as one unit, not three peers of Fetch/Pull/Push. */
 .tb-cluster{display:flex;align-items:center;gap:6px}
-.repo-pick{display:flex;align-items:center;gap:6px;padding:6px 10px;background:var(--elevated);
-  border:1px solid var(--border);border-radius:var(--r-control);font-weight:600;min-width:0}
-/* Truncates instead of wrapping at narrow window widths — with no rule at
-   all, a hyphenated repo name (e.g. "viztracer-source") had a natural
-   soft-wrap point the browser preferred over shrinking the toolbar, so it
-   wrapped to two lines instead. overflow:hidden zeroes out this flex item's
-   automatic min-width (and .repo-pick's own min-width:0 above lets that
-   shrink propagate up to it), so it shrinks and ellipsizes like every other
-   chip's text does instead. */
-.repo-pick .chev{color:var(--muted)}
-.repo-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .branch-pill{display:flex;align-items:center;gap:6px;padding:6px 10px;border-radius:var(--r-pill);
   background:color-mix(in srgb,var(--accent) 16%,transparent);border:1px solid color-mix(in srgb,var(--accent) 40%,transparent);
   font-weight:600;font-size:12px}
@@ -813,7 +807,7 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
 .modal-tama .tama-pic{width:100%;height:100%}
 /* Dev-mode indicator — top:52px sits just BELOW .topbar (46px tall) rather
    than at true top:0, deliberately: the topbar's own left corner already
-   has the GitCat brand mark/repo-picker (see .brand above) right up
+   has the GitCat wordmark (see .brand above) right up
    against the window edge, and this needs to be tellable apart at a
    glance, not fought with for the same few pixels. position:fixed (not
    part of .app's own grid) so it overlays everything regardless of which
@@ -879,7 +873,7 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
    is silently frozen on stale data for however long load_graph takes on a
    large repo. Sits on top (no pointer-events override, so it also blocks
    clicks on that stale, about-to-be-replaced graph) with the exact same
-   show/hide lifecycle as the topbar .repo-pick button's own inline spinner. */
+   show/hide lifecycle as openRepo() itself (its `finally` hides it). */
 .graph-loading{position:absolute;inset:0;z-index:8;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;
   background:color-mix(in srgb,var(--bg) 85%,transparent);color:var(--muted);font-size:13px}
 .graph-loading .spinner{width:26px;height:26px;border-width:3px}
@@ -2500,24 +2494,10 @@ body.diff-only .modal-foot{display:none}
          nitpick. `fill`/`stroke`/`stroke-width` set once on each <svg> and
          inherited by its child <path>/<circle>s (standard SVG/CSS
          inheritance) rather than repeated per-element. -->
-    <!-- .repo-name is load-bearing, not decorative: openRepo()'s loading
-         spinner (legacy/main.ts) gets inserted as this button's FIRST child
-         while a repo is loading, so a bare "span" selector for the name text
-         would grab the spinner instead — see openRepo()'s own comment on
-         that exact line for the bug this class fixes. -->
     <div class="tb-cluster">
       <!-- The old "← Back to <parent>" affordance lived here; removed once the
            submodule-nav strip's breadcrumb (root › child › …) made going up to
            any ancestor a click away, not just one level back. -->
-      <button class="repo-pick">
-        <span class="repo-name">gitcat</span>
-        <!-- Mirrors the Dashboard's own per-row WSL chip (Dashboard.svelte) —
-             same .row-chip.wsl class/color, toggled by openRepo()/bootEmpty()
-             in legacy/main.ts based on isWslPath(path) so the CURRENTLY OPEN
-             repo shows the same indicator, not just tracked-but-not-open ones. -->
-        <span class="row-chip wsl" id="repoWslTag" style="display:none" data-i18n-title="topbar.wsl_tip" title="This repository lives inside WSL — network commands route through wsl.exe for credential resolution">WSL</span>
-        <svg class="tb-ic chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg>
-      </button>
       <div class="branch-pill">
         <svg class="tb-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="4.6" cy="3.6" r="1.6"/><circle cx="4.6" cy="12.4" r="1.6"/><circle cx="11.4" cy="8.4" r="1.6"/>
@@ -2532,7 +2512,7 @@ body.diff-only .modal-foot{display:none}
     </div>
     <div class="cmd-hint" data-i18n-title="topbar.cmd_palette" title="Command palette"><span data-i18n="topbar.search_hint">Search commits, refs, actions&#8230;</span><kbd data-shortcut="palette"></kbd></div>
     <div class="tb-right">
-      <!-- Fetch/Pull/Push live here (repo ACTIONS), not next to the repo-pick/
+      <!-- Fetch/Pull/Push live here (repo ACTIONS), not next to the
            branch-pill cluster on the left (repo IDENTITY) — grouped with
            Undo/theme (also actions) per direct feedback that this is the
            clearer split, not "everything about the current repo together". -->

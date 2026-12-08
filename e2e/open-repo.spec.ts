@@ -8,20 +8,16 @@ test("opening a repo populates the sidebar from the real fixture repo's refs", a
   repo.branch("feature/widget");
 
   await page.goto("/");
-  // The topbar chip opens the repositories dashboard rather than a folder
-  // picker — every way into a repo funnels through it now (see legacy/main.ts's
-  // own `.repo-pick` handler and dashboard.svelte.ts's addRepository), and its
-  // "+ Add repository…" is what actually picks a folder and then opens it.
-  await page.locator(".repo-pick").click();
-  await page.locator(".db-add").click();
+  // The pinned Dashboard tab is the way into a repo: its "+ Add repository…"
+  // (dashboard.svelte.ts's addRepository) picks a folder and then opens it.
+  await page.locator(".rt-dash").click();
+  await page.locator(".rt-db-add").click();
+  // The Dashboard tab stays up (search focused) until the repo has loaded.
+  await expect(page.locator(".rt-dash-pane")).toHaveCount(0);
 
   const repoName = repo.dir.replace(/[/\\]+$/, "").split(/[/\\]/).pop()!;
-  // .repo-name specifically, not a bare "span" — openRepo()'s loading
-  // spinner is ALSO briefly a "span" inside .repo-pick while this resolves
-  // (see legacy/main.ts's own comment on that exact line), so a
-  // less-specific selector here could pass by matching the spinner's own
-  // transient text instead of actually asserting the real chip updated.
-  await expect(page.locator(".repo-pick .repo-name")).toHaveText(repoName);
+  // The opened repo becomes the active tab, named after its folder.
+  await expect(page.locator(".rt-tab.active .rt-name")).toHaveText(repoName);
 
   // History arrives only via "graph-batch" after load_graph returns — not from
   // the invoke itself. The detail hero's commit count is the DOM half of

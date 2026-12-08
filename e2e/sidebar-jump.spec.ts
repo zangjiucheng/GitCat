@@ -10,8 +10,10 @@ test("clicking a branch in the sidebar selects its tip commit in the graph", asy
   repo.checkout("main");
 
   await page.goto("/");
-  await page.locator(".repo-pick").click();
-  await page.locator(".db-add").click();
+  await page.locator(".rt-dash").click();
+  await page.locator(".rt-db-add").click();
+  // The Dashboard tab stays up (search focused) until the repo has loaded.
+  await expect(page.locator(".rt-dash-pane")).toHaveCount(0);
   await expect(page.locator("#cntLocal")).toHaveText("2");
 
   // `feature/widget` lives under a `feature` folder, and folders start closed
@@ -39,8 +41,10 @@ test("double-clicking a branch still opens the checkout confirm", async ({ page,
   repo.branch("release");
 
   await page.goto("/");
-  await page.locator(".repo-pick").click();
-  await page.locator(".db-add").click();
+  await page.locator(".rt-dash").click();
+  await page.locator(".rt-db-add").click();
+  // The Dashboard tab stays up (search focused) until the repo has loaded.
+  await expect(page.locator(".rt-dash-pane")).toHaveCount(0);
   await expect(page.locator("#cntLocal")).toHaveText("2");
 
   await page.locator('#refLocal [data-branch="release"]').dblclick();
@@ -61,8 +65,10 @@ test("double-clicking a branch jumps once, not twice, before the confirm opens",
   repo.branch("release");
 
   await page.goto("/");
-  await page.locator(".repo-pick").click();
-  await page.locator(".db-add").click();
+  await page.locator(".rt-dash").click();
+  await page.locator(".rt-db-add").click();
+  // The Dashboard tab stays up (search focused) until the repo has loaded.
+  await expect(page.locator(".rt-dash-pane")).toHaveCount(0);
   await expect(page.locator("#cntLocal")).toHaveText("2");
 
   // The DOM delivers click, click, dblclick — so before the `e.detail > 1`
@@ -94,8 +100,10 @@ test("Enter on a branch row's own ⋮ button opens the branch menu, not a graph 
   repo.branch("release");
 
   await page.goto("/");
-  await page.locator(".repo-pick").click();
-  await page.locator(".db-add").click();
+  await page.locator(".rt-dash").click();
+  await page.locator(".rt-db-add").click();
+  // The Dashboard tab stays up (search focused) until the repo has loaded.
+  await expect(page.locator(".rt-dash-pane")).toHaveCount(0);
   await expect(page.locator("#cntLocal")).toHaveText("2");
 
   // Focus the row's own "Branch actions" ⋮ button directly (rather than
@@ -120,8 +128,10 @@ test("Enter on a branch row itself still jumps to its tip", async ({ page, repo 
   repo.checkout("main");
 
   await page.goto("/");
-  await page.locator(".repo-pick").click();
-  await page.locator(".db-add").click();
+  await page.locator(".rt-dash").click();
+  await page.locator(".rt-db-add").click();
+  // The Dashboard tab stays up (search focused) until the repo has loaded.
+  await expect(page.locator(".rt-dash-pane")).toHaveCount(0);
   await expect(page.locator("#cntLocal")).toHaveText("2");
 
   const featureFolder = page
@@ -150,8 +160,10 @@ test("a remote row's own ⋮ button opens the remote-branch menu", async ({ page
   repo.git("update-ref", "refs/remotes/origin/main", "HEAD");
 
   await page.goto("/");
-  await page.locator(".repo-pick").click();
-  await page.locator(".db-add").click();
+  await page.locator(".rt-dash").click();
+  await page.locator(".rt-db-add").click();
+  // The Dashboard tab stays up (search focused) until the repo has loaded.
+  await expect(page.locator(".rt-dash-pane")).toHaveCount(0);
   await expect(page.locator("#cntRemote")).toHaveText("1");
 
   // Unlike Local's <details>, Remote's starts closed — expand it before its
@@ -174,8 +186,10 @@ test("Enter on a tag row's own ⋮ button opens the tag menu, not a graph jump",
   repo.git("tag", "v1.0.0");
 
   await page.goto("/");
-  await page.locator(".repo-pick").click();
-  await page.locator(".db-add").click();
+  await page.locator(".rt-dash").click();
+  await page.locator(".rt-db-add").click();
+  // The Dashboard tab stays up (search focused) until the repo has loaded.
+  await expect(page.locator(".rt-dash-pane")).toHaveCount(0);
   await expect(page.locator("#cntTags")).toHaveText("1");
 
   // Tags' <details> starts closed, like Remote's — expand via the twisty

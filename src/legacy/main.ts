@@ -18,10 +18,8 @@ import { shouldOfferStashUndo } from "./undoflow.ts";
 import { LruCache } from "./graphcache.ts";
 import { FoldIndex, expandedFor, addExpanded, clearExpanded, mustFullReload, jumpPlan, foldRange, expandReselect, resolveReselect, commitsIn } from "./folds.ts";
 import { clampResize, dragCeiling } from "./resize.ts";
-import { dashboardCtrl } from "../islands/dashboard/dashboard.svelte.ts";
 import { repoTabsCtrl } from "../islands/repotabs/repotabs.svelte.ts";
 import { contextMenuCtrl } from "../islands/contextmenu/contextmenu.svelte.ts";
-import { repoMenuItems } from "../islands/contextmenu/repoitems.ts";
 import { repoSummaryCtrl } from "../islands/reposummary/reposummary.svelte.ts";
 import { pluginHooksCtrl } from "../islands/pluginhooks/pluginhooks.svelte.ts";
 import { syncProgressCtrl } from "../islands/syncprogress/syncprogress.svelte.ts";
@@ -3597,35 +3595,10 @@ function onGraphBatch(payload){
   }
 }
 // Last path segment of an absolute repo path, for display only (e.g. the
-// ".repo-pick" folder-name label, and the "← Back to <parent repo name>"
-// affordance below) — the ONE place this trimming/splitting happens, reused
+// "← Back to <parent repo name>" affordance below) — the ONE place this trimming/splitting happens, reused
 // everywhere a repo path needs to become a short display name rather than
 // re-deriving it ad hoc at each call site.
 function repoBasename(path){ return path.replace(/[\/\\]+$/,"").split(/[\/\\]/).pop() || path; }
-// Own copy of dashboard.svelte.ts's isWslPath (same "duplicate the small
-// helper per owning module" convention repoBasename above already follows —
-// that file can't import from this legacy/vanilla one, or vice versa,
-// without going through bridge.ts) — own frontend mirror of src-tauri/src/
-// wsl.rs's wsl_target() host-matching logic, just the "is this a WSL path at
-// all" half. Drives #repoWslTag, the topbar's own WSL indicator for
-// whichever repo is CURRENTLY OPEN (see openRepo()/bootEmpty() below) — the
-// Dashboard modal's own per-row chip only covers TRACKED repos, which isn't
-// the same set as "the one actually open right now" (e.g. a repo opened via
-// the native picker but never added to the tracked list). Strips a leading
-// `\\?\UNC\` first, same as wsl_target()/dashboard.svelte.ts's own copy:
-// opening a repo via the Dashboard hands this whatever repo_registry.rs
-// stored, which went through std::fs::canonicalize() and so already has
-// that Windows-added prefix — without stripping it the topbar chip only
-// ever worked for a repo opened straight from the native picker.
-function isWslPath(path){
-  let segments=path.replace(/\\/g,"/").split("/").filter(s=>s.length>0);
-  if(segments[0]?.toLowerCase()==="?"){
-    if(segments[1]?.toLowerCase()!=="unc") return false;
-    segments=segments.slice(2);
-  }
-  const host=segments[0]?.toLowerCase();
-  return host==="wsl.localhost"||host==="wsl$";
-}
 // Returns true when the repo actually loaded, false when load_graph (or any
 // step) failed. Never throws — callers that don't care (pickRepo) can ignore
 // the result, while the setup wizard uses it to keep its done-step overlay up
@@ -3660,14 +3633,11 @@ async function openRepo(path){
   // below — so request cancellation first (best-effort, see
   // bisectCtrl.cancelIfRunning's own documented TOCTOU note).
   await bisectCtrl.cancelIfRunning();
-  const pickBtn=$(".repo-pick");
-  let pickSpinner=null;
-  if(pickBtn){ pickBtn.disabled=true; pickSpinner=document.createElement("span"); pickSpinner.className="spinner"; pickBtn.insertBefore(pickSpinner,pickBtn.firstChild); }
   // The graph canvas keeps rendering whichever repo was open before (see
   // index.html's own comment on #graphLoading) — nothing else in the main
   // frame otherwise hints that it's showing stale data while load_graph is
-  // in flight. Same show/hide lifecycle as pickSpinner above (finally,
-  // below), not just around loadGraph() — Dashboard.svelte's own
+  // in flight. Hidden again in the `finally`
+  // below, not just around loadGraph() — Dashboard.svelte's own
   // openRepository() closes its modal BEFORE awaiting this whole function,
   // so this overlay is the only cue left once that modal is gone.
   // The overlay is shown only on a real (streamed) load below — a warm-cache hit
@@ -3706,15 +3676,6 @@ async function openRepo(path){
     // the wrong repo+file combination. deselect() mirrors bootEmpty()'s own
     // reset sequence; a later selectWorkdir() reopens it against the new repo.
     workdirCtrl.deselect();
-    // .repo-name, NOT a bare "span" — this button's loading spinner (just
-    // above) is ALSO inserted as its first-child span while this exact
-    // openRepo() call is in flight, so a bare ".repo-pick span" selector
-    // would match the SPINNER first (document order), silently writing the
-    // repo name onto a node `finally` below is about to delete instead of
-    // the one actually visible on screen. Empirically confirmed: this was
-    // the reason the topbar chip never updated after opening a repo.
-    $(".repo-pick .repo-name").textContent = repoBasename(path);
-    const wslTag=$("#repoWslTag"); if(wslTag) wslTag.style.display = isWslPath(path) ? "" : "none";
     // Undoes bootEmpty()'s own hide — a no-op unless the repo being opened
     // right now was reached via closeRepo() first.
     const bp=$(".branch-pill"); if(bp) bp.style.display="";
@@ -3789,7 +3750,7 @@ async function openRepo(path){
     pluginHooksCtrl.onRepoOpened(path);
     return true;
   }catch(e){ setGraphLoadingPill(false); Tama.warn(t("legacy.open_repo_failed",{error:be(e)}),5000); console.error(e); return false; }
-  finally{ openRepoBusy=false; if(pickBtn){ pickBtn.disabled=false; if(pickSpinner) pickSpinner.remove(); } if(graphLoading) graphLoading.style.display="none"; }
+  finally{ openRepoBusy=false; if(graphLoading) graphLoading.style.display="none"; }
 }
 /* ------------------------------------------------------------
    12a) SUBMODULE NAVIGATION STACK — "enter" a submodule (become its own
@@ -4129,8 +4090,6 @@ function bootEmpty(){
   // from their static HTML placeholders. Now that closeRepo() (below) can
   // call it AFTER a repo was open, leaving these alone would keep showing the
   // just-closed repo's name and branch as if it were still open.
-  const pick=$(".repo-pick .repo-name"); if(pick) pick.textContent=t("topbar.repo_pick_empty");
-  const wslTag=$("#repoWslTag"); if(wslTag) wslTag.style.display="none";
   const bp=$(".branch-pill"); if(bp) bp.style.display="none";
   dirty=true;
   Tama.set("greeting"); // cold boot AND "Close Repository" both land here — a wave either way
@@ -4153,22 +4112,6 @@ async function closeRepo(){
   NAV_STACK.length=0;
   await repoTabsCtrl.onRepoClosed(closedPath);
 }
-// Opens the same Repositories dashboard modal as the empty-hero's/sidebar's
-// own "Open a repository…" button (see Detail.svelte/Sidebar.svelte) rather
-// than jumping straight to the native folder picker — one consistent entry
-// point for "open/switch repository" everywhere it's offered in the UI,
-// whether or not a repo is currently open (the dashboard's own "+ Add
-// repository…" is where the native picker still lives).
-$(".repo-pick").addEventListener("click", ()=>dashboardCtrl.show());
-// Right-click the same chip for the repo-level actions. GitCat has no repo
-// tabs to hang these on (one repo per window, see src-tauri/src/windows.rs),
-// and this chip is the only thing in the UI that names the open repo.
-// repoMenuItems() returns nothing when no repo is open, and open([]) is a
-// no-op, so an empty chip right-clicks to nothing rather than to dead entries.
-$(".repo-pick").addEventListener("contextmenu", (e)=>{
-  e.preventDefault();
-  contextMenuCtrl.open(repoMenuItems(CUR_REPO), e.clientX, e.clientY);
-});
 
 // Persisted settings (Settings modal, src/islands/settings) — defaults match
 // what this boot sequence used to hardcode, so an existing user with nothing
@@ -4329,13 +4272,11 @@ function syncNativeMenu(){ if(!IN_TAURI) return; try{ tinvoke("set_app_menu",{la
 if(locale()!=="en") syncNativeMenu();
 
 // Live language switch (即时生效): the canvas text is drawn, not DOM, and these
-// chrome nodes aren't reactive — so on a switch re-apply the attributes, refresh
-// the empty-state repo label, invalidate the scroll-blit buffer, force a full
+// chrome nodes aren't reactive — so on a switch re-apply the attributes, invalidate the scroll-blit buffer, force a full
 // repaint, and rebuild the native menu. Islands wired through t() re-render on
 // their own.
 i18nEvents.addEventListener("change",()=>{
   applyStaticI18n();
-  const pick=$(".repo-pick .repo-name"); if(pick && !CUR_REPO) pick.textContent=t("topbar.repo_pick_empty");
   bufferValid=false; dirty=true;
   syncNativeMenu();
 });
