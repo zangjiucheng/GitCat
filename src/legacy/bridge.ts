@@ -202,6 +202,16 @@ export {
   // Expands the sidebar panel if collapsed — the scoped `f` binding focuses
   // #refFilter, and an input inside a collapsed panel cannot be seen.
   expandSidebar,
+  // Fold rows (focus-pinned mode, see legacy/folds.ts). isFoldRow(r)/foldAt(r)
+  // read BACKEND.rows[r].fold; expandFold(r) expands that run in place (full
+  // reload, viewport anchored on the row); collapseAllFolds() re-folds every
+  // run of the open repo. The canvas learns whether the graph is folded from the
+  // stream itself (GraphBatch.fold), never from the sidebar. All hoisted
+  // `function`s, no TDZ risk.
+  isFoldRow,
+  foldAt,
+  expandFold,
+  collapseAllFolds,
 } from "./main";
 
 // bisect canvas bridge: bisectCtrl (the real modal, src/islands/bisect) syncs

@@ -7,6 +7,8 @@
 
 mod common;
 
+use std::collections::HashSet;
+
 use gitcat_lib::commands::{graph_fast_refresh_core, head_ancestor_flags_core, stream_graph_core};
 use gitcat_lib::model::GraphBatch;
 
@@ -37,7 +39,7 @@ fn build_diverged() -> (common::TempRepo, [String; 4]) {
 /// below verify (it's what the frontend's recomputeAncestorsAsync relies on).
 fn stream_rows(path: &str) -> Vec<(String, bool)> {
     let mut batches: Vec<GraphBatch> = Vec::new();
-    stream_graph_core(path, None, None, 1, 100, usize::MAX, || false, |b| batches.push(b));
+    stream_graph_core(path, None, None, false, &HashSet::new(), 1, 100, usize::MAX, || false, |b| batches.push(b));
     let mut out = Vec::new();
     for b in &batches {
         for (i, oid) in b.oids.iter().enumerate() {
@@ -53,7 +55,7 @@ fn head_ancestor_flags_core_aligns_with_the_stream_and_supplies_the_deferred_dim
     let path = repo.path();
 
     let rows = stream_rows(&path); // (full oid, ancestor) per row, in walk order
-    let af = head_ancestor_flags_core(&path, None, None);
+    let af = head_ancestor_flags_core(&path, None, None, false, &HashSet::new());
 
     // The stream DEFERS the dimming bit — every row comes back undimmed.
     assert!(rows.iter().all(|(_, a)| !*a), "stream_graph_core emits ancestor:false for every row (deferred)");
@@ -81,7 +83,7 @@ fn head_ancestor_flags_core_tracks_head_after_a_checkout() {
     repo.must(&["checkout", "-q", "feature"]);
 
     let rows = stream_rows(&path);
-    let af = head_ancestor_flags_core(&path, None, None);
+    let af = head_ancestor_flags_core(&path, None, None, false, &HashSet::new());
     assert_eq!(af.n, rows.len());
     assert!(rows.iter().all(|(_, a)| !*a), "stream defers the ancestor bit");
 
@@ -96,14 +98,14 @@ fn fast_refresh_seed_tips_and_head_honor_the_visibility_filter() {
     let path = repo.path();
 
     // Unfiltered: both branch tips seed the walk; HEAD resolves to c3 (main).
-    let fr = graph_fast_refresh_core(&path, None, None).expect("fast refresh");
+    let fr = graph_fast_refresh_core(&path, None, None, false).expect("fast refresh");
     assert_eq!(fr.head_oid.as_deref(), Some(c3.as_str()));
     assert!(fr.seed_tips.contains(&c3), "main tip is a seed");
     assert!(fr.seed_tips.contains(&c2), "feature tip is a seed when unfiltered");
 
     // Filter to just main: feature's tip must drop out of the seed set.
     let only_main = [String::from("main")];
-    let fr = graph_fast_refresh_core(&path, Some(&only_main), Some(&[])).expect("fast refresh");
+    let fr = graph_fast_refresh_core(&path, Some(&only_main), Some(&[]), false).expect("fast refresh");
     assert!(fr.seed_tips.contains(&c3), "main tip still a seed");
     assert!(!fr.seed_tips.contains(&c2), "hidden feature tip is not a seed");
 }
@@ -114,7 +116,7 @@ fn fast_refresh_resolves_a_detached_head() {
     let path = repo.path();
     repo.must(&["checkout", "-q", &c0]); // detached HEAD on the root commit
 
-    let fr = graph_fast_refresh_core(&path, None, None).expect("fast refresh");
+    let fr = graph_fast_refresh_core(&path, None, None, false).expect("fast refresh");
     // RefList.head would be None here (a branch name); head_oid resolves anyway.
     assert_eq!(fr.head_oid.as_deref(), Some(c0.as_str()), "detached HEAD still resolves to an oid");
 }
@@ -123,7 +125,7 @@ fn fast_refresh_resolves_a_detached_head() {
 fn fast_refresh_on_an_unborn_head_has_no_head_and_no_seeds() {
     // `init` makes the repo but no commit — HEAD is unborn until the first commit.
     let repo = common::TempRepo::init("incr-unborn");
-    let fr = graph_fast_refresh_core(&repo.path(), None, None).expect("fast refresh");
+    let fr = graph_fast_refresh_core(&repo.path(), None, None, false).expect("fast refresh");
     assert_eq!(fr.head_oid, None, "an unborn HEAD (no commits) resolves to no oid");
     assert!(fr.seed_tips.is_empty(), "no branches yet ⇒ no seed tips");
 }
@@ -133,27 +135,27 @@ fn fast_refresh_ref_sig_is_stable_across_a_pure_worktree_change_but_moves_with_r
     let (repo, _shas) = build_diverged();
     let path = repo.path();
 
-    let base = graph_fast_refresh_core(&path, None, None).unwrap().ref_sig;
+    let base = graph_fast_refresh_core(&path, None, None, false).unwrap().ref_sig;
     // Same call again — deterministic signature.
-    assert_eq!(graph_fast_refresh_core(&path, None, None).unwrap().ref_sig, base);
+    assert_eq!(graph_fast_refresh_core(&path, None, None, false).unwrap().ref_sig, base);
 
     // A pure working-tree edit (uncommitted) moves no ref and no HEAD.
     std::fs::write(std::path::Path::new(&path).join("f.txt"), "dirty\n").unwrap();
     assert_eq!(
-        graph_fast_refresh_core(&path, None, None).unwrap().ref_sig,
+        graph_fast_refresh_core(&path, None, None, false).unwrap().ref_sig,
         base,
         "a dirty working tree must NOT change the ref signature"
     );
 
     // Creating a tag changes the ref set.
     repo.must(&["tag", "v1"]);
-    let after_tag = graph_fast_refresh_core(&path, None, None).unwrap().ref_sig;
+    let after_tag = graph_fast_refresh_core(&path, None, None, false).unwrap().ref_sig;
     assert_ne!(after_tag, base, "adding a tag changes the ref signature");
 
     // Creating a branch changes it again.
     repo.must(&["branch", "another"]);
     assert_ne!(
-        graph_fast_refresh_core(&path, None, None).unwrap().ref_sig,
+        graph_fast_refresh_core(&path, None, None, false).unwrap().ref_sig,
         after_tag,
         "adding a branch changes the ref signature"
     );
@@ -167,9 +169,9 @@ fn fast_refresh_ref_chips_match_the_streamed_per_row_chips() {
 
     // What the full streaming load attaches per row, keyed by full oid.
     let mut batches: Vec<GraphBatch> = Vec::new();
-    stream_graph_core(&path, None, None, 1, 100, usize::MAX, || false, |b| batches.push(b));
+    stream_graph_core(&path, None, None, false, &HashSet::new(), 1, 100, usize::MAX, || false, |b| batches.push(b));
 
-    let fr = graph_fast_refresh_core(&path, None, None).expect("fast refresh");
+    let fr = graph_fast_refresh_core(&path, None, None, false).expect("fast refresh");
     let chip_map: std::collections::HashMap<String, Vec<gitcat_lib::model::RefChip>> =
         fr.ref_chips.into_iter().collect();
 
@@ -192,7 +194,7 @@ fn fast_refresh_ref_chips_match_the_streamed_per_row_chips() {
 fn ref_signature_ignores_gitcats_own_refs() {
     let (repo, [c0, _c1, c2, _c3]) = build_diverged();
     let path = repo.path();
-    let sig = |p: &str| graph_fast_refresh_core(p, None, None).expect("fast refresh").ref_sig;
+    let sig = |p: &str| graph_fast_refresh_core(p, None, None, false).expect("fast refresh").ref_sig;
     let before = sig(&path);
 
     // A safety snapshot and an op-log head: GitCat's own, not in the graph.
@@ -202,4 +204,25 @@ fn ref_signature_ignores_gitcats_own_refs() {
 
     repo.must(&["branch", "fresh", &c0]);
     assert_ne!(sig(&path), before, "a user branch still does");
+}
+
+#[test]
+fn fast_refresh_and_the_stream_report_the_fold_they_used() {
+    // The frontend keeps the fold its rows were streamed with and full-reloads
+    // when the fast refresh reports a different one (another window toggled
+    // Focus): both halves must echo the scope's fold back.
+    let (repo, _shas) = build_diverged();
+    let path = repo.path();
+    for fold in [false, true] {
+        let fr = graph_fast_refresh_core(&path, None, None, fold).expect("fast refresh");
+        assert_eq!(fr.fold, fold, "graph_fast_refresh reports the scope's fold");
+
+        let mut batches: Vec<GraphBatch> = Vec::new();
+        stream_graph_core(&path, None, None, fold, &HashSet::new(), 1, 1, usize::MAX, || false, |b| batches.push(b));
+        assert!(batches.len() > 1);
+        assert!(batches.last().unwrap().done);
+        assert!(batches.iter().all(|b| b.fold == fold), "every batch (the done one included) reports the walk's fold");
+        let json = serde_json::to_value(batches.last().unwrap()).unwrap();
+        assert_eq!(json["fold"].as_bool(), Some(fold), "on the wire as `fold`");
+    }
 }

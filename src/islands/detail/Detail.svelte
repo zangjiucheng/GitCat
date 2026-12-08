@@ -6,7 +6,8 @@
   import { resolver } from "../resolver/resolver.svelte.ts";
   import { dashboardCtrl } from "../dashboard/dashboard.svelte.ts";
   import { settingsCtrl } from "../settings/settings.svelte.ts";
-  import { t } from "@/i18n/i18n.svelte.ts";
+  import { t, locale } from "@/i18n/i18n.svelte.ts";
+  import { foldRange } from "@/legacy/folds.ts";
   import { fade } from "svelte/transition";
   import Folder from "@lucide/svelte/icons/folder";
   import ChevronsDownUp from "@lucide/svelte/icons/chevrons-down-up";
@@ -415,6 +416,17 @@
       </div>
     </div>
   </div>
+{:else if detailCtrl.fold}
+  <!-- A focus-mode fold row: a run of commits, not one. Only a summary and
+       the way in — none of the commit view's actions apply to it. -->
+  {@const f = detailCtrl.fold}
+  {@const range = foldRange(f, locale())}
+  <section>
+    <div class="d-subject">{t("detail.fold_title", { n: f.count.toLocaleString() })}</div>
+    <div class="mut mono" style="font-size:11px">{t("detail.fold_range", range)}</div>
+    <div class="mut" style="margin-top:8px">{t("detail.fold_hint")}</div>
+    <button class="btn" style="margin-top:10px" onclick={() => detailCtrl.expandShownFold()}>{t("detail.fold_expand")}</button>
+  </section>
 {/if}
 
 {#snippet diffLineRows()}

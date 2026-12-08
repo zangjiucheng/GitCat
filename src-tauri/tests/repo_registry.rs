@@ -52,7 +52,7 @@ fn add_then_read_back_persists_across_a_simulated_restart() {
 
     // Simulate add_tracked_repo's upsert logic against the file directly.
     let mut repos = load_from(&file).unwrap();
-    repos.push(TrackedRepo { path: "/tmp/some/repo".into(), last_opened_at: None, repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None , auto_branch_visibility: false});
+    repos.push(TrackedRepo { path: "/tmp/some/repo".into(), last_opened_at: None, repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None , auto_branch_visibility: false, pinned_branches: vec![], focus_pinned: false });
     save_to(&file, &repos).expect("save_to failed");
 
     // A totally fresh load (as if the app had restarted) must see it.
@@ -70,8 +70,8 @@ fn remove_then_read_back_persists_across_a_simulated_restart() {
     save_to(
         &file,
         &[
-            TrackedRepo { path: "/tmp/repo-a".into(), last_opened_at: Some(100), repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None , auto_branch_visibility: false},
-            TrackedRepo { path: "/tmp/repo-b".into(), last_opened_at: Some(200), repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None , auto_branch_visibility: false},
+            TrackedRepo { path: "/tmp/repo-a".into(), last_opened_at: Some(100), repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None , auto_branch_visibility: false, pinned_branches: vec![], focus_pinned: false },
+            TrackedRepo { path: "/tmp/repo-b".into(), last_opened_at: Some(200), repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None , auto_branch_visibility: false, pinned_branches: vec![], focus_pinned: false },
         ],
     )
     .unwrap();
@@ -97,7 +97,7 @@ fn track_opened_upserts_new_and_bumps_existing() {
     let now1 = 111;
     match repos.iter_mut().find(|r| r.path == "/tmp/repo-c") {
         Some(r) => r.last_opened_at = Some(now1),
-        None => repos.push(TrackedRepo { path: "/tmp/repo-c".into(), last_opened_at: Some(now1), repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None , auto_branch_visibility: false}),
+        None => repos.push(TrackedRepo { path: "/tmp/repo-c".into(), last_opened_at: Some(now1), repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None , auto_branch_visibility: false, pinned_branches: vec![], focus_pinned: false }),
     }
     save_to(&file, &repos).unwrap();
     let after_first = load_from(&file).unwrap();
@@ -109,7 +109,7 @@ fn track_opened_upserts_new_and_bumps_existing() {
     let now2 = 222;
     match repos.iter_mut().find(|r| r.path == "/tmp/repo-c") {
         Some(r) => r.last_opened_at = Some(now2),
-        None => repos.push(TrackedRepo { path: "/tmp/repo-c".into(), last_opened_at: Some(now2), repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None , auto_branch_visibility: false}),
+        None => repos.push(TrackedRepo { path: "/tmp/repo-c".into(), last_opened_at: Some(now2), repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None , auto_branch_visibility: false, pinned_branches: vec![], focus_pinned: false }),
     }
     save_to(&file, &repos).unwrap();
     let after_second = load_from(&file).unwrap();
@@ -157,7 +157,7 @@ fn a_path_that_is_not_a_git_repo_can_still_be_tracked_and_removed() {
 
     let bogus = "/definitely/not/a/repo/anywhere";
     let mut repos = load_from(&file).unwrap();
-    repos.push(TrackedRepo { path: normalize(bogus), last_opened_at: None, repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None , auto_branch_visibility: false});
+    repos.push(TrackedRepo { path: normalize(bogus), last_opened_at: None, repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None , auto_branch_visibility: false, pinned_branches: vec![], focus_pinned: false });
     save_to(&file, &repos).unwrap();
 
     let reloaded = load_from(&file).unwrap();
@@ -208,6 +208,8 @@ fn visible_branches_round_trips_through_save_and_load() {
         visible_local_branches: Some(vec!["main".to_string(), "dev".to_string()]),
         visible_remote_branches: Some(vec![]),
         auto_branch_visibility: true,
+        pinned_branches: vec![],
+        focus_pinned: false,
     });
     save_to(&file, &repos).unwrap();
 
@@ -238,10 +240,10 @@ fn sort_by_recency_orders_most_recently_opened_first() {
     // asserts the sort helper's own ordering contract directly, mirroring
     // how the #[tauri::command]s apply it to whatever load_from returns.
     let repos = vec![
-        TrackedRepo { path: "/tmp/oldest".into(), last_opened_at: Some(100), repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None, auto_branch_visibility: false },
-        TrackedRepo { path: "/tmp/never-opened".into(), last_opened_at: None, repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None, auto_branch_visibility: false },
-        TrackedRepo { path: "/tmp/newest".into(), last_opened_at: Some(300), repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None, auto_branch_visibility: false },
-        TrackedRepo { path: "/tmp/middle".into(), last_opened_at: Some(200), repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None, auto_branch_visibility: false },
+        TrackedRepo { path: "/tmp/oldest".into(), last_opened_at: Some(100), repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None, auto_branch_visibility: false, pinned_branches: vec![], focus_pinned: false },
+        TrackedRepo { path: "/tmp/never-opened".into(), last_opened_at: None, repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None, auto_branch_visibility: false, pinned_branches: vec![], focus_pinned: false },
+        TrackedRepo { path: "/tmp/newest".into(), last_opened_at: Some(300), repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None, auto_branch_visibility: false, pinned_branches: vec![], focus_pinned: false },
+        TrackedRepo { path: "/tmp/middle".into(), last_opened_at: Some(200), repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None, auto_branch_visibility: false, pinned_branches: vec![], focus_pinned: false },
     ];
 
     let sorted = sort_by_recency(repos);
@@ -265,7 +267,7 @@ fn reopening_an_older_repo_moves_it_back_to_the_front() {
         let mut repos = load_from(file).unwrap();
         match repos.iter_mut().find(|r| r.path == path) {
             Some(r) => r.last_opened_at = Some(now),
-            None => repos.push(TrackedRepo { path: path.into(), last_opened_at: Some(now), repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None, auto_branch_visibility: false }),
+            None => repos.push(TrackedRepo { path: path.into(), last_opened_at: Some(now), repo_summary_shown: false, visible_local_branches: None, visible_remote_branches: None, auto_branch_visibility: false, pinned_branches: vec![], focus_pinned: false }),
         }
         save_to(file, &repos).unwrap();
         sort_by_recency(repos)

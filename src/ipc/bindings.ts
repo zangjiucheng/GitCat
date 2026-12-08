@@ -36,9 +36,9 @@ export const commands = {
  * but somehow fails mid-walk (rare) is instead surfaced via a final
  * `GraphBatch.error`, since by that point this command has already returned.
  */
-async loadGraph(path: string, requestId: number) : Promise<Result<null, string>> {
+async loadGraph(path: string, requestId: number, expanded: string[]) : Promise<Result<null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("load_graph", { path, requestId }) };
+    return { status: "ok", data: await TAURI_INVOKE("load_graph", { path, requestId, expanded }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -109,14 +109,16 @@ async graphFastRefresh(path: string) : Promise<Result<FastRefresh, string>> {
 }
 },
 /**
- * JS: `commands.headAncestorFlags(path)`. Positional recompute of the graph's
- * `ancestor` dimming bits after HEAD moved (checkout), without a full reload —
- * see `head_ancestor_flags_core`. Honors the current visible-branch filter so
- * its walk matches the loaded graph's.
+ * JS: `commands.headAncestorFlags(path, fold, expanded)`. Positional recompute
+ * of the graph's `ancestor` dimming bits after HEAD moved (checkout), without
+ * a full reload — see `head_ancestor_flags_core`. Takes the same visibility
+ * scope as the load, and the `fold`/`expanded` the loaded rows were streamed
+ * with (from the caller, not the registry: another window may have toggled
+ * Focus since), so its rows match.
  */
-async headAncestorFlags(path: string) : Promise<Result<AncestorFlags, string>> {
+async headAncestorFlags(path: string, fold: boolean, expanded: string[]) : Promise<Result<AncestorFlags, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("head_ancestor_flags", { path }) };
+    return { status: "ok", data: await TAURI_INVOKE("head_ancestor_flags", { path, fold, expanded }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -3104,6 +3106,39 @@ async setVisibleBranches(path: string, auto: boolean, local: string[] | null, re
 }
 },
 /**
+ * JS: `commands.getPinned(path)`.
+ */
+async getPinned(path: string) : Promise<Result<PinnedState, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_pinned", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * JS: `commands.setPinned(path, refs)`.
+ */
+async setPinned(path: string, refs: string[]) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_pinned", { path, refs }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * JS: `commands.setFocusPinned(path, on)`.
+ */
+async setFocusPinned(path: string, on: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_focus_pinned", { path, on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * JS: `commands.getToolSettings()`.
  */
 async getToolSettings() : Promise<Result<ToolSettings, string>> {
@@ -3959,7 +3994,12 @@ export type CommitInfo = { sha: string; subject: string }
 /**
  * Per-commit metadata (one entry per row, row = index).
  */
-export type CommitMeta = { sha: string; subject: string; an: Person; cm: Person; refs: RefChip[]; merge: boolean; ancestor: boolean }
+export type CommitMeta = { sha: string; subject: string; an: Person; cm: Person; refs: RefChip[]; merge: boolean; ancestor: boolean; 
+/**
+ * Set on a fold row only (focus mode): the linear run of commits this one
+ * row stands for. A fold row's own `sha`/`subject` are empty.
+ */
+fold: FoldInfo | null }
 export type CommitObject = { sha: string; shortSha: string; author: PlumbingPerson; committer: PlumbingPerson; parents: string[]; tree: string; message: string }
 export type CommitSignature = { sha: string; status: SigStatus; code: string; signer: string; key: string; fingerprint: string; detail: string }
 /**
@@ -4144,7 +4184,13 @@ refSig: string;
  * `collect_refs` + `filter_hidden_chips` the streaming load uses — so a
  * fast-path chip remap is byte-for-byte identical to a full reload's chips.
  */
-refChips: ([string, RefChip[]])[] }
+refChips: ([string, RefChip[]])[]; 
+/**
+ * The repo's current graph-scope fold (focus mode), read from the shared
+ * registry. Differs from the fold the loaded rows were streamed with when
+ * another window toggled Focus: the frontend then must full-reload.
+ */
+fold: boolean }
 /**
  * Full payload for the Blame modal: the file's (possibly capped) content, as
  * a flat per-line array, plus the hunks covering ranges over it — kept
@@ -4208,6 +4254,11 @@ touchedCommits: number }
  * Rust `Err`) — see module docs on the failure model.
  */
 export type FilterRepoResult = { ok: boolean; message: string; backupBundle: string | null; commitsBefore: number | null; commitsAfter: number | null }
+/**
+ * A fold row's run (see `layout::FoldingLayout`): `members` are full oids,
+ * newest first; `oldest`/`newest` bound the members' committer times.
+ */
+export type FoldInfo = { count: number; members: string[]; oldest: number; newest: number }
 export type GitIdentity = { 
 /**
  * Effective value: this repo's own local override if set, otherwise
@@ -4271,7 +4322,14 @@ error: string | null;
  * rather than letting a truncated load quietly look identical to a
  * complete one.
  */
-truncated: boolean }
+truncated: boolean; 
+/**
+ * Whether this walk ran in focus mode (folded) — the graph scope it read
+ * when it started, on every batch. The frontend keeps the done batch's
+ * value as the fold its rows were laid out with, since another window can
+ * toggle Focus for the same repo at any time.
+ */
+fold: boolean }
 /**
  * The captured result of ONE plugin hook firing on a lifecycle event.
  */
@@ -4583,6 +4641,10 @@ blockedByLocalChanges: boolean }
  */
 export type PickaxeMatch = { sha: string; shortSha: string; subject: string; an: Person }
 export type PickaxeResults = { entries: PickaxeMatch[]; truncated: boolean }
+/**
+ * Pinned refs plus the focus flag, as read by the sidebar.
+ */
+export type PinnedState = { refs: string[]; focus: boolean }
 /**
  * Values substituted into a plugin command's `run` template. Every field is
  * optional / possibly-empty: the frontend fills in only the placeholders a
@@ -5485,7 +5547,16 @@ visibleLocalBranches?: string[] | null; visibleRemoteBranches?: string[] | null;
  * curated. `#[serde(default)]` for the same backward-compatibility
  * reason as `visible_local_branches` above.
  */
-autoBranchVisibility?: boolean }
+autoBranchVisibility?: boolean; 
+/**
+ * Pinned branches, as FULL ref names (`refs/heads/…` / `refs/remotes/…`),
+ * in the user's order. `#[serde(default)]`: older files lack the key.
+ */
+pinnedBranches?: string[]; 
+/**
+ * Whether the graph is focused on the pinned branches (and folds the rest).
+ */
+focusPinned?: boolean }
 /**
  * One entry inside a tree listing.
  */

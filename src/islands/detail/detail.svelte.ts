@@ -15,7 +15,7 @@
 import { commands, type Containment } from "../../ipc/bindings";
 import * as bridge from "../../legacy/bridge";
 import { t, be } from "@/i18n/i18n.svelte.ts";
-import type { CommitDetail, CommitSignature, SigStatus } from "../../ipc/bindings";
+import type { CommitDetail, CommitSignature, FoldInfo, SigStatus } from "../../ipc/bindings";
 import { resolver } from "../resolver/resolver.svelte.ts";
 import { blameCtrl } from "../blame/blame.svelte.ts";
 import { fileHistoryCtrl } from "../filehistory/filehistory.svelte.ts";
@@ -169,6 +169,11 @@ const DEMO_DIFFS: Record<string, DiffFile> = {
 
 class DetailState {
   commit = $state<CommitVM | null>(null);
+  // A focus-mode fold row is selected: a run of commits shown as one graph
+  // row. Never set together with `commit` — a fold is not a commit, and none
+  // of the commit view's actions (diff, revert, copy sha, blame) mean anything
+  // for it.
+  fold = $state<FoldInfo | null>(null);
   hero = $state<Hero | null>(null);
   bodyText = $state("");
   copied = $state(false);
@@ -463,6 +468,17 @@ class DetailState {
     // which a diff view can easily precede.
     void pluginLanguagesCtrl.ensureLoaded();
 
+    // A fold row has no sha (""), so it must never reach commitMeta or
+    // commit_detail. Every graph selection comes through here (canvas click,
+    // the arrow keys, j/k, ⌘K, a reselect after reload), so this is the one
+    // guard they all share.
+    const fold = (bridge.BACKEND as any)?.rows?.[row]?.fold as FoldInfo | null | undefined;
+    if (fold) {
+      this.showFold(fold);
+      return;
+    }
+    this.fold = null;
+
     const c = this.commitMeta(row);
 
     // A commit is immutable. While the sha is unchanged its message, file
@@ -577,6 +593,7 @@ class DetailState {
   // window selects exactly once, at boot) — folding them into one shared
   // helper would only risk the common path for a rare one's sake.
   async selectBySha(repo: string, sha: string): Promise<void> {
+    this.fold = null;
     this.commit = { row: -1, subject: "", sha, an: EMPTY_IDENT, cm: EMPTY_IDENT, differ: false, gpg: "none", refs: [], add: 0, del: 0, merge: false };
     this.hero = null;
     this.bodyText = "loading…";
@@ -916,6 +933,28 @@ class DetailState {
     await resolver.startRevert(bridge.CUR_REPO as unknown as string, c.sha); // ---- real revert onto HEAD (Svelte island) ----
   }
 
+  /**
+   * Show a fold row's summary (count, date range, Expand) in place of a
+   * commit. Bumps the request counters so a commit load still in flight for
+   * the previous selection can't land underneath it.
+   */
+  showFold(info: FoldInfo) {
+    ++this.detailSeq;
+    ++this.sigSeq;
+    ++this.containSeq;
+    this.fold = info;
+    this.commit = null;
+    this.hero = null;
+    this.diffExpanded = false;
+  }
+
+  /** The fold summary's Expand button: expand the fold on screen, in place. */
+  expandShownFold() {
+    const f = this.fold;
+    const row = f ? (bridge.BACKEND as any)?.foldIndex?.rowOfMember(f.members[0]) : undefined;
+    if (row != null) bridge.expandFold(row);
+  }
+
   showHero(n: number, ms: number) {
     this.lastHero = { n, ms };
     // BUG FIX: the graph now streams in over many batches (legacy/main.ts's
@@ -927,7 +966,7 @@ class DetailState {
     // was actually selected. `lastHero` still updates unconditionally above
     // so deselect() reflects the latest count once the user does step away;
     // only the VISIBLE hero card is skipped while a real selection is up.
-    if (this.commit) return;
+    if (this.commit || this.fold) return;
     this.hero = { kind: "loaded", n, ms };
     this.diffExpanded = false;
   }
@@ -935,6 +974,7 @@ class DetailState {
   showEmpty() {
     this.lastHero = null;
     this.commit = null;
+    this.fold = null;
     this.hero = { kind: "empty" };
     this.diffExpanded = false;
   }
@@ -946,6 +986,7 @@ class DetailState {
   // showEmpty() last set, same as if nothing had ever been selected.
   deselect() {
     this.commit = null;
+    this.fold = null;
     this.hero = this.lastHero ? { kind: "loaded", ...this.lastHero } : { kind: "empty" };
     this.diffExpanded = false;
   }

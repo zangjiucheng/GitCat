@@ -32,6 +32,7 @@ export default {
   could_not_write: "Could not write {path}: {detail}",
   could_not_finalize: "Could not finalize {path}: {detail}",
   could_not_lock: "Could not lock the repository list ({path}): {detail}",
+  pin_not_a_branch: "Only branches can be pinned: {ref}",
 
   // repo_files.rs — .gitignore/.mailmap editors
   not_editable_repo_file: "Not an editable repo file: {name} (only .gitignore and .mailmap are supported).",

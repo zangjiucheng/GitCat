@@ -209,6 +209,24 @@ describe("invoke — declarative backend call", () => {
     );
   });
 
+  it("a `commit` context on a fold row reports no selected commit (sha null, no file fetch)", async () => {
+    (bridge.state as unknown as { selectedRow: number }).selectedRow = 1;
+    (bridge.BACKEND as unknown as { rows: Array<Record<string, unknown>> }).rows = [
+      { sha: "aaaa111", fold: null },
+      { sha: "", fold: { count: 3, members: ["c".repeat(40), "d".repeat(40), "e".repeat(40)], oldest: 1, newest: 2 } },
+    ];
+    vi.mocked(commands.runPluginCommand).mockResolvedValueOnce(ok(output({ stdout: "ok", success: true })));
+
+    await pluginCommandsCtrl.invoke("acme", "onCommit", "commit");
+
+    expect(commands.pluginCommitFiles).not.toHaveBeenCalled();
+    expect(commands.runPluginCommand).toHaveBeenCalledWith(
+      "acme",
+      "onCommit",
+      expect.objectContaining({ repo: "/repo", sha: null }),
+    );
+  });
+
   it("a `commit` context with nothing selected still sends repo (sha null)", async () => {
     (bridge.state as unknown as { selectedRow: number }).selectedRow = -1;
     vi.mocked(commands.runPluginCommand).mockResolvedValueOnce(ok(output({ stdout: "ok", success: true })));

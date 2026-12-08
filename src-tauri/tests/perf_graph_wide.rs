@@ -351,7 +351,7 @@ fn a_wide_stretch_still_batches_hundreds_of_rows_at_a_time() {
     let mut sizes: Vec<usize> = Vec::new();
     let mut lane_count = 0usize;
     let mut total = 0usize;
-    stream_graph_core(&repo.path(), None, None, 1, 1000, 500_000, || false, |b: GraphBatch| {
+    stream_graph_core(&repo.path(), None, None, false, &HashSet::new(), 1, 1000, 500_000, || false, |b: GraphBatch| {
         if !b.rows.is_empty() {
             sizes.push(b.rows.len());
         }

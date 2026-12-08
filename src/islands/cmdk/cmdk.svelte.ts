@@ -26,7 +26,7 @@ import { pushToCtrl } from "../pushto/pushto.svelte.ts";
 import { resolver } from "../resolver/resolver.svelte.ts";
 import { forcePushCtrl } from "../forcepush/forcepush.svelte.ts";
 import { resetHeadCtrl } from "../resethead/resethead.svelte.ts";
-import { sidebarCtrl } from "../sidebar/sidebar.svelte.ts";
+import { localRef, sidebarCtrl } from "../sidebar/sidebar.svelte.ts";
 import { exportPatchesCtrl } from "../exportpatches/exportpatches.svelte.ts";
 import { applyPatchCtrl } from "../applypatch/applypatch.svelte.ts";
 import { terminalCtrl } from "../terminal/terminal.svelte.ts";
@@ -58,9 +58,15 @@ import { commands } from "../../ipc/bindings";
 
 export const CMD_CAP = 50;
 const CMD_BUF = 250;
+// With no query the actions are a fixed menu that can by itself reach CMD_CAP
+// (plugin commands add to it), so recent commits get a floor of their own
+// instead of whatever room the menu leaves.
+export const RECENT_MIN = 10;
 const REF_DEFAULT = 12;
 
-type CmdItem = { type: "commit"; row: number; subject: string; sha: string; author: string; hay: string };
+// `oid` = a commit folded away in focus mode (no row of its own): picking it
+// goes through bridge.goToOid, which expands the fold and selects the commit.
+type CmdItem = { type: "commit"; row: number; subject: string; sha: string; author: string; hay: string; oid?: string };
 // `hidden` = a branch/remote that EXISTS but isn't currently loaded into the
 // graph (unchecked in the sidebar's branch-visibility). It has no row; picking it
 // makes it visible instead of jumping (see jump()).
@@ -441,6 +447,35 @@ function buildActions(withSwitcher: boolean): ActionItem[] {
     shortcut: formatSpec(ACCELERATORS["new-branch"]),
     run: () => sidebarCtrl.startNewBranch(),
   },
+  // Pinned branches + Focus (the sidebar's Pinned section). Labels follow the
+  // current state, so each reads as what picking it will do. Pin on a detached
+  // HEAD has no branch to name: it stays listed and says so rather than
+  // vanishing from search.
+  {
+    type: "action",
+    id: "pin-current-branch",
+    label: t(sidebarCtrl.head && sidebarCtrl.isPinned(localRef(sidebarCtrl.head)) ? "cmdk.unpin_current_branch" : "cmdk.pin_current_branch"),
+    hint: t("cmdk.pin_current_branch_h"),
+    run: () => {
+      const head = sidebarCtrl.head;
+      if (head) void sidebarCtrl.togglePin(localRef(head));
+      else bridge.tama.warn(t("cmdk.no_current_branch"));
+    },
+  },
+  {
+    type: "action",
+    id: "focus-pinned",
+    label: t(sidebarCtrl.focusPinned ? "cmdk.unfocus_pinned" : "cmdk.focus_pinned"),
+    hint: t(sidebarCtrl.focusPinned ? "cmdk.unfocus_pinned_h" : "cmdk.focus_pinned_h"),
+    run: () => void sidebarCtrl.setFocus(!sidebarCtrl.focusPinned),
+  },
+  {
+    type: "action",
+    id: "collapse-folds",
+    label: t("cmdk.collapse_folds"),
+    hint: t("cmdk.collapse_folds_h"),
+    run: () => sidebarCtrl.collapseFolds(),
+  },
   {
     type: "action",
     id: "refresh",
@@ -692,7 +727,10 @@ class CmdkState {
       let subject: string, sha: string, author: string;
       if (BACKEND) {
         const m = BACKEND.rows[r];
-        if (!m) continue;
+        // A fold row (focus mode) is a run of commits, not one: no sha, no
+        // subject, and its oid is its first member's — indexing it would make
+        // that member's hash "find" the fold row instead of the commit.
+        if (!m || m.fold) continue;
         subject = m.subject;
         sha = m.sha;
         author = (m.an && m.an.n) || "";
@@ -854,7 +892,12 @@ class CmdkState {
         if (matchToks(rf.name.toLowerCase(), toks)) res.push(rf);
       }
     }
-    if (res.length < CMD_CAP) {
+    // A sha inside a fold (focus mode) has no row, so nothing above matched
+    // it. The fold index still knows it: offer it, and let goToOid expand it.
+    const folded = toks.length === 1 ? this.foldedCommit(toks[0]) : null;
+    if (folded && res.length < CMD_CAP) res.push(folded);
+    const cap = toks.length ? CMD_CAP : Math.max(CMD_CAP, res.length + RECENT_MIN);
+    if (res.length < cap) {
       const buf: CmdItem[] = [];
       for (let i = 0; i < this.items.length; i++) {
         const it = this.items[i];
@@ -867,10 +910,26 @@ class CmdkState {
         }
       }
       if (toks.length) buf.sort((a, b) => this.cmdScore(a, toks) - this.cmdScore(b, toks));
-      for (let i = 0; i < buf.length && res.length < CMD_CAP; i++) res.push(buf[i]);
+      for (let i = 0; i < buf.length && res.length < cap; i++) res.push(buf[i]);
     }
     this.results = res;
     this.sel = 0;
+  }
+
+  private foldedCommit(q: string): CmdItem | null {
+    if (!/^[0-9a-f]{7,40}$/.test(q)) return null;
+    const idx = (bridge.BACKEND as any)?.foldIndex;
+    const oid: string | undefined = idx?.findMember(q);
+    if (!oid) return null;
+    return {
+      type: "commit",
+      row: idx.rowOfMember(oid),
+      subject: t("cmdk.folded_commit"),
+      sha: oid,
+      author: t("cmdk.folded_commit_h"),
+      hay: oid,
+      oid,
+    };
   }
 
   get hasData(): boolean {
@@ -903,6 +962,11 @@ class CmdkState {
         it.kind === "remote" ? "remote" : "local",
         it.name,
       );
+      return;
+    }
+    if (it.type === "commit" && it.oid) {
+      this.close();
+      bridge.goToOid(it.oid);
       return;
     }
     const row = it.row;

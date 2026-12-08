@@ -23,6 +23,7 @@ vi.mock("../../legacy/bridge", () => {
     cv: { focus: vi.fn() },
     CUR_REPO: "/repo",
     relTime: () => "2h ago",
+    goToOid: vi.fn(() => false),
   };
 });
 
@@ -108,6 +109,17 @@ describe("showAt", () => {
     expect(bridge.select).not.toHaveBeenCalled();
     expect(snapshotPreviewCtrl.inGraph).toBe(false);
     expect(snapshotPreviewCtrl.detail).not.toBeNull();
+  });
+
+  it("a snapshot commit folded away in focus mode goes through goToOid (expands the fold) and counts as in-graph", async () => {
+    (bridge.BACKEND as any).rows = [{ sha: "zzz" }, { sha: "", fold: { count: 3, members: [], oldest: 0, newest: 0 } }];
+    vi.mocked(bridge.goToOid).mockReturnValueOnce(true);
+    vi.mocked(commands.commitDetail).mockResolvedValueOnce(okd(detail()));
+    await snapshotPreviewCtrl.showAt(snap(), 10, 10);
+
+    expect(bridge.goToOid).toHaveBeenCalledWith("abc1234def5678");
+    expect(bridge.select).not.toHaveBeenCalled(); // the empty-sha fold row never matched
+    expect(snapshotPreviewCtrl.inGraph).toBe(true);
   });
 
   it("surfaces a commit_detail error and clears loading", async () => {

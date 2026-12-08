@@ -358,6 +358,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
         // the current selection.
         repo_registry::get_visible_branches,
         repo_registry::set_visible_branches,
+        repo_registry::get_pinned,
+        repo_registry::set_pinned,
+        repo_registry::set_focus_pinned,
         // Pluggable external diff/merge tools (backlog #12): app-level tool
         // settings (JSON under app_config_dir(), same shape as
         // repo_registry.rs) + delegate entirely to `git difftool`/

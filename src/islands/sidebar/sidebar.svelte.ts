@@ -94,6 +94,7 @@ import { rangeSummaryCtrl } from "../rangesummary/rangesummary.svelte.ts";
 import { IN_TAURI } from "../../ipc/env";
 import { ICON_BACKUP, ICON_WARNING } from "../../legacy/icons";
 import { copyToClipboard } from "../../legacy/clipboard.ts";
+import { clearExpanded, expandedFor } from "@/legacy/folds";
 import type { LocalBranch, SimpleRef, Snapshot, SubmoduleInfo } from "../../ipc/bindings";
 
 // A branch older than this (its own tip's last_commit_time) is hidden by
@@ -511,6 +512,31 @@ export function remoteHead(name: string): string | null {
   return slash === -1 ? null : name.slice(0, slash);
 }
 
+// Pins are stored as FULL ref names (`refs/heads/x`, `refs/remotes/origin/x`)
+// so a local `x` and a remote `origin/x` can never be confused; the ref lists
+// carry short names. These two map a row to the ref it would pin.
+export const localRef = (name: string) => `refs/heads/${name}`;
+export const remoteRef = (name: string) => `refs/remotes/${name}`;
+
+/** One row of the Pinned section. `gone` = the pin names a branch that no
+ *  longer exists (deleted, or a remote branch pruned by a fetch). */
+export type PinnedRow = { ref: string; name: string; section: "local" | "remote"; sha: string; gone: boolean };
+
+/**
+ * Resolve each pin against the current ref lists, in pin order. A pin whose
+ * branch is missing stays listed (greyed, with an Unpin button) rather than
+ * being dropped: a pruned remote branch can come back on the next fetch, and
+ * silently forgetting the pin would be worse than showing it's dangling.
+ */
+export function pinnedRows(pinned: string[], locals: LocalBranch[], remotes: SimpleRef[]): PinnedRow[] {
+  return pinned.map((ref) => {
+    const local = ref.startsWith("refs/heads/");
+    const name = ref.slice(local ? "refs/heads/".length : "refs/remotes/".length);
+    const hit = (local ? locals : remotes).find((r) => r.name === name);
+    return { ref, name, section: local ? "local" : "remote", sha: hit?.sha ?? "", gone: !hit };
+  });
+}
+
 /**
  * Every folder path in `items`, at every nesting level (`feature`,
  * `feature/win`, …) — what "collapse all" needs in order to fold the whole
@@ -558,6 +584,20 @@ class SidebarState {
   // Only ever curates LOCAL branches; visibleRemote stays untouched/null in
   // auto mode (remotes are read-only mirrors, not "my own" work to declutter).
   autoMode = $state(false);
+  // Pinned branches (full ref names, see localRef/remoteRef) and whether the
+  // graph is in focus mode — only pins + HEAD, linear runs folded. Persisted
+  // per repo by the backend (get_pinned/set_pinned/set_focus_pinned), which
+  // keeps them apart from visibleLocal/visibleRemote/autoMode above: focus
+  // never rewrites the eye toggles, so leaving it restores that graph as is.
+  pinned = $state<string[]>([]);
+  focusPinned = $state(false);
+  // How many commits sit in expanded folds (legacy/folds.ts's expandedFor),
+  // mirrored here because that set is a plain module Map the view can't
+  // subscribe to. It only changes around a graph reload (expandFold and
+  // collapseAllFolds both reload, and every reload ends in refresh() ->
+  // refreshPinned()), so re-reading it there keeps Collapse all's visibility
+  // current; collapseFolds/setFocus zero it at once for a snappy header.
+  expandedCount = $state(0);
   snapshots = $state<Snapshot[]>([]);
   filter = $state("");
   // EXPLICIT folder open/closed choices in the ref tree (see buildRefRows),
@@ -772,10 +812,10 @@ class SidebarState {
     }
     if (!repo) return;
     this.hasRepo = true;
-    // Three independent reads, fired concurrently rather than one awaiting
+    // Independent reads, fired concurrently rather than one awaiting
     // another — none needs another's result, and a slow/failing one
     // shouldn't hold up the rest.
-    await Promise.all([this.refreshRefs(repo), this.refreshSubmodules(repo), this.refreshVisibleBranches(repo)]);
+    await Promise.all([this.refreshRefs(repo), this.refreshSubmodules(repo), this.refreshVisibleBranches(repo), this.refreshPinned(repo)]);
     // Auto mode recomputes AFTER the barrier above, never inside it — it
     // needs refreshRefs's own fresh ahead/behind data (this.locals), which
     // refreshVisibleBranches (just loading the persisted `auto` flag) can't
@@ -820,6 +860,119 @@ class SidebarState {
     } catch (e) {
       console.error("get_visible_branches", e);
     }
+  }
+
+  // The repo `pinned`/`focusPinned` were last read for. Pins are per repo and
+  // togglePin writes `[...pinned, ref]`, so the old repo's list must never
+  // outlive a switch: cleared before the new read, and on a failed read.
+  private pinnedRepo: string | null = null;
+
+  async refreshPinned(repo: string): Promise<void> {
+    this.expandedCount = expandedFor(repo).length;
+    if (this.pinnedRepo !== repo) this.clearPinned();
+    this.pinnedRepo = repo;
+    try {
+      const r = await commands.getPinned(repo);
+      if (this.pinnedRepo !== repo) return; // switched away while reading
+      if (r.status !== "ok") {
+        console.error("get_pinned", r.error);
+        this.clearPinned();
+        return;
+      }
+      this.pinned = r.data.refs;
+      this.focusPinned = r.data.focus;
+    } catch (e) {
+      console.error("get_pinned", e);
+      if (this.pinnedRepo === repo) this.clearPinned();
+    }
+  }
+
+  private clearPinned(): void {
+    this.pinned = [];
+    this.focusPinned = false;
+  }
+
+  // ── pinned branches + focus (repo-scoped, persisted) ─────────────────────
+
+  isPinned(fullRef: string): boolean {
+    return this.pinned.includes(fullRef);
+  }
+
+  // Pin or unpin one branch by full ref name. In focus mode the pins ARE the
+  // graph's seeds, so the change adds or removes rows and needs a full reload;
+  // outside it nothing on the graph depends on them.
+  async togglePin(fullRef: string): Promise<void> {
+    const next = this.isPinned(fullRef) ? this.pinned.filter((r) => r !== fullRef) : [...this.pinned, fullRef];
+    if (!(await this.persistPinned(next))) return;
+    if (IN_TAURI && this.focusPinned) await bridge.reloadGraph(true, true);
+  }
+
+  // Store `next` as the pin list. Only a successful write updates `pinned`, so
+  // the section never shows a pin the backend didn't keep (it rejects any
+  // non-branch ref with err_repo.pin_not_a_branch).
+  private async persistPinned(next: string[]): Promise<boolean> {
+    const repo = bridge.CUR_REPO as unknown as string;
+    if (!IN_TAURI || !repo) {
+      this.pinned = next; // design mode: in memory only
+      return true;
+    }
+    try {
+      const res = await commands.setPinned(repo, next);
+      if (res.status !== "ok") {
+        bridge.tama.warn(be(res.error) || t("sidebar.couldnt_save_pins"));
+        return false;
+      }
+    } catch (e) {
+      bridge.tama.warn(t("sidebar.couldnt_save_pins"));
+      console.error("set_pinned", e);
+      return false;
+    }
+    this.pinned = next;
+    return true;
+  }
+
+  // Turn focus mode on or off: persist first (the reload's walk reads the new
+  // scope from the registry, and the stream tells the canvas which fold it
+  // used), then a FORCED full reload — focus changes which rows exist, which
+  // the refs-only fast path can't express. Never touches setVisibleBranches:
+  // the eye-toggle filter is still stored untouched, so leaving focus brings
+  // that graph straight back. Leaving also forgets this repo's expanded folds,
+  // so the next focus session starts folded.
+  async setFocus(on: boolean): Promise<void> {
+    if (on && this.pinned.length === 0) {
+      bridge.tama.warn(t("sidebar.focus_needs_pin"));
+      return;
+    }
+    const repo = bridge.CUR_REPO as unknown as string;
+    if (!IN_TAURI || !repo) {
+      this.focusPinned = on; // design mode: the synthetic graph has nothing to fold
+      return;
+    }
+    try {
+      const res = await commands.setFocusPinned(repo, on);
+      if (res.status !== "ok") {
+        bridge.tama.warn(be(res.error) || t("sidebar.couldnt_save_focus"));
+        return;
+      }
+    } catch (e) {
+      bridge.tama.warn(t("sidebar.couldnt_save_focus"));
+      console.error("set_focus_pinned", e);
+      return;
+    }
+    this.focusPinned = on;
+    if (!on) {
+      clearExpanded(repo);
+      this.expandedCount = 0;
+    }
+    await bridge.reloadGraph(true, true);
+  }
+
+  // Collapse all: re-fold every expanded run (the canvas clears the set and
+  // reloads). Only meaningful in focus mode — outside it there are no folds.
+  collapseFolds(): void {
+    if (!this.focusPinned) return;
+    bridge.collapseAllFolds();
+    this.expandedCount = 0;
   }
 
   // ── branch-visibility filter (repo-scoped, persisted) ───────────────────
@@ -1617,6 +1770,9 @@ class SidebarState {
     this.remoteMenu = null;
     this.pushMenu = null;
     this.hasRepo = false;
+    this.clearPinned();
+    this.pinnedRepo = null;
+    this.expandedCount = 0;
     // A held jump warning names a ref by name (see warnJumpFailed) — firing it
     // after the repo is closed would have Tama scolding about a branch of a
     // repo that is no longer open. Same "drop anything still pending" reasoning
@@ -2378,6 +2534,12 @@ class SidebarState {
             console.error("set_visible_branches", e);
           }
         }
+        // Same for a pin: it names the branch by ref, so without this the pin
+        // would dangle (shown as gone) and, in focus mode, the renamed branch
+        // would drop off the graph. Persisted before the reload below, which
+        // in focus mode re-walks from the pins.
+        const fromRef = localRef(from);
+        if (this.isPinned(fromRef)) await this.persistPinned(this.pinned.map((r) => (r === fromRef ? localRef(to) : r)));
         this.renameMenu = null;
         this.renameInput = "";
         await bridge.reloadGraph(true);
