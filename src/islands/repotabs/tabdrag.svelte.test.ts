@@ -128,6 +128,16 @@ it("drags along the bar, shows the gap marker, and reorders on release", async (
   expect(tabDrag.consumeClick()).toBe(false);
 });
 
+it("a drag that produced no trailing click does not swallow the next real click", async () => {
+  tabDrag.down(ev(140, 17), "/repo/a", el);
+  tabDrag.move(ev(345, 17));
+  escape!(); // cancelled; the pointer then comes up off the tab, so no click
+  await tabDrag.up(ev(345, 400));
+  tabDrag.down(ev(240, 17), "/repo/b", el); // a fresh press...
+  await tabDrag.up(ev(240, 17));
+  expect(tabDrag.consumeClick()).toBe(false); // ...whose click goes through
+});
+
 it("overshooting into the title bar still reorders", async () => {
   await drag("/repo/c", 340, [[330, -20], [100, -20]]);
   expect(paths()).toEqual(["/repo/c", "/repo/a", "/repo/b"]);

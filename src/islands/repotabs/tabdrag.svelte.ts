@@ -97,6 +97,10 @@ class TabDragState {
    */
   down(e: PointerEvent, path: string, el: HTMLElement): void {
     if (e.button !== 0 || this.path || this.dropping || repoTabsCtrl.switching) return;
+    // A drag's trailing click only follows when the pointer comes up on the
+    // tab; if it did not, the flag must not outlive the drag and swallow this
+    // new press's click instead.
+    this.swallowClick = false;
     if ((e.target as Element | null)?.closest?.(".rt-close")) return;
     this.press = { path, pointerId: e.pointerId, x0: e.clientX, y0: e.clientY, el };
     try {
