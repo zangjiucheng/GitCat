@@ -4232,7 +4232,10 @@ if(IN_TAURI){
     detailCtrl.expandDiff();
   }
   else {
-    const restored=repoTabsCtrl.restoreFromStorage();
+    // `?solo=1` (windows.rs window_url): a window spawned for ONE repo — a tab
+    // dragged out of another window, or "Open in New Window". It starts with
+    // just that tab and leaves the saved tab set alone (see repoTabsCtrl.solo).
+    const restored=repoTabsCtrl.restoreFromStorage({solo:Boolean(initialRepo)&&params.get("solo")==="1"});
     if(initialRepo){
       openRepo(initialRepo).then(ok=>{ if(!ok) bootEmpty(); });
     }
