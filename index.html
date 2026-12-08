@@ -463,6 +463,24 @@ button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
 .ref-item.current .ref-menu{opacity:.65}
 .ref-item .rname.nb{color:var(--accent);font-weight:600}
 .ref-item .rname.mut{color:var(--muted)}
+/* Pinned section (Sidebar.svelte). Its header carries two small pills beside
+   the count — Collapse all (only while focused with expanded folds) and the
+   Focus toggle — in the .auto-toggle look, since Focus is the same kind of
+   "narrow what the graph shows" switch as Auto. A pin whose branch is gone is
+   greyed and keeps its Unpin button visible, because that's all it can do. */
+.ref-group>summary .pin-btn{margin-left:4px;flex:none;border:1px solid var(--border);background:transparent;color:var(--muted);
+  font-size:10px;padding:1px 7px;border-radius:var(--r-pill);cursor:pointer}
+.ref-group>summary .pin-btn:hover:not(:disabled){background:var(--panel);color:var(--text);border-color:var(--muted)}
+.ref-group>summary .pin-btn.active{background:color-mix(in srgb,var(--accent) 16%,transparent);border-color:var(--accent);color:var(--accent);font-weight:600}
+.ref-group>summary .pin-btn:disabled{opacity:.45;cursor:default}
+.pinned-item .ico{flex:none;color:var(--muted)}
+.pinned-item.gone{cursor:default}
+.pinned-item.gone .rname{color:var(--muted);text-decoration:line-through}
+.pinned-item .unpin{margin-left:auto;opacity:0;border:none;background:transparent;color:var(--muted);cursor:pointer;line-height:1;padding:2px 4px;border-radius:4px;flex:none;display:flex;align-items:center}
+.pinned-item:hover .unpin,.pinned-item:focus-within .unpin,.pinned-item.gone .unpin{opacity:1}
+.pinned-item .unpin:hover{background:var(--elevated);color:var(--text)}
+.pinned-empty{cursor:default;font-size:11px}
+.pinned-empty:hover{background:none}
 /* Branch-visibility checkbox — sits before .rname in local/remote rows,
    toggling whether this branch feeds the commit graph's revwalk (see
    sidebarCtrl.toggleBranchVisible). Disabled+always-checked for the current

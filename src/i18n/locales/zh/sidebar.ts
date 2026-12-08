@@ -269,4 +269,18 @@ export default {
   pushing_tag: "正在推送标签 {name}…",
   pushed_tag: "已推送标签 {name}。",
   couldnt_push_tag: "无法推送标签 {name}。",
+  // 「已固定」区块 + 聚焦(只显示已固定的分支,连续的提交折叠成一行)。
+  pinned: "已固定",
+  pinned_empty: "右键点击分支并选择「固定」,即可把它放在这里。",
+  pin: "固定",
+  unpin: "取消固定",
+  unpin_named: "取消固定 {name}",
+  pinned_gone: "{name} 已不存在",
+  focus: "聚焦",
+  focus_tip: "只显示已固定的分支和 HEAD,每一串连续的提交折叠成一行",
+  focus_needs_pin: "请先固定一个分支 —— 聚焦只显示已固定的分支。",
+  collapse_folds: "全部折叠",
+  collapse_folds_tip: "把展开过的提交串重新折叠成一行",
+  couldnt_save_pins: "无法保存已固定的分支。",
+  couldnt_save_focus: "无法保存聚焦设置。",
 };

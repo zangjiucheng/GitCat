@@ -26,7 +26,7 @@ import { pushToCtrl } from "../pushto/pushto.svelte.ts";
 import { resolver } from "../resolver/resolver.svelte.ts";
 import { forcePushCtrl } from "../forcepush/forcepush.svelte.ts";
 import { resetHeadCtrl } from "../resethead/resethead.svelte.ts";
-import { sidebarCtrl } from "../sidebar/sidebar.svelte.ts";
+import { localRef, sidebarCtrl } from "../sidebar/sidebar.svelte.ts";
 import { exportPatchesCtrl } from "../exportpatches/exportpatches.svelte.ts";
 import { applyPatchCtrl } from "../applypatch/applypatch.svelte.ts";
 import { terminalCtrl } from "../terminal/terminal.svelte.ts";
@@ -433,6 +433,35 @@ function buildActions(withSwitcher: boolean): ActionItem[] {
     hint: t("cmdk.new_branch_h"),
     shortcut: formatSpec(ACCELERATORS["new-branch"]),
     run: () => sidebarCtrl.startNewBranch(),
+  },
+  // Pinned branches + Focus (the sidebar's Pinned section). Labels follow the
+  // current state, so each reads as what picking it will do. Pin on a detached
+  // HEAD has no branch to name: it stays listed and says so rather than
+  // vanishing from search.
+  {
+    type: "action",
+    id: "pin-current-branch",
+    label: t(sidebarCtrl.head && sidebarCtrl.isPinned(localRef(sidebarCtrl.head)) ? "cmdk.unpin_current_branch" : "cmdk.pin_current_branch"),
+    hint: t("cmdk.pin_current_branch_h"),
+    run: () => {
+      const head = sidebarCtrl.head;
+      if (head) void sidebarCtrl.togglePin(localRef(head));
+      else bridge.tama.warn(t("cmdk.no_current_branch"));
+    },
+  },
+  {
+    type: "action",
+    id: "focus-pinned",
+    label: t(sidebarCtrl.focusPinned ? "cmdk.unfocus_pinned" : "cmdk.focus_pinned"),
+    hint: t(sidebarCtrl.focusPinned ? "cmdk.unfocus_pinned_h" : "cmdk.focus_pinned_h"),
+    run: () => void sidebarCtrl.setFocus(!sidebarCtrl.focusPinned),
+  },
+  {
+    type: "action",
+    id: "collapse-folds",
+    label: t("cmdk.collapse_folds"),
+    hint: t("cmdk.collapse_folds_h"),
+    run: () => sidebarCtrl.collapseFolds(),
   },
   {
     type: "action",

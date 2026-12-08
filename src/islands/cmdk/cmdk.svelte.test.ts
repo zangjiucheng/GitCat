@@ -29,6 +29,11 @@ vi.mock("../../legacy/bridge", () => ({
   msgOf: (r: number) => "demo message " + r,
   AUTHORS: [{ n: "Demo Author", e: "demo@gitcat.dev" }],
   TAMA_IMG: { curious: "curious.png", confident: "confident.png" },
+  tama: { set: vi.fn(), say: vi.fn(), warn: vi.fn(), event: vi.fn() },
+  updateBranchPill: vi.fn(),
+  reloadGraph: vi.fn(async () => {}),
+  setFocusPinned: vi.fn(),
+  collapseAllFolds: vi.fn(),
 }));
 
 import * as bridge from "../../legacy/bridge";
@@ -69,6 +74,8 @@ function resetCmdk() {
   sidebarCtrl.locals = [];
   sidebarCtrl.remotes = [];
   sidebarCtrl.head = null;
+  sidebarCtrl.pinned = [];
+  sidebarCtrl.focusPinned = false;
   vi.clearAllMocks();
 }
 
@@ -110,7 +117,7 @@ describe("filter", () => {
     setBackendGraph([{ sha: "aaa1111", subject: "Add feature", an: { n: "Dev" }, refs: [] }]);
     cmdkCtrl.show();
     const kinds = cmdkCtrl.results.map((r: any) => r.type);
-    expect(kinds.filter((t) => t === "action").length).toBe(46);
+    expect(kinds.filter((t) => t === "action").length).toBe(49);
     expect(kinds.filter((t) => t === "commit").length).toBe(1);
   });
 
@@ -193,6 +200,57 @@ describe("filter", () => {
     cmdkCtrl.filter("users/me/code");
     expect(cmdkCtrl.results.some((r: any) => r.id === "switcher:/Users/me/Code/GitCat")).toBe(true);
     repoTabsCtrl.tabs = [];
+  });
+
+  it("lists the pinned-branch actions for 'pin', 'focus' and 'fold'", () => {
+    setBackendGraph([]);
+    sidebarCtrl.head = "main";
+    cmdkCtrl.show();
+    const ids = (q: string) => (cmdkCtrl.filter(q), cmdkCtrl.results.map((r: any) => r.id));
+    expect(ids("pin")).toContain("pin-current-branch");
+    expect(ids("focus")).toContain("focus-pinned");
+    expect(ids("fold")).toContain("collapse-folds");
+  });
+
+  it("pin-current-branch pins HEAD's branch by its full ref name", async () => {
+    setBackendGraph([]);
+    sidebarCtrl.head = "main";
+    cmdkCtrl.show();
+    const pin = cmdkCtrl.results.find((r: any) => r.id === "pin-current-branch") as any;
+    expect(pin.label).toBe("Pin Current Branch");
+    await pin.run();
+    expect(sidebarCtrl.pinned).toEqual(["refs/heads/main"]);
+    cmdkCtrl.filter("pin");
+    expect((cmdkCtrl.results.find((r: any) => r.id === "pin-current-branch") as any).label).toBe("Unpin Current Branch");
+  });
+
+  it("pin-current-branch on a detached HEAD warns and pins nothing", async () => {
+    setBackendGraph([]);
+    sidebarCtrl.head = null;
+    cmdkCtrl.show();
+    await (cmdkCtrl.results.find((r: any) => r.id === "pin-current-branch") as any).run();
+    expect(sidebarCtrl.pinned).toEqual([]);
+    expect(bridge.tama.warn).toHaveBeenCalled();
+  });
+
+  it("focus-pinned toggles focus, and its label says which way", async () => {
+    setBackendGraph([]);
+    sidebarCtrl.pinned = ["refs/heads/main"];
+    cmdkCtrl.show();
+    const focus = () => cmdkCtrl.results.find((r: any) => r.id === "focus-pinned") as any;
+    expect(focus().label).toBe("Focus on Pinned Branches");
+    await focus().run();
+    expect(sidebarCtrl.focusPinned).toBe(true);
+    cmdkCtrl.filter("focus");
+    expect(focus().label).toBe("Stop Focusing on Pinned Branches");
+  });
+
+  it("collapse-folds re-folds every expanded run while focused", () => {
+    setBackendGraph([]);
+    sidebarCtrl.focusPinned = true;
+    cmdkCtrl.show();
+    (cmdkCtrl.results.find((r: any) => r.id === "collapse-folds") as any).run();
+    expect(bridge.collapseAllFolds).toHaveBeenCalledTimes(1);
   });
 
   it("matches an action by label", () => {
@@ -428,7 +486,8 @@ describe("jump", () => {
   it("the Toggle Focus Mode action calls bridge.toggleFocusMode()", () => {
     setBackendGraph([]);
     cmdkCtrl.show();
-    cmdkCtrl.filter("focus");
+    // "focus" alone also finds Focus on Pinned Branches.
+    cmdkCtrl.filter("focus mode");
     expect(cmdkCtrl.results.length).toBe(1);
     cmdkCtrl.jump(cmdkCtrl.results[0]);
     expect(bridge.toggleFocusMode).toHaveBeenCalled();

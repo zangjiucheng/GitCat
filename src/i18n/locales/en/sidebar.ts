@@ -328,4 +328,18 @@ export default {
   pushing_tag: "Pushing tag {name}…",
   pushed_tag: "Pushed tag {name}.",
   couldnt_push_tag: "Couldn't push tag {name}.",
+  // Pinned section + Focus (pinned branches only, straight runs folded).
+  pinned: "Pinned",
+  pinned_empty: "Right-click a branch and choose Pin to keep it here.",
+  pin: "Pin",
+  unpin: "Unpin",
+  unpin_named: "Unpin {name}",
+  pinned_gone: "{name} no longer exists",
+  focus: "Focus",
+  focus_tip: "Show only the pinned branches and HEAD, with each straight run of commits folded into one row",
+  focus_needs_pin: "Pin a branch first — Focus shows only pinned branches.",
+  collapse_folds: "Collapse all",
+  collapse_folds_tip: "Fold every expanded run of commits back into one row",
+  couldnt_save_pins: "Couldn't save the pinned branches.",
+  couldnt_save_focus: "Couldn't save the Focus setting.",
 };

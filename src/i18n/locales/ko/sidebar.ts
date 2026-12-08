@@ -267,4 +267,18 @@ export default {
   pushing_tag: "태그 {name} 푸시하는 중…",
   pushed_tag: "태그 {name}을(를) 푸시했어요.",
   couldnt_push_tag: "태그 {name}을(를) 푸시하지 못했어요.",
+  // 고정됨 섹션 + 집중 (고정한 브랜치만, 이어진 커밋은 한 줄로 접기).
+  pinned: "고정됨",
+  pinned_empty: "브랜치를 오른쪽 클릭하고 고정을 고르면 여기에 표시돼요.",
+  pin: "고정",
+  unpin: "고정 해제",
+  unpin_named: "{name} 고정 해제",
+  pinned_gone: "{name} 브랜치가 더 이상 없어요",
+  focus: "집중",
+  focus_tip: "고정한 브랜치와 HEAD만 보여 주고, 일직선으로 이어진 커밋은 한 줄로 접어요",
+  focus_needs_pin: "먼저 브랜치를 고정해 주세요 — 집중은 고정한 브랜치만 보여 줘요.",
+  collapse_folds: "모두 접기",
+  collapse_folds_tip: "펼친 커밋 묶음을 모두 다시 한 줄로 접어요",
+  couldnt_save_pins: "고정한 브랜치를 저장하지 못했어요.",
+  couldnt_save_focus: "집중 설정을 저장하지 못했어요.",
 };

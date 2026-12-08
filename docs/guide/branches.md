@@ -1,5 +1,5 @@
 ---
-description: Working with branches and tags in GitCat — create, checkout, rename, delete, check out a remote branch, control which branches show on the graph, and manage tags.
+description: Working with branches and tags in GitCat — create, checkout, rename, delete, check out a remote branch, control which branches show on the graph, pin branches and focus the graph on them, and manage tags.
 ---
 
 # Branches & tags
@@ -20,3 +20,16 @@ The full walkthrough is on its way. Here's the outline of what it covers; the [F
 - **Branch visibility** — hide/show individual branches, "Hide all branches", and the **Auto** mode that keeps just the current branch plus anything with unpushed/unmerged work.
 - **Tags** — create, delete, and push tags from the sidebar.
 - How switching branches interacts with uncommitted changes (the dirty-tree chooser — see [Undo & the Safety Manager](/guide/undo-safety)).
+
+## Pinned branches and Focus
+
+On a busy repository the graph can hold dozens of branches when you only care about two or three. **Pin** those, then turn on **Focus** to see just them.
+
+- **Pinning a branch** — right-click a local or remote branch, in the sidebar or on its label in the graph, and choose **Pin**. It joins the **Pinned** section at the top of the sidebar. **Unpin** is in the same menu, and every pinned row has its own unpin button on hover. Pins are saved per repository, and renaming a pinned branch keeps it pinned.
+- **Pinned rows work like any other** — click one to jump to its tip, double-click to check it out, right-click for its menu.
+- **A pin that outlives its branch** — if a pinned branch is deleted, or a remote branch is pruned by a fetch, its row stays in the list, greyed out, so you can see what happened. Unpin it when you no longer need it.
+- **Focus** — the toggle in the Pinned header narrows the graph to your pinned branches plus `HEAD`. Each straight run of commits with no branch or tag on it folds into one row that shows how many commits it holds and their date range. Click a folded row (or press `Enter` on it) to expand it in place. The toggle is greyed out until you've pinned something.
+- **Collapse all** — once you've expanded some runs, a **Collapse all** button appears next to Focus and folds them all back up.
+- **Turning Focus off** brings back the graph you had before, with your branch-visibility choices (the checkboxes and **Auto**) untouched — Focus never changes them.
+
+The [command palette](/guide/commit-graph#moving-around) (`⌘K`) has **Pin Current Branch**, **Focus on Pinned Branches** and **Collapse All Folds** too. Searching a commit's hash in `⌘K` still finds it when it's folded away — picking it expands its run and selects it.

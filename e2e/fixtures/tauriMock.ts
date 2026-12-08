@@ -427,6 +427,10 @@ function makeInvokeHandler(repo: TempRepo, calls: RecordedCall[], sync: PendingS
   // test just performed. Empty until then, when list_plugins falls back to the
   // canned fixture below — a test that only audits does not have to install.
   const installedPlugins: Record<string, unknown>[] = [];
+  // The repo's PinnedState, so a pin or a Focus toggle survives the sidebar's
+  // next refresh exactly like the backend's registry row would. The graph the
+  // mock streams ignores it (see graphBatch: no folding here).
+  const pinned = { refs: [] as string[], focus: false };
   // A blank, always-successful WorkdirResult — every staging mutation below
   // returns a copy of this (with its own `message`), since none of them
   // replay the mutation against the fixture repo (see RecordedCall's doc
@@ -556,7 +560,15 @@ function makeInvokeHandler(repo: TempRepo, calls: RecordedCall[], sync: PendingS
       case "get_visible_branches":
         return { local: null, remote: null, auto: false }; // no filter — show every branch
       case "get_pinned":
-        return { refs: [], focus: false }; // nothing pinned, focus off (openRepo reads it)
+        return { refs: [...pinned.refs], focus: pinned.focus }; // starts empty, focus off (openRepo reads it)
+      case "set_pinned":
+        calls.push({ cmd, args });
+        pinned.refs = [...(args.refs as string[])];
+        return null;
+      case "set_focus_pinned":
+        calls.push({ cmd, args });
+        pinned.focus = !!args.on;
+        return null;
       case "submodule_superproject_chain":
         return []; // not a submodule, so no ancestors
       case "bisect_status":

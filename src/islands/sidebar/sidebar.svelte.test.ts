@@ -14,6 +14,8 @@ vi.mock("../../legacy/bridge", () => ({
   // outright whenever a real repo is loaded) — default false so every test that
   // isn't about it keeps falling through to the message-selection ladder.
   goToRefLabel: vi.fn(() => false),
+  setFocusPinned: vi.fn(),
+  collapseAllFolds: vi.fn(),
   get graphStreamComplete() {
     return mockStreamComplete;
   },
@@ -66,6 +68,9 @@ vi.mock("../../ipc/bindings", () => ({
     getVisibleBranches: vi.fn(),
     setVisibleBranches: vi.fn(),
     branchMergeStatus: vi.fn(),
+    getPinned: vi.fn(),
+    setPinned: vi.fn(),
+    setFocusPinned: vi.fn(),
   },
 }));
 
@@ -88,7 +93,9 @@ import { commands } from "../../ipc/bindings";
 import { t } from "@/i18n/i18n.svelte.ts";
 import { resolver } from "../resolver/resolver.svelte.ts";
 import { rangeSummaryCtrl } from "../rangesummary/rangesummary.svelte.ts";
+import { addExpanded, clearExpanded, expandedFor } from "@/legacy/folds";
 import {
+  pinnedRows,
   sidebarCtrl,
   submoduleAction,
   submoduleNeedsForceConfirm,
@@ -139,6 +146,10 @@ function resetAll() {
   sidebarCtrl.newSubmoduleUrl = "";
   sidebarCtrl.newSubmodulePath = "";
   sidebarCtrl.newSubmoduleBranch = "";
+  sidebarCtrl.pinned = [];
+  sidebarCtrl.focusPinned = false;
+  sidebarCtrl.expandedCount = 0;
+  clearExpanded("/repo");
   mockInTauri = false;
   mockStreamComplete = true;
   mockGraphIncomplete = false;
@@ -159,6 +170,10 @@ function resetAll() {
   // skips the graph reload when it failed, so without a default every test that
   // changes visibility would take the failure path instead.
   vi.mocked(commands.setVisibleBranches).mockResolvedValue(ok(null));
+  // Default: nothing pinned, focus off, and every pin/focus write succeeds.
+  vi.mocked(commands.getPinned).mockResolvedValue(ok({ refs: [], focus: false }));
+  vi.mocked(commands.setPinned).mockResolvedValue(ok(null));
+  vi.mocked(commands.setFocusPinned).mockResolvedValue(ok(null));
 }
 
 beforeEach(() => {
@@ -2942,5 +2957,149 @@ describe("jumpToRef (click a sidebar ref -> select its tip commit)", () => {
     sidebarCtrl.jumpToRef("local", "main", "a".repeat(40));
     expect(bridge.goToOid).toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("pinned branches + focus", () => {
+  it("refresh loads the pinned refs, the focus flag and the expanded-fold count", async () => {
+    mockInTauri = true;
+    vi.mocked(commands.listRefs).mockResolvedValueOnce(ok({ head: "main", locals: [], remotes: [], tags: [] }));
+    vi.mocked(commands.getPinned).mockResolvedValueOnce(ok({ refs: ["refs/heads/main"], focus: true }));
+    addExpanded("/repo", ["a1", "a2"]);
+    await sidebarCtrl.refresh("/repo");
+    expect(commands.getPinned).toHaveBeenCalledWith("/repo");
+    expect(sidebarCtrl.pinned).toEqual(["refs/heads/main"]);
+    expect(sidebarCtrl.focusPinned).toBe(true);
+    expect(sidebarCtrl.expandedCount).toBe(2);
+  });
+
+  it("togglePin adds then removes a ref, persisting full ref names via setPinned", async () => {
+    mockInTauri = true;
+    await sidebarCtrl.togglePin("refs/heads/feature");
+    expect(sidebarCtrl.pinned).toEqual(["refs/heads/feature"]);
+    expect(commands.setPinned).toHaveBeenLastCalledWith("/repo", ["refs/heads/feature"]);
+    expect(sidebarCtrl.isPinned("refs/heads/feature")).toBe(true);
+
+    await sidebarCtrl.togglePin("refs/remotes/origin/main");
+    expect(commands.setPinned).toHaveBeenLastCalledWith("/repo", ["refs/heads/feature", "refs/remotes/origin/main"]);
+
+    await sidebarCtrl.togglePin("refs/heads/feature");
+    expect(sidebarCtrl.pinned).toEqual(["refs/remotes/origin/main"]);
+    expect(commands.setPinned).toHaveBeenLastCalledWith("/repo", ["refs/remotes/origin/main"]);
+    expect(sidebarCtrl.isPinned("refs/heads/feature")).toBe(false);
+  });
+
+  it("togglePin outside focus leaves the graph alone; inside focus it reloads in full", async () => {
+    mockInTauri = true;
+    await sidebarCtrl.togglePin("refs/heads/feature");
+    expect(bridge.reloadGraph).not.toHaveBeenCalled();
+
+    sidebarCtrl.focusPinned = true;
+    await sidebarCtrl.togglePin("refs/heads/other");
+    expect(bridge.reloadGraph).toHaveBeenCalledWith(true, true);
+  });
+
+  it("a rejected setPinned keeps the old pins and warns with the backend's message", async () => {
+    mockInTauri = true;
+    sidebarCtrl.pinned = ["refs/heads/main"];
+    vi.mocked(commands.setPinned).mockResolvedValueOnce(err("i18n:err_repo.pin_not_a_branch\u001fref\u001frefs/tags/v1"));
+    await sidebarCtrl.togglePin("refs/tags/v1");
+    expect(sidebarCtrl.pinned).toEqual(["refs/heads/main"]);
+    expect(bridge.tama.warn).toHaveBeenCalledWith("Only branches can be pinned: refs/tags/v1");
+    expect(bridge.reloadGraph).not.toHaveBeenCalled();
+  });
+
+  it("setFocus(true) persists, syncs the canvas flag, then reloads in full — never touching branch visibility", async () => {
+    mockInTauri = true;
+    sidebarCtrl.pinned = ["refs/heads/main"];
+    const order: string[] = [];
+    vi.mocked(commands.setFocusPinned).mockImplementationOnce(async () => (order.push("persist"), ok(null)));
+    vi.mocked(bridge.setFocusPinned).mockImplementationOnce(() => void order.push("bridge"));
+    vi.mocked(bridge.reloadGraph).mockImplementationOnce(async () => void order.push("reload"));
+    await sidebarCtrl.setFocus(true);
+    expect(commands.setFocusPinned).toHaveBeenCalledWith("/repo", true);
+    expect(bridge.setFocusPinned).toHaveBeenCalledWith(true);
+    expect(bridge.reloadGraph).toHaveBeenCalledWith(true, true);
+    expect(order).toEqual(["persist", "bridge", "reload"]);
+    expect(sidebarCtrl.focusPinned).toBe(true);
+    expect(commands.setVisibleBranches).not.toHaveBeenCalled();
+  });
+
+  it("leaving focus clears this repo's expanded folds", async () => {
+    mockInTauri = true;
+    sidebarCtrl.pinned = ["refs/heads/main"];
+    sidebarCtrl.focusPinned = true;
+    addExpanded("/repo", ["a1"]);
+    await sidebarCtrl.setFocus(false);
+    expect(commands.setFocusPinned).toHaveBeenCalledWith("/repo", false);
+    expect(bridge.setFocusPinned).toHaveBeenCalledWith(false);
+    expect(expandedFor("/repo")).toEqual([]);
+    expect(sidebarCtrl.expandedCount).toBe(0);
+    expect(bridge.reloadGraph).toHaveBeenCalledWith(true, true);
+    expect(commands.setVisibleBranches).not.toHaveBeenCalled();
+  });
+
+  it("setFocus(true) with nothing pinned warns and changes nothing", async () => {
+    mockInTauri = true;
+    await sidebarCtrl.setFocus(true);
+    expect(commands.setFocusPinned).not.toHaveBeenCalled();
+    expect(bridge.reloadGraph).not.toHaveBeenCalled();
+    expect(sidebarCtrl.focusPinned).toBe(false);
+    expect(bridge.tama.warn).toHaveBeenCalled();
+  });
+
+  it("a failed focus write leaves the graph and the flag as they were", async () => {
+    mockInTauri = true;
+    sidebarCtrl.pinned = ["refs/heads/main"];
+    vi.mocked(commands.setFocusPinned).mockResolvedValueOnce(err("disk full"));
+    await sidebarCtrl.setFocus(true);
+    expect(sidebarCtrl.focusPinned).toBe(false);
+    expect(bridge.setFocusPinned).not.toHaveBeenCalled();
+    expect(bridge.reloadGraph).not.toHaveBeenCalled();
+    expect(bridge.tama.warn).toHaveBeenCalled();
+  });
+
+  it("collapseFolds re-folds through the canvas and hides Collapse all at once", () => {
+    sidebarCtrl.focusPinned = true;
+    sidebarCtrl.expandedCount = 3;
+    sidebarCtrl.collapseFolds();
+    expect(bridge.collapseAllFolds).toHaveBeenCalledTimes(1);
+    expect(sidebarCtrl.expandedCount).toBe(0);
+  });
+
+  it("a successful rename moves the pin to the new name and persists it before the reload", async () => {
+    mockInTauri = true;
+    sidebarCtrl.pinned = ["refs/heads/old-name", "refs/remotes/origin/x"];
+    const order: string[] = [];
+    vi.mocked(commands.setPinned).mockImplementationOnce(async () => (order.push("persist"), ok(null)));
+    vi.mocked(bridge.reloadGraph).mockImplementationOnce(async () => void order.push("reload"));
+    vi.mocked(commands.renameBranch).mockResolvedValueOnce({ ok: true, message: "renamed", backupRef: null, conflictingFiles: [], cancelled: false });
+    sidebarCtrl.openRenameMenu("old-name", 0, 0);
+    sidebarCtrl.renameInput = "new-name";
+    await sidebarCtrl.confirmRenameMenu();
+    expect(sidebarCtrl.pinned).toEqual(["refs/heads/new-name", "refs/remotes/origin/x"]);
+    expect(commands.setPinned).toHaveBeenCalledWith("/repo", ["refs/heads/new-name", "refs/remotes/origin/x"]);
+    expect(order).toEqual(["persist", "reload"]);
+  });
+
+  it("a rename of an unpinned branch writes no pins", async () => {
+    mockInTauri = true;
+    sidebarCtrl.pinned = ["refs/heads/main"];
+    vi.mocked(commands.renameBranch).mockResolvedValueOnce({ ok: true, message: "renamed", backupRef: null, conflictingFiles: [], cancelled: false });
+    sidebarCtrl.openRenameMenu("old-name", 0, 0);
+    sidebarCtrl.renameInput = "new-name";
+    await sidebarCtrl.confirmRenameMenu();
+    expect(commands.setPinned).not.toHaveBeenCalled();
+    expect(sidebarCtrl.pinned).toEqual(["refs/heads/main"]);
+  });
+
+  it("pinnedRows resolves each pin against the ref lists and reports a missing one as gone", () => {
+    const locals = [{ name: "main", sha: "aaa", ahead: 0, behind: 0, upstream: null, lastCommitTime: NOW }];
+    const remotes = [{ name: "origin/feat", sha: "bbb" }];
+    expect(pinnedRows(["refs/heads/main", "refs/remotes/origin/feat", "refs/heads/deleted"], locals, remotes)).toEqual([
+      { ref: "refs/heads/main", name: "main", section: "local", sha: "aaa", gone: false },
+      { ref: "refs/remotes/origin/feat", name: "origin/feat", section: "remote", sha: "bbb", gone: false },
+      { ref: "refs/heads/deleted", name: "deleted", section: "local", sha: "", gone: true },
+    ]);
   });
 });
