@@ -3,10 +3,12 @@ import {
   FoldIndex,
   addExpanded,
   clearExpanded,
+  expandReselect,
   expandedFor,
   foldRange,
   jumpPlan,
   mustFullReload,
+  resolveReselect,
   type FoldInfo,
 } from "./folds.ts";
 
@@ -126,5 +128,102 @@ describe("foldRange", () => {
     const info: FoldInfo = { count: 3, members: ["a", "b", "c"], oldest: Date.UTC(2026, 2, 3, 12) / 1000, newest: Date.UTC(2026, 2, 20, 12) / 1000 };
     expect(foldRange(info, "en")).toEqual({ from: "Mar 3, 2026", to: "Mar 20, 2026" });
     expect(foldRange(info, "zh").from).toContain("2026");
+  });
+});
+
+describe("expandReselect", () => {
+  // Expanding fold row 4 (its run's newest member is "m1"), stream seq 7.
+  const r = 4, first = "m1", after = 7;
+  const none = { row: -1, oid: null, isFold: false };
+
+  it("a goToOid jump already owns the reselect", () => {
+    const jump = { oid: "m2", after: 6 };
+    expect(expandReselect(jump, { row: r, oid: "m1", isFold: true }, r, first, after)).toBe(jump);
+  });
+
+  it("expanding the selected fold selects the run's newest commit, without scrolling", () => {
+    expect(expandReselect(null, { row: r, oid: "m1", isFold: true }, r, first, after)).toEqual({ oid: "m1", after, center: false });
+  });
+
+  it("a reselect left by a reload still streaming does not win over the fold being expanded", () => {
+    // F4: the in-flight reload's {sha} used to block this, so the expanded graph
+    // re-selected and centred the OLD commit, scrolling away from the run.
+    expect(expandReselect({ sha: "abc1234" }, { row: r, oid: "m1", isFold: true }, r, first, after)).toEqual({
+      oid: "m1",
+      after,
+      center: false,
+    });
+    expect(expandReselect({ sha: "abc1234" }, { row: 2, oid: "c2", isFold: false }, r, first, after)).toEqual({
+      oid: "c2",
+      after,
+      center: false,
+    });
+  });
+
+  it("keeps another selected commit by oid, without scrolling", () => {
+    expect(expandReselect(null, { row: 2, oid: "c2", isFold: false }, r, first, after)).toEqual({ oid: "c2", after, center: false });
+  });
+
+  it("keeps another selected fold as a fold", () => {
+    expect(expandReselect(null, { row: 9, oid: "f1", isFold: true }, r, first, after)).toEqual({
+      oid: "f1",
+      after,
+      center: false,
+      fold: true,
+    });
+  });
+
+  it("with nothing selected, a pending reload reselect stays but no longer scrolls", () => {
+    expect(expandReselect({ sha: "abc1234" }, none, r, first, after)).toEqual({ sha: "abc1234", center: false });
+    expect(expandReselect({ workdir: true }, { ...none, row: -2 }, r, first, after)).toEqual({ workdir: true, center: false });
+    expect(expandReselect(null, none, r, first, after)).toBeNull();
+  });
+});
+
+describe("resolveReselect", () => {
+  // Rows: 0 = tip, 1 = fold [m1, m2, m3] (row oid m1), 2 = root.
+  const f = fold(["m1", "m2", "m3"]);
+  const oids = ["tip", "m1", "root"];
+  const rows = [{ sha: "tip0000" }, { sha: "", fold: f }, { sha: "root000" }];
+  const idx = new FoldIndex();
+  idx.add(1, f);
+
+  it("an {oid} target lands on that commit's own row, centred unless told not to", () => {
+    expect(resolveReselect({ oid: "root", after: 1 }, oids, rows, idx)).toEqual({ kind: "row", row: 2, center: true });
+    expect(resolveReselect({ oid: "root", after: 1, center: false }, oids, rows, idx)).toEqual({ kind: "row", row: 2, center: false });
+  });
+
+  it("an {oid} commit target never lands on a fold row that happens to share its oid", () => {
+    expect(resolveReselect({ oid: "m1", after: 1 }, oids, rows, idx)).toEqual({ kind: "none" });
+  });
+
+  it("a {fold} target re-selects the fold that holds that oid (F5)", () => {
+    expect(resolveReselect({ oid: "m1", after: 1, fold: true }, oids, rows, idx)).toEqual({ kind: "row", row: 1, center: true });
+  });
+
+  it("a {fold} target follows its run when a new commit made the old tip the fold's first member", () => {
+    // The fold was [m1, m2, m3] (row oid m1); now it is [old, m1, m2, m3].
+    const g = fold(["old", "m1", "m2", "m3"]);
+    const i2 = new FoldIndex();
+    i2.add(1, g);
+    expect(resolveReselect({ oid: "m1", after: 1, fold: true }, ["new", "old", "root"], [{ sha: "new0000" }, { sha: "", fold: g }, { sha: "root000" }], i2)).toEqual({
+      kind: "row",
+      row: 1,
+      center: true,
+    });
+  });
+
+  it("a {fold} target whose commits are no longer folded can't be restored", () => {
+    expect(resolveReselect({ oid: "zz", after: 1, fold: true }, oids, rows, idx)).toEqual({ kind: "none" });
+  });
+
+  it("a {sha} target finds its row; center:false is honoured", () => {
+    expect(resolveReselect({ sha: "root000" }, oids, rows, idx)).toEqual({ kind: "row", row: 2, center: true });
+    expect(resolveReselect({ sha: "root000", center: false }, oids, rows, idx)).toEqual({ kind: "row", row: 2, center: false });
+    expect(resolveReselect({ sha: "gone000" }, oids, rows, idx)).toEqual({ kind: "none" });
+  });
+
+  it("{workdir} re-opens the working-tree row", () => {
+    expect(resolveReselect({ workdir: true }, oids, rows, idx)).toEqual({ kind: "workdir" });
   });
 });

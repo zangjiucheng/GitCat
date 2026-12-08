@@ -102,3 +102,59 @@ export function foldRange(info: FoldInfo, loc: string): { from: string; to: stri
   if (!f) dateFmts.set(loc, (f = new Intl.DateTimeFormat(loc, { year: "numeric", month: "short", day: "numeric" })));
   return { from: f.format(info.oldest * 1000), to: f.format(info.newest * 1000) };
 }
+
+// ── Re-selecting after a full reload ────────────────────────────────────────
+// main.ts's pendingReselect, applied when a reload's stream is done:
+// - {oid, after, center?, fold?}: a full-oid target, honoured only by a stream
+//   whose generation is > `after`. Without `fold` it is a commit and lands only
+//   on that commit's own row; with `fold` it is a fold row, found through the
+//   fold index by any member (a fold's row oid moves when a new commit turns the
+//   old tip into its first member).
+// - {sha, center?}: reloadGraph's preserved commit selection (7-char sha).
+// - {workdir}: the pinned working-tree row.
+// center:false re-selects without scrolling (expandFold's viewport anchor wins).
+export type Reselect =
+  | { oid: string; after: number; center?: boolean; fold?: boolean }
+  | { sha: string; center?: boolean }
+  | { workdir: true; center?: boolean };
+
+export type ReselectTarget = { kind: "row"; row: number; center: boolean } | { kind: "workdir" } | { kind: "none" };
+
+export function resolveReselect(
+  p: Reselect,
+  oids: readonly string[],
+  rows: readonly { sha: string; fold?: FoldInfo | null }[],
+  index: FoldIndex,
+): ReselectTarget {
+  if ("workdir" in p) return { kind: "workdir" };
+  const center = p.center !== false;
+  if ("sha" in p) {
+    const row = rows.findIndex((r) => r.sha === p.sha);
+    return row >= 0 ? { kind: "row", row, center } : { kind: "none" };
+  }
+  if (p.fold) {
+    const row = index.rowOfMember(p.oid);
+    return row !== undefined ? { kind: "row", row, center } : { kind: "none" };
+  }
+  const row = oids.indexOf(p.oid);
+  return row >= 0 && !rows[row].fold ? { kind: "row", row, center } : { kind: "none" };
+}
+
+// expandFold's reselect for expanding fold row `r` (its run's newest member
+// `first`) from a stream newer than `after`. `sel` is the current selection.
+// Only an {oid} target (a goToOid jump into this fold) outranks it: a {sha} or
+// {workdir} left by a reload that is still streaming is a stale selection, and
+// honouring it re-centred the old commit, scrolling away from the run. With
+// nothing selected that stale one is kept, minus its scroll.
+export function expandReselect(
+  pending: Reselect | null,
+  sel: { row: number; oid: string | null; isFold: boolean },
+  r: number,
+  first: string,
+  after: number,
+): Reselect | null {
+  if (pending && "oid" in pending) return pending;
+  if (sel.row === r) return { oid: first, after, center: false };
+  if (sel.row >= 0 && sel.oid) return sel.isFold ? { oid: sel.oid, after, center: false, fold: true } : { oid: sel.oid, after, center: false };
+  return pending ? { ...pending, center: false } : null;
+}

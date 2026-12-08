@@ -16,7 +16,7 @@ import { BranchTrace } from "./branchtrace.ts";
 import { displayChips } from "./reforder.ts";
 import { shouldOfferStashUndo } from "./undoflow.ts";
 import { LruCache } from "./graphcache.ts";
-import { FoldIndex, expandedFor, addExpanded, clearExpanded, mustFullReload, jumpPlan, foldRange } from "./folds.ts";
+import { FoldIndex, expandedFor, addExpanded, clearExpanded, mustFullReload, jumpPlan, foldRange, expandReselect, resolveReselect } from "./folds.ts";
 import { clampResize, dragCeiling } from "./resize.ts";
 import { dashboardCtrl } from "../islands/dashboard/dashboard.svelte.ts";
 import { repoTabsCtrl } from "../islands/repotabs/repotabs.svelte.ts";
@@ -184,12 +184,13 @@ let graphGeneration=0;
 // onGraphBatch()'s own `done` handling) — a fresh openRepo() never sets this,
 // since there's nothing to restore on a brand new open.
 // Shapes: {sha} (reloadGraph's preserved selection), {workdir:true}, or
-// {oid, after, center?} — a full-oid target set by goToOid/expandFold, joined
-// on BACKEND.oids rather than the 7-char sha, and only honoured by a stream
+// {oid, after, center?, fold?} — a full-oid target set by goToOid/expandFold
+// (or by reloadGraph for a selected fold row, fold:true), joined on
+// BACKEND.oids rather than the 7-char sha, and only honoured by a stream
 // whose generation is > `after` (one started after the expand, so the commit
 // is on its own row — an older in-flight stream still has it folded).
 // center:false re-selects without scrolling, so expandFold's viewport anchor
-// (pendingAnchor) is the last word.
+// (pendingAnchor) is the last word. folds.ts's Reselect/resolveReselect.
 let pendingReselect=null;
 // expandFold's viewport anchor: keep the expanded run's first member at the
 // same screen offset the fold row had. {oid, offset, after} where offset is
@@ -2185,13 +2186,17 @@ function goToOid(oid){
 }
 // ── Fold rows (focus-pinned mode) — see folds.ts ────────────────────────────
 function foldAt(r){ return (BACKEND && BACKEND.rows[r] && BACKEND.rows[r].fold) || null; }
+// A fold summary in the detail panel with no row selected describes rows that
+// are gone (a reload or repo switch reset the selection and the fold couldn't
+// be re-selected). showHero leaves a shown fold alone, so drop it explicitly.
+function dropStaleFoldSummary(){ if(state.selectedRow===-1 && detailCtrl.fold) detailCtrl.deselect(); }
 function isFoldRow(r){ return !!foldAt(r); }
 // Expand fold row `r` in place: add its members to this repo's expanded set and
 // do a full reload (graph_fast_refresh never re-lays rows). The backend emits
 // the run where the fold was, so members[0] lands on row r again; pendingAnchor
 // puts it back at the same screen offset. The current selection is kept by oid
 // without re-centering (that would scroll away from the anchor), unless a
-// goToOid jump already owns pendingReselect.
+// goToOid jump already owns pendingReselect — see expandReselect.
 function expandFold(r){
   const info=foldAt(r);
   if(!info||!CUR_REPO) return;
@@ -2199,13 +2204,10 @@ function expandFold(r){
   // Only a stream started from here on has the run expanded (see pendingReselect).
   const after=graphRequestSeq;
   pendingAnchor={oid:info.members[0], offset:r*layout.rowH-state.scrollTop, after};
-  if(!pendingReselect){
-    const sel=state.selectedRow;
-    // Expanding the selected fold (click / Enter / the panel's Expand) hands
-    // the selection to the run's newest commit, which lands where the fold was.
-    if(sel===r) pendingReselect={oid:info.members[0], after, center:false};
-    else if(sel>=0 && !isFoldRow(sel) && BACKEND.oids[sel]) pendingReselect={oid:BACKEND.oids[sel], after, center:false};
-  }
+  // Expanding the selected fold (click / Enter / the panel's Expand) hands the
+  // selection to the run's newest commit, which lands where the fold was.
+  const sel=state.selectedRow;
+  pendingReselect=expandReselect(pendingReselect, {row:sel, oid:(sel>=0 && BACKEND.oids[sel]) || null, isFold:sel>=0 && isFoldRow(sel)}, r, info.members[0], after);
   void reloadGraph(true, true);
 }
 // Collapse all: forget every expanded run in this repo and re-fold.
@@ -3343,6 +3345,7 @@ function restoreGraphFromCache(path){
   // just-left repo's commit.
   state.selectedRow=-1; state.hoverRow=-1;
   detailCtrl.showHero(BACKEND.n, 0);
+  dropStaleFoldSummary();
   dirty=true;
   return true;
 }
@@ -3572,21 +3575,17 @@ function onGraphBatch(payload){
     // Never delivered (the commit is gone) — don't leak into the next load.
     if(pendingAnchor && payload.generation>pendingAnchor.after) pendingAnchor=null;
     if(pendingReselect && !(pendingReselect.oid && payload.generation<=pendingReselect.after)){
-      if(pendingReselect.oid){
-        const row=BACKEND.oids.indexOf(pendingReselect.oid);
-        if(row>=0 && !isFoldRow(row)){
-          select(row);
-          if(pendingReselect.center!==false) state.scrollTarget=clampScroll(row*layout.rowH-(view.cssH-bandH())/2);
-          dirty=true;
-        }
-      } else if(pendingReselect.sha){
-        const row=BACKEND.rows.findIndex(r=>r.sha===pendingReselect.sha);
+      const target=resolveReselect(pendingReselect, BACKEND.oids, BACKEND.rows, BACKEND.foldIndex);
+      if(target.kind==="row"){
+        select(target.row);
         // Center within the scrollable viewport BELOW the pinned header
         // (view.cssH-bandH()), not the full canvas height — see bandH()'s comment.
-        if(row>=0){ select(row); state.scrollTarget=clampScroll(row*layout.rowH-(view.cssH-bandH())/2); dirty=true; }
-      } else if(pendingReselect.workdir){ selectWorkdir(); }
+        if(target.center) state.scrollTarget=clampScroll(target.row*layout.rowH-(view.cssH-bandH())/2);
+        dirty=true;
+      } else if(target.kind==="workdir"){ selectWorkdir(); }
       pendingReselect=null;
     }
+    dropStaleFoldSummary();
   } else if(BACKEND.n<=(payload.rows.length)){
     // First batch of a fresh stream — a lighter-weight "still going" hint
     // than the final toast above, so a big repo doesn't look hung between
@@ -3998,8 +3997,11 @@ async function reloadGraph(preserveRow, forceFull=false){
         // a ref/commit an edge case didn't classify.
         const handled = nextForceFull ? false : await tryFastRefresh();
         if(!handled){
-          const keepSha = nextPreserveRow && state.selectedRow>=0 && BACKEND && BACKEND.rows[state.selectedRow]
-            ? BACKEND.rows[state.selectedRow].sha : null;
+          const selRow = nextPreserveRow && state.selectedRow>=0 && BACKEND && BACKEND.rows[state.selectedRow] ? state.selectedRow : -1;
+          // A fold row has no sha (""): keep it by its row oid instead, found
+          // after the reload through the fold index (resolveReselect).
+          const keepFold = selRow>=0 && isFoldRow(selRow) ? BACKEND.oids[selRow] : null;
+          const keepSha = selRow>=0 && !keepFold ? BACKEND.rows[selRow].sha : null;
           // The pinned "Uncommitted changes" row has no sha to re-locate by — its own
           // sentinel (-2) IS the identity, so just remember it was open and reopen it
           // after loadGraph() (which unconditionally resets state.selectedRow to -1)
@@ -4021,7 +4023,8 @@ async function reloadGraph(preserveRow, forceFull=false){
           // An {oid} reselect (goToOid into a fold / expandFold) is a
           // deliberate target, not a stale selection: it wins over both.
           if(!(pendingReselect && pendingReselect.oid)){
-            if(keepSha||keepWorkdir) pendingReselect = keepSha ? {sha:keepSha} : {workdir:true};
+            if(keepFold) pendingReselect = {oid:keepFold, after:graphRequestSeq, fold:true};
+            else if(keepSha||keepWorkdir) pendingReselect = keepSha ? {sha:keepSha} : {workdir:true};
             else if(!nextPreserveRow) pendingReselect = null;
           }
           await startGraphStream(CUR_REPO, true);
