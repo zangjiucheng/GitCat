@@ -578,7 +578,14 @@ jobs:
             minisign -V -p tauri.pub -x "$name.minisig" -m "$name"
 
             gh release upload "$TAG" "$name" "$name.sig" --repo "$REPO" --clobber
-            repacked+=("$name|$key")
+            # --clobber DELETES the old asset and uploads a new one, with a new
+            # id — and latest.json URLs end in that id. Read the new URL back
+            # so the manifest can follow it; v1.5.1 and v1.6.0 shipped pointing
+            # at the deleted asset, a 404 for every x86_64 AppImage updater.
+            gh release view "$TAG" --repo "$REPO" --json assets > after.json
+            url="$(jq -r --arg n "$name" '.assets[] | select(.name == $n) | .apiUrl' after.json)"
+            [ -n "$url" ] && [ "$url" != "null" ] || { echo "no asset named $name after upload" >&2; exit 1; }
+            repacked+=("$name|$key|$url")
           done
 
           # Finding NOTHING is not a quiet success. Every tag build produces both
@@ -603,17 +610,23 @@ jobs:
           # uploaded once, so two arches cannot race each other's edit.
           gh release download "$TAG" --repo "$REPO" -p latest.json -D . --clobber
           for entry in "${repacked[@]}"; do
-            name="${entry%%|*}"
-            key="${entry##*|}"
+            IFS='|' read -r name key url <<<"$entry"
             python3 "$repo_dir/scripts/latest-json-set-linux-sig.py" \
-              latest.json "$name.sig" "$key"
+              latest.json "$name.sig" "$key" "$url"
           done
           gh release upload "$TAG" latest.json --repo "$REPO" --clobber
 
           # Re-read what is on the release now, rather than trusting what we
           # think we uploaded, and check it the way a user's machine would.
+          rm -f latest.json
+          gh release download "$TAG" --repo "$REPO" -p latest.json -D .
+          gh release view "$TAG" --repo "$REPO" --json assets > final.json
           for entry in "${repacked[@]}"; do
-            name="${entry%%|*}"
+            IFS='|' read -r name key url <<<"$entry"
+            # The URL the updater will fetch must name THIS file, on the release.
+            got="$(jq -r --arg k "$key" '.platforms[$k].url' latest.json)"
+            named="$(jq -r --arg u "$got" '.assets[] | select(.apiUrl == $u) | .name' final.json)"
+            [ "$named" = "$name" ] || { echo "latest.json $key -> $got names '${named:-no asset}', not $name" >&2; exit 1; }
             rm -f "$name" "$name.sig" "$name.final.minisig"
             gh release download "$TAG" --repo "$REPO" -p "$name" -p "$name.sig" -D .
             "$repo_dir/scripts/check-appimage-perms.sh" "$name"
