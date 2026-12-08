@@ -18,6 +18,24 @@ export default {
   cli_err: "无法安装 gitcat 命令。",
   cli_err_e: "无法安装 gitcat 命令。{e}",
 
+  // 全局（系统级）唤出快捷键
+  hotkey_h4: "全局快捷键",
+  hotkey_desc:
+    "在任何应用中显示或隐藏 GitCat。GitCat 在前台时按下会隐藏所有窗口；在其他地方按下会把它们全部调回，最近使用的窗口在最上层。",
+  hotkey_toggle: "启用全局快捷键",
+  hotkey_field_label: "全局快捷键",
+  hotkey_record_hint: "点击后按下新的快捷键。按 Esc 取消。",
+  hotkey_press: "请按下快捷键…",
+  hotkey_reset: "恢复为 {chord}",
+  hotkey_needs_modifier: "请同时按住 Ctrl、Alt/Option 或 Cmd/Win，以免快捷键妨碍正常输入。",
+  hotkey_unsupported_key: "不能使用这个键。请使用字母、数字、F1–F19、空格、方向键或标点符号。",
+  hotkey_status_registered: "已启用：{chord}",
+  hotkey_status_conflict: "无法注册 {chord}，可能已被其他应用占用，请换一个快捷键。",
+  hotkey_status_unsupported: "此系统不支持全局快捷键。",
+  hotkey_status_wayland: "Wayland 会话不支持全局快捷键。",
+  hotkey_status_unknown: "已保存。另一个 GitCat 窗口正在接管快捷键；重新打开设置即可确认是否生效。",
+  hotkey_mac_note: "如果按下后没有反应，可能是其他应用占用了同一个快捷键。",
+
   // 外观
   appearance: "外观",
   theme_system: "跟随系统",

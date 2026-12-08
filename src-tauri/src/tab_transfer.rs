@@ -23,6 +23,20 @@
 //!   and raise the window. Answered `ok` once it is scheduled; the source then
 //!   drops its own tab.
 //!
+//! The summon hotkey (`summon_hotkey.rs`) adds four more:
+//!
+//! - `winstate` — "do you have focus, and since when?", answered `winstate
+//!   {focused, focused_at}`.
+//! - `hide` / `show` — hide (macOS) or minimize this window, or bring it back
+//!   and raise it. Answered `ok` once DONE, not merely scheduled, so the asker
+//!   can raise several windows in order.
+//! - `hotkey {op}` — for the hotkey's owning window only: report, reload,
+//!   pause or resume its registration. The owner answers `hotkey {status}`,
+//!   everyone else `miss`.
+//!
+//! An older GitCat parses any of these as unknown and closes without a reply,
+//! which the asker treats as "no answer" (never as a dead window) and skips.
+//!
 //! The source asks every live window in parallel and picks the hit whose window
 //! was focused most recently: z-order is not observable across processes, and
 //! focus order is the best cheap stand-in for "the window on top".
@@ -50,7 +64,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -77,6 +91,10 @@ pub(crate) enum Request {
     Probe { x: f64, y: f64 },
     Hint { client_x: Option<f64> },
     Adopt { path: String, client_x: f64 },
+    WinState,
+    Hide,
+    Show,
+    Hotkey { op: crate::summon_hotkey::HotkeyOp },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -85,6 +103,8 @@ pub(crate) enum Reply {
     Hit { client_x: f64, client_y: f64, focused_at: u64 },
     Miss,
     Ok,
+    WinState { focused: bool, focused_at: u64 },
+    Hotkey { status: crate::summon_hotkey::HotkeyStatus },
 }
 
 /// What one line read off the listener asks for.
@@ -111,7 +131,7 @@ pub(crate) fn parse_incoming(line: &str) -> Incoming {
     Incoming::Unknown
 }
 
-fn encode_line<T: Serialize>(v: &T) -> String {
+pub(crate) fn encode_line<T: Serialize>(v: &T) -> String {
     let mut s = serde_json::to_string(v).unwrap_or_default();
     s.push('\n');
     s
@@ -196,6 +216,10 @@ pub(crate) fn pop_out_origin(cursor: (f64, f64), monitor: Option<LRect>) -> (i32
 static TAB_BAR: Mutex<Option<TabBarRect>> = Mutex::new(None);
 /// Unix millis of this window's last focus gain — the z-order stand-in.
 static FOCUSED_AT: AtomicU64 = AtomicU64::new(0);
+/// Whether this window has focus right now (the summon hotkey's "is GitCat
+/// frontmost?"). Only window events set it — a fresh window is not assumed
+/// focused, unlike FOCUSED_AT's creation stamp.
+static FOCUSED_NOW: AtomicBool = AtomicBool::new(false);
 /// Source side: the window currently showing our insertion hint.
 static HINTED: Mutex<Option<u16>> = Mutex::new(None);
 
@@ -206,6 +230,19 @@ fn now_millis() -> u64 {
 /// Called from the window's `Focused(true)` event (and once at creation).
 pub fn note_focused() {
     FOCUSED_AT.store(now_millis(), Ordering::Relaxed);
+}
+
+/// Called from the window's `Focused(..)` events.
+pub fn set_focused(focused: bool) {
+    FOCUSED_NOW.store(focused, Ordering::Relaxed);
+    if focused {
+        note_focused();
+    }
+}
+
+/// (focused now, last focus gain) — what a `winstate` request answers.
+pub(crate) fn focus_state() -> (bool, u64) {
+    (FOCUSED_NOW.load(Ordering::Relaxed), FOCUSED_AT.load(Ordering::Relaxed))
 }
 
 /// JS: `commands.setTabBarRect(rect)` — the frontend reports where its tab bar
@@ -227,7 +264,7 @@ struct LiveEntry {
     pid: u32,
 }
 
-fn live_registry_path(app: &AppHandle<Wry>) -> Option<PathBuf> {
+pub(crate) fn live_registry_path(app: &AppHandle<Wry>) -> Option<PathBuf> {
     let dir = app.path().app_config_dir().ok()?;
     let _ = std::fs::create_dir_all(&dir);
     Some(dir.join(LIVE_FILE))
@@ -272,7 +309,7 @@ pub(crate) fn remove_live_at(reg: &Path, ports: &[u16]) {
     edit_live(reg, |e| e.retain(|x| !ports.contains(&x.port)));
 }
 
-fn live_ports_at(reg: &Path, except: Option<u16>) -> Vec<u16> {
+pub(crate) fn live_ports_at(reg: &Path, except: Option<u16>) -> Vec<u16> {
     read_live(reg).into_iter().map(|e| e.port).filter(|p| Some(*p) != except).collect()
 }
 
@@ -295,7 +332,7 @@ pub fn unregister_live(app: &AppHandle<Wry>) {
 // --------------------------------------------------------- client (source) --
 
 #[derive(Debug)]
-enum SendError {
+pub(crate) enum SendError {
     /// Nothing listening: the window is gone, prune it.
     Unreachable,
     /// Connected but no sensible answer (an older GitCat, or a stranger that
@@ -303,7 +340,7 @@ enum SendError {
     NoReply,
 }
 
-fn send_request(port: u16, req: &Request) -> Result<Reply, SendError> {
+pub(crate) fn send_request(port: u16, req: &Request) -> Result<Reply, SendError> {
     let addr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port));
     let mut s = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).map_err(|_| SendError::Unreachable)?;
     let _ = s.set_read_timeout(Some(REPLY_TIMEOUT));
@@ -312,6 +349,18 @@ fn send_request(port: u16, req: &Request) -> Result<Reply, SendError> {
     let mut line = String::new();
     BufReader::new(s.take(MAX_LINE)).read_line(&mut line).map_err(|_| SendError::NoReply)?;
     parse_reply(&line).ok_or(SendError::NoReply)
+}
+
+/// Send `req` to every port in parallel; one result per port, in input order.
+pub(crate) fn ask_all(ports: &[u16], req: &Request) -> Vec<(u16, Result<Reply, SendError>)> {
+    let handles: Vec<_> = ports
+        .iter()
+        .map(|&port| {
+            let req = req.clone();
+            std::thread::spawn(move || (port, send_request(port, &req)))
+        })
+        .collect();
+    handles.into_iter().filter_map(|h| h.join().ok()).collect()
 }
 
 /// A window that said the point is over its tab bar.
@@ -535,6 +584,22 @@ pub(crate) fn handle_request(app: &AppHandle<Wry>, req: Request) -> Reply {
             crate::instance_focus::raise_main_window(app);
             Reply::Ok
         }
+        Request::WinState => {
+            let (focused, focused_at) = focus_state();
+            Reply::WinState { focused, focused_at }
+        }
+        Request::Hide => {
+            crate::summon_hotkey::hide_self(app);
+            Reply::Ok
+        }
+        Request::Show => {
+            crate::summon_hotkey::show_self(app);
+            Reply::Ok
+        }
+        Request::Hotkey { op } => match crate::summon_hotkey::owner_op(app, op) {
+            Some(status) => Reply::Hotkey { status },
+            None => Reply::Miss,
+        },
     }
 }
 
@@ -574,6 +639,10 @@ mod tests {
             Request::Hint { client_x: Some(42.0) },
             Request::Hint { client_x: None },
             Request::Adopt { path: "/tmp/a repo/with\"quote".into(), client_x: 7.0 },
+            Request::WinState,
+            Request::Hide,
+            Request::Show,
+            Request::Hotkey { op: crate::summon_hotkey::HotkeyOp::Pause },
         ] {
             let line = encode_line(&req);
             assert!(line.ends_with('\n') && !line[..line.len() - 1].contains('\n'), "one line: {line:?}");
@@ -585,8 +654,41 @@ mod tests {
     }
 
     #[test]
+    fn the_summon_hotkey_wire_format_is_pinned() {
+        // Other GitCat processes may be a different build mid-update: these
+        // spellings ARE the protocol, so a rename here must be deliberate.
+        use crate::summon_hotkey::{HotkeyOp, HotkeyState, HotkeyStatus};
+        assert_eq!(encode_line(&Request::WinState), "{\"kind\":\"winstate\"}\n");
+        assert_eq!(encode_line(&Request::Hide), "{\"kind\":\"hide\"}\n");
+        assert_eq!(encode_line(&Request::Show), "{\"kind\":\"show\"}\n");
+        assert_eq!(encode_line(&Request::Hotkey { op: HotkeyOp::Reload }), "{\"kind\":\"hotkey\",\"op\":\"reload\"}\n");
+        assert_eq!(
+            encode_line(&Reply::WinState { focused: false, focused_at: 7 }),
+            "{\"kind\":\"winstate\",\"focused\":false,\"focused_at\":7}\n"
+        );
+        let status = HotkeyStatus { state: HotkeyState::Conflict, chord: "Ctrl+Alt+KeyG".into(), detail: None };
+        assert_eq!(
+            encode_line(&Reply::Hotkey { status }),
+            "{\"kind\":\"hotkey\",\"status\":{\"state\":\"conflict\",\"chord\":\"Ctrl+Alt+KeyG\",\"detail\":null}}\n"
+        );
+        // An op this build does not know (a newer GitCat's) is not ours.
+        assert_eq!(parse_incoming("{\"kind\":\"hotkey\",\"op\":\"teleport\"}"), Incoming::Unknown);
+    }
+
+    #[test]
     fn replies_round_trip() {
-        for r in [Reply::Hit { client_x: 1.0, client_y: 2.0, focused_at: 3 }, Reply::Miss, Reply::Ok] {
+        let status = crate::summon_hotkey::HotkeyStatus {
+            state: crate::summon_hotkey::HotkeyState::Registered,
+            chord: "Ctrl+Alt+KeyG".into(),
+            detail: None,
+        };
+        for r in [
+            Reply::Hit { client_x: 1.0, client_y: 2.0, focused_at: 3 },
+            Reply::Miss,
+            Reply::Ok,
+            Reply::WinState { focused: true, focused_at: 9 },
+            Reply::Hotkey { status },
+        ] {
             assert_eq!(parse_reply(&encode_line(&r)), Some(r));
         }
         assert_eq!(parse_reply("garbage"), None);

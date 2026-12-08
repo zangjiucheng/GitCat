@@ -255,8 +255,8 @@ pub fn create_initial_window(app: &AppHandle<Wry>) -> tauri::Result<()> {
     // tab_transfer.rs); a fresh window counts as just focused.
     crate::tab_transfer::note_focused();
     window.on_window_event(|event| {
-        if let tauri::WindowEvent::Focused(true) = event {
-            crate::tab_transfer::note_focused();
+        if let tauri::WindowEvent::Focused(focused) = event {
+            crate::tab_transfer::set_focused(*focused);
         }
     });
     if close_action(cfg!(target_os = "macos"), diff_only) == CloseAction::HideApp {

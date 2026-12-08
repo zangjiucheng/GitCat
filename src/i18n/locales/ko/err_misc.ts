@@ -12,6 +12,8 @@ export default {
   not_a_valid_commit: "유효한 커밋이 아니에요: {rev} ({detail})",
   could_not_run_git: "git을 실행하지 못했어요: {detail}",
   window_list_lock: "창 목록을 잠그지 못했어요 ({path}): {detail}",
+  hotkey_invalid: "\"{chord}\"은(는) GitCat 단축키로 쓸 수 없어요.",
+  hotkey_lock: "단축키 설정을 잠그지 못했어요 ({path}): {detail}",
   git_exited_with_status: "git이 상태 코드 {code}(으)로 종료됐어요",
   // procutil.rs(RunError::to_ierr) — 모든 run_with 호출부가 공유.
   git_timed_out: "git이 {secs}초 후 시간 초과되었습니다",

@@ -13,6 +13,8 @@ export default {
   not_a_valid_commit: "Not a valid commit: {rev} ({detail})",
   could_not_run_git: "Could not run git: {detail}",
   window_list_lock: "Could not lock the window list ({path}): {detail}",
+  hotkey_invalid: "\"{chord}\" can't be used as the GitCat hotkey.",
+  hotkey_lock: "Could not lock the hotkey setting ({path}): {detail}",
   git_exited_with_status: "git exited with status {code}",
   // procutil.rs (RunError::to_ierr) — shared by every run_with caller.
   git_timed_out: "git timed out after {secs}s",

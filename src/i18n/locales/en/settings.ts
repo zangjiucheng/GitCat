@@ -18,6 +18,24 @@ export default {
   cli_err: "Couldn't install the gitcat command.",
   cli_err_e: "Couldn't install the gitcat command. {e}",
 
+  // Global (system-wide) summon hotkey
+  hotkey_h4: "Global hotkey",
+  hotkey_desc:
+    "Show or hide GitCat from any app. Press it while GitCat is in front to hide every window; press it anywhere else to bring them all back, the one you used last on top.",
+  hotkey_toggle: "Enable the global hotkey",
+  hotkey_field_label: "Global hotkey",
+  hotkey_record_hint: "Click, then press the new shortcut. Esc cancels.",
+  hotkey_press: "Press a shortcut…",
+  hotkey_reset: "Reset to {chord}",
+  hotkey_needs_modifier: "Hold Ctrl, Alt/Option or Cmd/Win with the key, so the shortcut doesn't get in the way of typing.",
+  hotkey_unsupported_key: "That key can't be used. Use a letter, a digit, F1–F19, Space, an arrow key or punctuation.",
+  hotkey_status_registered: "Active: {chord}",
+  hotkey_status_conflict: "{chord} couldn't be registered. Another app is probably using it, so pick a different shortcut.",
+  hotkey_status_unsupported: "Global hotkeys aren't available on this system.",
+  hotkey_status_wayland: "Global hotkeys aren't supported in a Wayland session.",
+  hotkey_status_unknown: "Saved. Another GitCat window is taking over the hotkey; reopen Settings to check that it's active.",
+  hotkey_mac_note: "If nothing happens when you press it, another app may be using the same shortcut.",
+
   // Appearance
   appearance: "Appearance",
   theme_system: "Match system",
