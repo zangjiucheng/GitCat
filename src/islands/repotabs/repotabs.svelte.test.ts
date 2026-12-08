@@ -10,7 +10,7 @@ vi.mock("../../legacy/bridge", () => ({
   closeRepo: vi.fn(async () => { mockCurRepo = null; }),
   pickRepo: vi.fn(),
 }));
-vi.mock("../../ipc/bindings", () => ({ commands: { dashboardRepoStatus: vi.fn() } }));
+vi.mock("../../ipc/bindings", () => ({ commands: { dashboardRepoStatus: vi.fn(), popOutRepo: vi.fn(async () => {}) } }));
 vi.mock("../dashboard/dashboard.svelte.ts", () => ({
   dashboardCtrl: { query: "", refresh: vi.fn(async () => {}) },
   repoBasename: (path: string) => path.split("/").pop(),
@@ -34,6 +34,7 @@ beforeEach(async () => {
   ctrl.activePath = null;
   ctrl.dashboardActive = false;
   ctrl.switching = false;
+  ctrl.solo = false;
   vi.mocked(bridge.openRepo).mockImplementation(async (path) => { mockCurRepo = path; return true; });
   vi.mocked(commands.dashboardRepoStatus).mockResolvedValue({ status: "ok", data: status });
   await ctrl.refreshStatuses();
@@ -138,7 +139,7 @@ it("closing via the native File menu activates a remaining tab", async () => {
 
 it("reorders and cycles through the pinned Dashboard and repo tabs", async () => {
   seed();
-  ctrl.moveTab("/repo/c", "/repo/a");
+  ctrl.moveTabTo("/repo/c", 0);
   expect(ctrl.tabs.map((t) => t.path)).toEqual(["/repo/c", "/repo/a", "/repo/b"]);
   ctrl.cycleTab(1);
   expect(ctrl.dashboardActive).toBe(true);
@@ -185,4 +186,99 @@ it("refreshes status independently and does not fail all tabs for one unavailabl
   expect(ctrl.tabs[1].error).toContain("unavailable");
   expect(ctrl.tabs.every((t) => !t.loading)).toBe(true);
   expect(ctrl.dirtyCount).toBe(2);
+});
+
+// ---- Moving tabs within and between windows ------------------------------
+
+const paths = () => ctrl.tabs.map((t) => t.path);
+
+it("moveTabTo places a tab at its final index and persists the order", () => {
+  seed();
+  ctrl.moveTabTo("/repo/a", 2);
+  expect(paths()).toEqual(["/repo/b", "/repo/c", "/repo/a"]);
+  ctrl.moveTabTo("/repo/a", 0);
+  expect(paths()).toEqual(["/repo/a", "/repo/b", "/repo/c"]);
+  ctrl.moveTabTo("/repo/c", 99); // clamped, not appended past the end
+  expect(paths()).toEqual(["/repo/a", "/repo/b", "/repo/c"]);
+  ctrl.moveTabTo("/repo/b/", 0); // trailing-slash spelling of the same repo
+  expect(paths()).toEqual(["/repo/b", "/repo/a", "/repo/c"]);
+  expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).tabs).toEqual(["/repo/b", "/repo/a", "/repo/c"]);
+});
+
+it("a solo window ignores the saved tab set and never overwrites it", async () => {
+  const saved = JSON.stringify({ tabs: ["/repo/a", "/repo/b"], activePath: "/repo/a", dashboardActive: false });
+  localStorage.setItem(STORAGE_KEY, saved);
+  expect(ctrl.restoreFromStorage({ solo: true })).toEqual({ tabs: [], activePath: null, dashboardActive: false });
+  expect(ctrl.tabs).toEqual([]);
+  // The popped-out repo opens as this window's only tab...
+  await ctrl.selectTab("/repo/x");
+  expect(paths()).toEqual(["/repo/x"]);
+  ctrl.selectDashboard();
+  ctrl.moveTabTo("/repo/x", 0);
+  // ...and the main window's saved session is left exactly as it was.
+  expect(localStorage.getItem(STORAGE_KEY)).toBe(saved);
+});
+
+it("adopts a tab dragged in from another window at the drop index and activates it", async () => {
+  seed();
+  await ctrl.adoptTab("/repo/z", 1);
+  expect(paths()).toEqual(["/repo/a", "/repo/z", "/repo/b", "/repo/c"]);
+  expect(bridge.openRepo).toHaveBeenCalledWith("/repo/z");
+  expect(ctrl.activePath).toBe("/repo/z");
+  expect(ctrl.dashboardActive).toBe(false);
+  expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).tabs).toEqual(["/repo/a", "/repo/z", "/repo/b", "/repo/c"]);
+});
+
+it("adopting a repo this window already has just activates the existing tab", async () => {
+  seed();
+  await ctrl.adoptTab("/repo/c/", 0);
+  expect(paths()).toEqual(["/repo/a", "/repo/b", "/repo/c"]);
+  expect(ctrl.activePath).toBe("/repo/c");
+});
+
+it("adopting while another repo is still opening keeps the tab, inactive", async () => {
+  seed();
+  ctrl.switching = true;
+  await ctrl.adoptTab("/repo/z", 3);
+  expect(paths()).toEqual(["/repo/a", "/repo/b", "/repo/c", "/repo/z"]);
+  expect(ctrl.activePath).toBe("/repo/b");
+});
+
+it("pops a tab out into a new window and removes it here", async () => {
+  seed();
+  expect(ctrl.canPopOut("/repo/b")).toBe(true);
+  expect(await ctrl.moveToNewWindow("/repo/b", { x: 10, y: 20 })).toBe(true);
+  expect(commands.popOutRepo).toHaveBeenCalledWith("/repo/b", { x: 10, y: 20 });
+  expect(paths()).toEqual(["/repo/a", "/repo/c"]);
+  expect(ctrl.activePath).toBe("/repo/c");
+});
+
+it("never pops out the window's only tab (it would just reopen the same thing)", async () => {
+  ctrl.tabs = [{ path: "/repo/a", status: null, loading: false, error: null }];
+  ctrl.activePath = mockCurRepo = "/repo/a";
+  expect(ctrl.canPopOut("/repo/a")).toBe(false);
+  expect(await ctrl.moveToNewWindow("/repo/a")).toBe(false);
+  expect(commands.popOutRepo).not.toHaveBeenCalled();
+  expect(paths()).toEqual(["/repo/a"]);
+});
+
+it("does not pop out while a switch is in flight, or outside Tauri", async () => {
+  seed();
+  ctrl.switching = true;
+  expect(ctrl.canPopOut("/repo/a")).toBe(false);
+  ctrl.switching = false;
+  mockInTauri = false;
+  expect(ctrl.canPopOut("/repo/a")).toBe(false);
+});
+
+it("handing off a tab to another window removes it; the last one reports the window emptied", async () => {
+  seed();
+  expect(await ctrl.handOff("/repo/a")).toBe("removed");
+  expect(paths()).toEqual(["/repo/b", "/repo/c"]);
+  ctrl.tabs = [{ path: "/repo/b", status: null, loading: false, error: null }];
+  const before = localStorage.getItem(STORAGE_KEY);
+  expect(await ctrl.handOff("/repo/b")).toBe("emptied");
+  // Untouched: the caller decides whether this window closes.
+  expect(paths()).toEqual(["/repo/b"]);
+  expect(localStorage.getItem(STORAGE_KEY)).toBe(before);
 });

@@ -22,4 +22,7 @@ export default {
   refresh_all: "Refresh",
   refresh_all_tip: "Refresh status of all repositories",
   dashboard_hint: "Switch between open tabs or click any repository to open it in a tab.",
+  move_to_new_window: "Move Tab to New Window",
+  only_tab_stays: "That's this window's only tab, so it stays here.",
+  move_failed: "Couldn't move the tab to the other window.",
 };

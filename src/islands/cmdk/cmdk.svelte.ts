@@ -490,6 +490,20 @@ function buildActions(withSwitcher: boolean): ActionItem[] {
     hint: t("cmdk.close_repo_h"),
     run: () => bridge.closeRepo(),
   },
+  // Pop the active repository tab out into its own window — the keyboard route
+  // to what dragging a tab out of the window does. Listed only when it can
+  // run: not on the Dashboard, and never for the window's only tab.
+  ...(repoTabsCtrl.activePath && !repoTabsCtrl.dashboardActive && repoTabsCtrl.canPopOut(repoTabsCtrl.activePath)
+    ? [
+        {
+          type: "action",
+          id: "move-tab-new-window",
+          label: t("cmdk.move_tab_new_window"),
+          hint: t("cmdk.move_tab_new_window_h"),
+          run: () => void repoTabsCtrl.moveToNewWindow(repoTabsCtrl.activePath!),
+        } as ActionItem,
+      ]
+    : []),
   {
     type: "action",
     id: "toggle-theme",

@@ -113,6 +113,8 @@ export default {
   refresh_h: "Reload the graph, refs and working-tree status",
   close_repo: "Close Repository",
   close_repo_h: "Close this repository and return to the start screen",
+  move_tab_new_window: "Move Tab to New Window",
+  move_tab_new_window_h: "Open the current repository tab in its own window",
   toggle_theme: "Toggle Theme",
   toggle_theme_h: "Switch between light and dark",
   about: "About GitCat",

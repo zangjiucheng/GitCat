@@ -42,6 +42,9 @@ pub struct LaunchArgs {
     pub new_window: bool,
     /// `--commit=<sha>`: open the window on this commit's diff.
     pub commit: Option<String>,
+    /// `--at=<x>,<y>`: put the window's top-left corner here (logical desktop
+    /// px) instead of centering it — a tab dragged out of another window.
+    pub at: Option<(i32, i32)>,
 }
 
 /// Classify argv (WITHOUT the program name). Pure, so it is unit-tested below.
@@ -69,13 +72,25 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> CliAction {
             // number (`-psn_0_12345`) to apps it launches; it is not ours to
             // reject.
             a if a.starts_with("-psn_") => {}
-            a => match a.strip_prefix("--commit=") {
-                Some(sha) if !sha.is_empty() => launch.commit = Some(sha.to_string()),
-                _ => return CliAction::Error(format!("unknown option '{a}'")),
-            },
+            a => {
+                if let Some(sha) = a.strip_prefix("--commit=").filter(|s| !s.is_empty()) {
+                    launch.commit = Some(sha.to_string());
+                } else if let Some(at) = a.strip_prefix("--at=").and_then(parse_at) {
+                    launch.at = Some(at);
+                } else {
+                    return CliAction::Error(format!("unknown option '{a}'"));
+                }
+            }
         }
     }
     CliAction::Launch(launch)
+}
+
+/// `<x>,<y>` as two integers (either may be negative: a monitor left of or
+/// above the primary one).
+fn parse_at(v: &str) -> Option<(i32, i32)> {
+    let (x, y) = v.split_once(',')?;
+    Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
 }
 
 /// The `--version` line.
@@ -200,7 +215,18 @@ mod tests {
             path: path.map(str::to_string),
             new_window,
             commit: commit.map(str::to_string),
+            at: None,
         })
+    }
+
+    #[test]
+    fn at_flag_places_the_window() {
+        let CliAction::Launch(l) = p(&["--new-window", "--at=-1200,40", "--", "/r"]) else { panic!("not a launch") };
+        assert_eq!(l.at, Some((-1200, 40)));
+        assert_eq!(l.path.as_deref(), Some("/r"));
+        assert!(matches!(p(&["--at="]), CliAction::Error(_)));
+        assert!(matches!(p(&["--at=12"]), CliAction::Error(_)));
+        assert!(matches!(p(&["--at=a,b"]), CliAction::Error(_)));
     }
 
     #[test]

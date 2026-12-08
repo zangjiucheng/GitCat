@@ -35,6 +35,7 @@ The name and email on your commits live in **Settings ▸ Git Identity** (`⌘,`
 - **Dashboard** — the pinned first tab: tracked repositories and their status, with **Open in tab** / **Switch to tab**. **Refresh** updates status without fetching.
 - **Switching** — `Ctrl+Tab` / `Ctrl+Shift+Tab` cycle; `⌘⌥0` is Dashboard, `⌘⌥1`–`⌘⌥9` the repository tabs; `⌘⇧[` / `⌘⇧]` work outside text fields and the terminal. Or type a repository name in `⌘K`. Tab shortcuts stand aside while a dialog, palette, menu or the terminal has the keyboard.
 - **Windows** — **Window ▸ New Window** (`⌘N`) or a Dashboard row's **New window** puts repositories side by side. `⌘W` closes the window; on macOS that hides GitCat (`⌘Q` quits).
+- **Moving tabs between windows** — drag a tab out and let go over empty space to open it in its own window where you dropped it, or over another GitCat window's tab bar to move it there at the marked gap. Letting go elsewhere in the window, or `Esc`, puts it back; right-click a tab or use **Move Tab to New Window** in `⌘K` from the keyboard. A window's only tab stays put, and a window whose last tab moves away closes (unless its terminal is running). A window opened for one repository (a moved tab, or **New window**) starts with just that tab and isn't restored on restart. On Wayland a dragged-out tab always opens a new window.
 - Closing the last tab shows the Dashboard. **File ▸ Close Repository** closes the current one.
 
 Press **?** for the full shortcut reference.

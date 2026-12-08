@@ -10,7 +10,7 @@
 // multi-repository overview backed by the shared `dashboardCtrl` state.
 
 import { commands } from "../../ipc/bindings";
-import type { DashboardRepoStatus, LocalBranch } from "../../ipc/bindings";
+import type { DashboardRepoStatus, LocalBranch, WindowOrigin } from "../../ipc/bindings";
 import { IN_TAURI } from "../../ipc/env";
 import * as bridge from "../../legacy/bridge";
 import { dashboardCtrl, repoBasename } from "../dashboard/dashboard.svelte.ts";
@@ -95,6 +95,18 @@ class RepoTabsState {
   activePath = $state<string | null>(null);
   dashboardActive = $state(false);
   switching = $state(false);
+  /**
+   * A window spawned to show ONE repository (`?solo=1`: a popped-out tab or the
+   * Dashboard's "Open in New Window"). It starts with just that tab and never
+   * writes the saved tab set.
+   *
+   * Every GitCat window is its own process, but all of them read and write the
+   * same `gitcat.repoTabs.v1` key, and the last writer wins. If a popped-out
+   * window persisted, its one tab would replace the main window's whole
+   * session the moment it opened. So the saved session belongs to the
+   * window(s) launched normally; satellites are not restored after a restart.
+   */
+  solo = false;
   private statusBusy = false;
 
   /** Count of open tabs that currently have uncommitted changes or conflicts. */
@@ -111,7 +123,14 @@ class RepoTabsState {
   }
 
   /** Load saved tabs from localStorage (or seed demo tabs in browser design mode). */
-  restoreFromStorage(): PersistedTabs {
+  restoreFromStorage(opts: { solo?: boolean } = {}): PersistedTabs {
+    if (opts.solo) {
+      this.solo = true;
+      this.tabs = [];
+      this.activePath = null;
+      this.dashboardActive = false;
+      return { tabs: [], activePath: null, dashboardActive: false };
+    }
     if (!IN_TAURI) {
       this.tabs = DEMO_TABS.map((t) => ({ ...t, status: t.status ? { ...t.status } : null }));
       this.activePath = this.tabs[0]?.path ?? null;
@@ -146,7 +165,7 @@ class RepoTabsState {
   }
 
   private persist(): void {
-    if (!IN_TAURI) return;
+    if (!IN_TAURI || this.solo) return;
     try {
       const payload: PersistedTabs = {
         tabs: this.tabs.map((t) => t.path),
@@ -338,17 +357,65 @@ class RepoTabsState {
     if (tab) void this.selectTab(tab.path);
   }
 
-  /** Drag-and-drop reorder: move `fromPath` to `toPath`'s slot. */
-  moveTab(fromPath: string, toPath: string): void {
-    if (samePath(fromPath, toPath)) return;
-    const fromIdx = this.tabs.findIndex((t) => samePath(t.path, fromPath));
-    const toIdx = this.tabs.findIndex((t) => samePath(t.path, toPath));
-    if (fromIdx < 0 || toIdx < 0) return;
+  /** Drag reorder: put `path`'s tab at final position `index` (clamped). */
+  moveTabTo(path: string, index: number): void {
+    const fromIdx = this.tabs.findIndex((t) => samePath(t.path, path));
+    if (fromIdx < 0) return;
+    const to = Math.max(0, Math.min(index, this.tabs.length - 1));
+    if (to === fromIdx) return;
     const next = [...this.tabs];
     const [moved] = next.splice(fromIdx, 1);
-    next.splice(toIdx, 0, moved);
+    next.splice(to, 0, moved);
     this.tabs = next;
     this.persist();
+  }
+
+  /**
+   * Take a repository tab dragged in from ANOTHER window: insert it at `index`
+   * and activate it. A repo this window already has is just activated. While
+   * another switch is in flight the tab is still added, only not activated, so
+   * the hand-off is never lost — the source window drops its copy as soon as
+   * this one has accepted.
+   */
+  async adoptTab(path: string, index: number): Promise<void> {
+    if (!this.hasTab(path)) {
+      const next = [...this.tabs];
+      next.splice(Math.max(0, Math.min(index, next.length)), 0, { path, status: null, loading: false, error: null });
+      this.tabs = next;
+      this.persist();
+      void this.refreshStatuses();
+    }
+    await this.selectTab(path);
+  }
+
+  /**
+   * Whether `path` can be moved out into a new window. Never the window's only
+   * tab (that would just reopen the same repository in a second window and
+   * leave this one empty), and never mid-switch (closeTab refuses then, which
+   * would leave the repository open in both windows).
+   */
+  canPopOut(path: string): boolean {
+    return IN_TAURI && !this.switching && this.tabs.length > 1 && this.hasTab(path);
+  }
+
+  /** Open `path` in a new window (placed at `origin` if given) and drop it here. */
+  async moveToNewWindow(path: string, origin: WindowOrigin | null = null): Promise<boolean> {
+    if (!this.canPopOut(path)) return false;
+    await commands.popOutRepo(path, origin);
+    await this.closeTab(path);
+    return true;
+  }
+
+  /**
+   * Another window has adopted `path`: drop it here. Returns "emptied" WITHOUT
+   * touching anything when it was this window's last tab — the caller decides
+   * whether the now-empty window closes, and an empty set is deliberately not
+   * persisted over the session the repository came from.
+   */
+  async handOff(path: string): Promise<"removed" | "emptied"> {
+    if (this.tabs.length === 1 && this.hasTab(path)) return "emptied";
+    await this.closeTab(path);
+    return "removed";
   }
 
   /** Refresh lightweight branch/dirty/ahead-behind status for every open tab. */
