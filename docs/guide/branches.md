@@ -25,7 +25,7 @@ On a busy repository, **pin** the few branches you care about and **Focus** the 
 
 - **Pin** — right-click a local or remote branch (sidebar or graph label) ▸ **Pin** to add it to the sidebar's **Pinned** section; unpin from the same menu or the row's hover button. Pins are per repository, survive renames, and behave like any branch row.
 - A pinned branch that's deleted or pruned stays listed, greyed out, until you unpin it.
-- **Focus** (in the Pinned header) narrows the graph to pinned branches plus `HEAD`. Each run of commits with no ref folds into one row showing the count and date range; click it or press `Enter` to expand. **Collapse all** folds them back. Focus is greyed out until something is pinned.
+- **Focus** (in the Pinned header) narrows the graph to pinned branches plus `HEAD`. The latest five commits on each stay visible, counting from the tip and following the first parent at merges. Older straight runs of three or more commits without refs fold into a row with a count and date range. Click it or press `Enter` to expand. **Collapse all** folds older runs again. Focus is greyed out until something is pinned.
 - Turning Focus off restores your previous graph; it never changes your visibility choices.
 
 `⌘K` has **Pin Current Branch**, **Focus on Pinned Branches** and **Collapse All Folds**. Searching a hash in `⌘K` finds a folded commit and expands its run.

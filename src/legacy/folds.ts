@@ -69,8 +69,8 @@ export type GraphState = { fold: boolean; head: string; refSig: string };
 // Every window is its own process and any of them can toggle Focus for a repo,
 // so a fold that differs from the one the rows were streamed with is a full
 // reload on its own. In focus mode, row ORDER also depends on where HEAD and
-// the refs sit (a commit is its own row when it's HEAD or carries a chip,
-// folded when it doesn't), so a refs-only fast refresh can leave the positional
+// the refs sit (the tips and their recent first-parent history stay
+// visible), so a refs-only fast refresh can leave the positional
 // ancestor flags and the fold rows describing a layout that no longer exists,
 // even with the row count unchanged: any HEAD or ref change there is a full
 // reload too. Outside focus mode the fast path is unchanged.

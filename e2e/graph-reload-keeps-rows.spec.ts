@@ -71,3 +71,40 @@ test("Refresh keeps the old rows on screen until the new stream's first batch", 
   await page.waitForTimeout(300);
   expect(await paintedShare(page), "the new rows should be painted").toBeGreaterThan(before * 0.9);
 });
+
+test("Focus picks up a commit made between the graph walk and its refresh baseline", async ({ page, repo }) => {
+  repo.commit("Initial", { allowEmpty: true });
+  await page.goto("/");
+  await page.locator(".rt-dash").click();
+  await page.evaluate(() => {
+    const w = window as any;
+    const invoke = w.__e2eInvoke;
+    w.__e2eInvoke = async (cmd: string, args: unknown) => {
+      if (cmd === "graph_fast_refresh") {
+        const headOid = w.newHead;
+        return { headOid, seedTips: [headOid], refSig: headOid, fold: true };
+      }
+      const result = await invoke(cmd, args);
+      if (cmd === "load_graph") {
+        w.walkFinished = true;
+        return { ...result, fold: true };
+      }
+      return result;
+    };
+    w.__e2eHoldGraph = true;
+  });
+  await page.locator(".rt-db-add").click();
+  await page.waitForFunction(() => (window as any).walkFinished);
+  const oid = repo.commit("Just committed", { allowEmpty: true });
+  await page.evaluate((oid) => {
+    const w = window as any;
+    w.newHead = oid;
+    w.__e2eReleaseGraph();
+  }, oid);
+  await expect(page.locator(".hero-stat .n")).toHaveText("1");
+  // The watcher calls the same non-forced refresh as the workdir after commit.
+  await page.evaluate(() => (window as any).__e2eEmit("repo-changed", {}));
+  await expect(page.locator(".hero-stat .n")).toHaveText("2");
+  await page.locator('#refLocal [data-branch="main"]').click();
+  await expect(page.locator("#detail")).toContainText("Just committed");
+});

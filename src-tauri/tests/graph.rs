@@ -621,22 +621,51 @@ fn focus_stream_folds_linear_history() {
     let got = reconstruct(&batches);
     let oids = all_oids(&batches);
 
-    assert_eq!(got.rows.len(), 3, "tip, one fold row for the 8 unpinned commits, root");
-    assert_eq!(oids, vec![c[9].clone(), c[8].clone(), c[0].clone()]);
-    assert_eq!(got.rows[0].sha, short(&c[9]));
-    assert!(got.rows[0].fold.is_none() && got.rows[2].fold.is_none());
+    assert_eq!(got.rows.len(), 7, "five recent rows, older fold and root");
+    assert_eq!(oids, [9, 8, 7, 6, 5, 4, 0].map(|i| c[i].clone()));
+    for (row, oid) in got.rows[..5].iter().zip(c.iter().rev()) {
+        assert_eq!(row.sha, short(oid));
+        assert!(row.fold.is_none());
+    }
+    assert!(got.rows[6].fold.is_none());
 
-    let fold = got.rows[1].fold.as_ref().expect("row 1 is a fold row");
-    assert_eq!(fold.members.len(), 8);
-    assert_eq!(fold.count, 8);
-    assert_eq!(oids[1], fold.members[0], "a fold row's oid is its newest member's");
-    let expected: Vec<String> = (1..=8).rev().map(|i| c[i].clone()).collect();
+    let folded = &got.rows[5];
+    let fold = folded.fold.as_ref().expect("older history still folds");
+    assert_eq!(fold.count, 4);
+    assert_eq!(oids[5], fold.members[0], "a fold row's oid is its newest member's");
+    let expected: Vec<String> = (1..=4).rev().map(|i| c[i].clone()).collect();
     assert_eq!(fold.members, expected, "members newest first");
     assert!(fold.oldest <= fold.newest);
-    assert_eq!(got.rows[1].sha, "");
-    assert_eq!(got.rows[1].subject, "");
-    assert!(got.rows[1].refs.is_empty() && !got.rows[1].merge);
+    assert_eq!(folded.sha, "");
+    assert_eq!(folded.subject, "");
+    assert!(folded.refs.is_empty() && !folded.merge);
     assert!(!batches.last().unwrap().truncated);
+}
+
+#[test]
+fn focus_keeps_recent_work_on_detached_head_and_pinned_remote_after_new_commits() {
+    let (repo, c) = linear_repo("fold_recent", 20);
+    repo.must(&["update-ref", "refs/remotes/origin/topic", &c[19]]);
+    repo.must(&["checkout", "-q", "--detach", &c[8]]);
+    let path = repo.path();
+    let remote = ["origin/topic".to_string()];
+    let mut recent = vec![c[8].clone()];
+    for i in 1..=6 {
+        recent.push(repo.commit("new.txt", &format!("{i}\n"), &format!("new {i}")));
+        let mut batches = Vec::new();
+        stream_graph_core(&path, Some(&[]), Some(&remote), true, &HashSet::new(), 1, 2, usize::MAX,
+            || false, |batch| batches.push(batch));
+        let rows = reconstruct(&batches).rows;
+        let oids = all_oids(&batches);
+        let visible: HashSet<_> = oids.iter().zip(&rows).filter(|(_, r)| r.fold.is_none()).map(|(id, _)| id).collect();
+        for oid in recent.iter().rev().take(5).chain(c.iter().rev().take(5)) {
+            assert!(visible.contains(oid), "{oid} folded after new commit {i}");
+        }
+        assert!(rows.iter().any(|r| r.fold.is_some()), "older runs stay compact");
+        let flags = head_ancestor_flags_core(&path, Some(&[]), Some(&remote), true, &HashSet::new());
+        let ancestors: HashSet<_> = c[..8].iter().chain(&recent).collect();
+        assert_eq!(flags.flags, oids.iter().map(|id| ancestors.contains(id)).collect::<Vec<_>>());
+    }
 }
 
 #[test]
@@ -675,9 +704,9 @@ fn ancestor_flags_match_stream_row_count_and_order_outside_fold_mode() {
 
 #[test]
 fn ancestor_flags_match_stream_row_count_and_order_in_fold_mode() {
-    // main: c0..c9; HEAD on `side` at c2, so c9..c3 are NOT ancestors of HEAD
+    // main: c0..c13; HEAD on `side` at c2, so c13..c3 are NOT ancestors of HEAD
     // and c2..c0 are — a true/false mix across a fold row.
-    let (repo, c) = linear_repo("fold_flags", 10);
+    let (repo, c) = linear_repo("fold_flags", 14);
     repo.must(&["checkout", "-q", "-b", "side", &c[2]]);
     let path = repo.path();
     let head_anc: HashSet<String> = repo.must(&["rev-list", "HEAD"]).lines().map(str::to_string).collect();
@@ -696,7 +725,7 @@ fn ancestor_flags_match_stream_row_count_and_order_in_fold_mode() {
         if expanded.is_empty() {
             assert!(rows.iter().any(|r| r.fold.is_some()), "the c8..c3 run folds");
         } else {
-            assert_eq!(rows.len(), 10, "expanding a member unfolds its whole run");
+            assert_eq!(rows.len(), 14, "expanding a member unfolds its whole run");
         }
     }
 }
@@ -724,7 +753,7 @@ fn long_chain_respects_cap_and_flushes() {
     let walked: usize = rows.iter().map(|r| r.fold.as_ref().map_or(1, |f| f.members.len())).sum();
     assert!(walked <= 50, "the cap counts walked commits, held fold members included: {walked}");
     let fold = rows.iter().find_map(|r| r.fold.as_ref()).expect("the held run is released at the cap");
-    assert_eq!(fold.members[0], c[198]);
+    assert_eq!(fold.members[0], c[194]);
     assert_eq!(all_oids(&batches)[0], c[199]);
 }
 
@@ -765,8 +794,8 @@ fn focus_stream_on_a_run_longer_than_max_run_streams_before_the_walk_ends() {
 
     let rows = reconstruct(&batches).rows;
     let sizes: Vec<usize> = rows.iter().filter_map(|r| r.fold.as_ref().map(|f| f.members.len())).collect();
-    assert_eq!(sizes, vec![MAX_RUN, MAX_RUN, MAX_RUN, 8], "stacked fold rows of at most MAX_RUN commits");
+    assert_eq!(sizes, vec![MAX_RUN, MAX_RUN, MAX_RUN, 4], "stacked fold rows of at most MAX_RUN commits");
     assert_eq!(all_oids(&batches)[0], c[n - 1]);
     assert_eq!(all_oids(&batches).last(), Some(&c[0]));
-    assert_eq!(sizes.iter().sum::<usize>() + 2, n, "every commit lands in exactly one row");
+    assert_eq!(sizes.iter().sum::<usize>() + 6, n, "every commit lands in exactly one row");
 }

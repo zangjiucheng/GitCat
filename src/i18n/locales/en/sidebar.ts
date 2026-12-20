@@ -336,7 +336,7 @@ export default {
   unpin_named: "Unpin {name}",
   pinned_gone: "{name} no longer exists",
   focus: "Focus",
-  focus_tip: "Show only the pinned branches and HEAD, with each straight run of commits folded into one row",
+  focus_tip: "Show pinned branches and HEAD. Keep the latest 5 commits on each first-parent line visible and fold older runs.",
   focus_needs_pin: "Pin a branch first — Focus shows only pinned branches.",
   collapse_folds: "Collapse all",
   collapse_folds_tip: "Fold every expanded run of commits back into one row",

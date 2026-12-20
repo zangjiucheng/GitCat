@@ -126,7 +126,7 @@ export default {
   pin_current_branch_h: "把当前检出的分支加入侧栏的「已固定」,或从中移除",
   no_current_branch: "HEAD 处于分离状态 —— 请先检出一个分支再固定。",
   focus_pinned: "聚焦已固定的分支",
-  focus_pinned_h: "只显示已固定的分支和 HEAD,连续的提交折叠成一行",
+  focus_pinned_h: "只显示已固定的分支和 HEAD。每条分支沿第一父提交保留最近 5 条，折叠更早的连续提交。",
   unfocus_pinned: "退出聚焦已固定的分支",
   unfocus_pinned_h: "回到聚焦之前的提交图",
   collapse_folds: "全部重新折叠",
