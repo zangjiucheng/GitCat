@@ -3902,15 +3902,18 @@ async function tryFastRefresh(){
     dlog("reload", "FULL — focus mode changed, or HEAD/refs moved in focus mode"); return false;
   }
 
-  // Pure working-tree change (staging, an external edit): the entire ref set
-  // and HEAD are unchanged, so the graph needs no work at all — the caller's
-  // own workdir refresh updates the uncommitted-changes badge.
-  if(cur.refSig===lastRefSig && cur.headOid===loadedHeadOid){ dlog("reload", "no-op — pure worktree change (no graph work)"); return true; }
-
+  // Check actual membership BEFORE trusting the baseline. A commit can
+  // land between the last walk and snapshotGraphBaseline, so the signature
+  // and HEAD may already match even though the graph lacks the new tip.
   // Gate A — a current seed tip or HEAD is a commit we DON'T have loaded ⇒ new
   // commits exist (commit/merge/rebase/pull/fetch/…) ⇒ full reload.
   for(let i=0;i<cur.seedTips.length;i++) if(!loadedOids.has(cur.seedTips[i])){ dlog("reload", "FULL — new commits (Gate A: unloaded tip)"); return false; }
   if(cur.headOid!=null && !loadedOids.has(cur.headOid)){ dlog("reload", "FULL — new commits (Gate A: unloaded HEAD)"); return false; }
+
+  // Pure working-tree change (staging, an external edit): the entire ref set
+  // and HEAD are unchanged, so the graph needs no work at all — the caller's
+  // own workdir refresh updates the uncommitted-changes badge.
+  if(cur.refSig===lastRefSig && cur.headOid===loadedHeadOid){ dlog("reload", "no-op — pure worktree change (no graph work)"); return true; }
 
   // Gate B — a previously-loaded seed tip is gone ⇒ a branch was deleted or
   // moved backward, which can orphan commits we're still showing ⇒ full reload.

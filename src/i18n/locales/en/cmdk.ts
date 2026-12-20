@@ -130,7 +130,7 @@ export default {
   pin_current_branch_h: "Add or remove the checked-out branch in the sidebar's Pinned section",
   no_current_branch: "HEAD is detached — check out a branch to pin it.",
   focus_pinned: "Focus on Pinned Branches",
-  focus_pinned_h: "Show only the pinned branches and HEAD, folding straight runs of commits",
+  focus_pinned_h: "Show pinned branches and HEAD. Keep the latest 5 commits on each first-parent line visible and fold older runs.",
   unfocus_pinned: "Stop Focusing on Pinned Branches",
   unfocus_pinned_h: "Bring back the graph you had before Focus",
   collapse_folds: "Collapse All Folds",

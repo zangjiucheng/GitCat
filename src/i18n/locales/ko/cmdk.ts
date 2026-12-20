@@ -126,7 +126,7 @@ export default {
   pin_current_branch_h: "체크아웃한 브랜치를 사이드바의 고정됨 목록에 넣거나 빼요",
   no_current_branch: "HEAD가 분리된 상태예요 — 고정하려면 먼저 브랜치를 체크아웃해 주세요.",
   focus_pinned: "고정한 브랜치에 집중",
-  focus_pinned_h: "고정한 브랜치와 HEAD만 보여 주고, 이어진 커밋은 한 줄로 접어요",
+  focus_pinned_h: "고정한 브랜치와 HEAD만 표시해요. 각 브랜치에서 첫 번째 부모를 따라 최근 커밋 5개를 표시하고 이전 커밋은 접어요.",
   unfocus_pinned: "고정한 브랜치 집중 해제",
   unfocus_pinned_h: "집중하기 전의 그래프로 돌아가요",
   collapse_folds: "펼친 커밋 모두 접기",

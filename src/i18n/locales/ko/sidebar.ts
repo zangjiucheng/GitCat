@@ -275,7 +275,7 @@ export default {
   unpin_named: "{name} 고정 해제",
   pinned_gone: "{name} 브랜치가 더 이상 없어요",
   focus: "집중",
-  focus_tip: "고정한 브랜치와 HEAD만 보여 주고, 일직선으로 이어진 커밋은 한 줄로 접어요",
+  focus_tip: "고정한 브랜치와 HEAD만 표시해요. 각 브랜치에서 첫 번째 부모를 따라 최근 커밋 5개를 표시하고 이전 커밋은 접어요.",
   focus_needs_pin: "먼저 브랜치를 고정해 주세요 — 집중은 고정한 브랜치만 보여 줘요.",
   collapse_folds: "모두 접기",
   collapse_folds_tip: "펼친 커밋 묶음을 모두 다시 한 줄로 접어요",

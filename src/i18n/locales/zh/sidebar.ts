@@ -277,7 +277,7 @@ export default {
   unpin_named: "取消固定 {name}",
   pinned_gone: "{name} 已不存在",
   focus: "聚焦",
-  focus_tip: "只显示已固定的分支和 HEAD,每一串连续的提交折叠成一行",
+  focus_tip: "只显示已固定的分支和 HEAD。每条分支沿第一父提交保留最近 5 条，折叠更早的连续提交。",
   focus_needs_pin: "请先固定一个分支 —— 聚焦只显示已固定的分支。",
   collapse_folds: "全部折叠",
   collapse_folds_tip: "把展开过的提交串重新折叠成一行",
