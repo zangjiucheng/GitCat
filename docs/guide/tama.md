@@ -1,17 +1,19 @@
 ---
-description: Tama, GitCat's Safety-Manager mascot — what her reactions mean, and how to customize her expressions, motion, voice, skin, or hide her entirely.
+description: Rotate GitCat's 3D Tama, switch to animated portraits, adjust sounds or hide the mascot.
 ---
 
 # Tama
 
-Tama is the cat in the corner — the face of the [Safety Manager](/guide/undo-safety). She pins the snapshot before history-changing operations and reacts as things happen: working, celebrating a success, warning before something risky.
+Tama is the face of the [Safety Manager](/guide/undo-safety). She shares status messages in the sidebar and warns you before risky operations.
 
-Customize her in **Settings ▸ Tama**:
+**Tama 3D** is the default. Drag the figure in the sidebar or detail panel to turn her. You can also focus her with Tab and use the arrow keys. Double-click or press Home to reset the angle.
 
-- **Show Tama** — hide her portraits everywhere (status messages still show).
-- **Sound effects** — short chimes for her bigger moments, with volume and a Test button.
-- **Skin** — a bundled character, or one shipped by a [plugin](/guide/plugins).
-- **Motion** — Default, Calm or Lively.
-- **Expressions** — choose which face she makes for each moment.
+The model stays still until you turn it. Small icons and windows without WebGL 2 use a still render.
 
-Plugins can also make her [react](/plugins#tama-reactions) and ship [skins](/plugins#tama-skins).
+## Settings ▸ Tama
+
+- **Show Tama** controls the portraits. Status and error messages remain visible when you hide her.
+- **Sound effects** controls chimes and volume. Use **Test** to preview the sound.
+- **Skin** lets you switch to **Tama 2D** or an installed [plugin skin](/plugins#tama-skins). For these skins, **Motion** and **Expressions** control the animated reactions.
+
+Plugins can also make Tama [react to events](/plugins#tama-reactions).

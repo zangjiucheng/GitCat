@@ -547,6 +547,7 @@
       {/if}
       <div style="margin-bottom:8px"></div>
 
+      {#if settingsCtrl.tamaSkinPluginId}
       <h4 class="d-lab">{t("settings.motion")}</h4>
       <p class="mut" style="font-size:11.5px;margin:0 0 8px">
         {@html t("settings.motion_desc")}
@@ -586,6 +587,7 @@
           {t("settings.reset_expressions")}
         </button>
       </div>
+      {/if}
       {/if}
 
       {#if settingsCtrl.activeTab === "identity"}

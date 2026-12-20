@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { portrait } from "../../tama/portrait";
   import { detailCtrl, type TreeDir } from "./detail.svelte.ts";
   import { DIFF_ONLY_WINDOW } from "../../ipc/env";
   import * as bridge from "../../legacy/bridge";
@@ -88,7 +89,9 @@
 
 {#if detailCtrl.hero}
   <div class="tama-hero">
-    <img class="tama-hero-img" src={bridge.TAMA_IMG.hero} alt={detailCtrl.hero.kind === "empty" ? "Tama" : t("detail.hero_alt")} />
+    <canvas class="tama-figure" use:portrait width="390" height="500" role="slider"
+      aria-label="Tama 3D" aria-valuemin="-180" aria-valuemax="180" aria-valuenow="-8"></canvas>
+    <img class="tama-hero-img" src={settingsCtrl.tamaSkinPluginId ? bridge.TAMA_IMG.hero : undefined} alt={detailCtrl.hero.kind === "empty" ? "Tama" : t("detail.hero_alt")} />
     {#if detailCtrl.hero.kind === "loaded"}
       {#if settingsCtrl.tamaEnabled}
         <!-- eslint-disable-next-line svelte/no-at-html-tags -->

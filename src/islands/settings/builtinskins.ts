@@ -1,23 +1,6 @@
-// Built-in Tama characters (PER-53) — the registry, currently EMPTY.
-//
-// The mechanism ships; the content does not. GitCat used to bundle two hue-shift
-// recolours of Tama (Momo/pink, Sora/blue), but a global recolour tints her skin
-// too and reads as "off" rather than as a real alternate character, so they were
-// removed (PER-53 follow-up). This registry stays as the extension point: a
-// genuinely PAINTED alternate character (8 poses matching the keys below) can be
-// dropped in here as a `BuiltinSkin` and it becomes a no-install option in the
-// Settings → Tama → Skin picker. Until then, alternate characters come only from
-// SKIN PLUGINS (a plugin.json with a `tama.poses` map — see the "Tama skins"
-// section of docs/plugins.md), which let anyone bring their own art.
-//
-// A built-in (when present) is pure frontend: each pose is a real image asset
-// `import`ed here (Vite turns a `.webp` import into a hashed asset-URL string),
-// so `poses` is a plain poseKey -> URL map handed straight to bridge.applyTamaSkin
-// — no backend round-trip, which is why a built-in also works in design mode
-// (!IN_TAURI). `voicePitch` is a multiplier for legacy/sound.ts (a character can
-// sound different, not just look different); `copy.greeting` is surfaced once on
-// apply.
+import { painted } from "../../tama/painted";
 
+// The original portraits remain available alongside installed plugin skins.
 // The 8 painted poses every Tama look provides — the same keys as legacy/main.ts's
 // TAMA_IMG. A skin maps each to an image URL; any pose it omits falls back to the
 // built-in painted art (see tamaPose).
@@ -37,9 +20,9 @@ export interface BuiltinSkin {
   copy?: Record<string, string>;
 }
 
-// No built-in characters ship today (see the module note). To add a painted one:
-// import its 8 pose web/png assets and push a BuiltinSkin here.
-export const BUILTIN_SKINS: BuiltinSkin[] = [];
+export const BUILTIN_SKINS: BuiltinSkin[] = [
+  { id: "builtin:classic", name: "Tama 2D", poses: painted, voicePitch: 1 },
+];
 
 // Fast lookup by id for the picker's setTamaSkin / the boot-apply path. A built-in
 // id that isn't found returns undefined and the caller falls back to Default — the

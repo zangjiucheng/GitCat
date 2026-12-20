@@ -1,0 +1,9 @@
+.tama-figure{display:none;width:190px;height:auto;aspect-ratio:39 / 50;
+  background:url("./portrait.webp") center/contain no-repeat}
+.tama-model:not(.tama-off) .tama-figure{display:block}
+.tama-figure[data-ready]{background:none;cursor:grab;touch-action:none}
+.tama-figure[data-ready]:active{cursor:grabbing}
+#tamaNook{width:78px}
+.tama-model .sprite-wrap{will-change:auto;animation:none!important;transition:none}
+.tama-model .sprite-wrap> :is(.sprite,.spark,.zz),.tama-model .tama-hero-img{display:none;animation:none!important}
+.tama-model .about-tama{animation:none!important}

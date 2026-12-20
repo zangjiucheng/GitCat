@@ -48,7 +48,10 @@ class TamaGalleryState {
   open = $state(false);
   activeKey = $state<string | null>(null);
 
-  show(): void {
+  model = $state(false);
+
+  show(model = false): void {
+    this.model = model;
     this.open = true;
   }
 
