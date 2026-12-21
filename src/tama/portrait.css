@@ -7,3 +7,41 @@
 .tama-model .sprite-wrap{will-change:auto;animation:none!important;transition:none}
 .tama-model .sprite-wrap> :is(.sprite,.spark,.zz),.tama-model .tama-hero-img{display:none;animation:none!important}
 .tama-model .about-tama{animation:none!important}
+
+#tamaVisit {
+  display:none; position:absolute; right:-5px; bottom:1px; padding:0;
+  width:25px; height:25px; border-radius:50%; align-items:center; justify-content:center;
+  border:1px solid var(--border); color:var(--accent); background:var(--elevated);
+  box-shadow:0 2px 5px #0002; cursor:pointer;
+}
+.tama-model #tamaNook[data-ready] + #tamaVisit { display:flex }
+#tamaVisit:hover,#tamaVisit:focus-visible { color:var(--bg);background:var(--accent) }
+.tama-away #tamaNook { opacity:0; pointer-events:none }
+.tama-trip {
+  position:fixed; inset:0; overflow:hidden; z-index:110; pointer-events:none; user-select:none;
+}
+.tama-trip canvas { position:absolute; left:0; top:0; width:87px; height:112px }
+.tama-trip div {
+  position:absolute; box-sizing:border-box; padding:7px 11px;
+  font:600 12px/1.4 var(--display); color:var(--text); background:var(--elevated);
+  border:1px solid var(--accent); border-radius:12px 12px 12px 2px;
+  box-shadow:0 4px 14px #0003;
+}
+.tama-trip :is(strong,span) { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.tama-trip strong { color:var(--accent); font-size:13px; margin-bottom:2px }
+.tama-trip i {
+  position:absolute; width:21px; height:21px; transform:translate(-50%,-50%);
+  border-radius:50%; border:2px solid var(--accent); box-shadow:0 0 8px var(--accent);
+}
+.tama-trip:not([data-phase=inspect]) :is(i,div) { display:none }
+.tama-away #tamaVisit {
+  inset:50% auto auto 50%; transform:translate(-50%,-50%);
+  width:40px; height:40px; border-radius:13px; padding:0;
+}
+#tamaVisit .tama-house, .tama-away #tamaVisit svg:first-child { display:none }
+.tama-away #tamaVisit .tama-house { display:block }
+.tama-trip:is([data-phase=approach],[data-phase=return]) canvas { will-change:transform }
+.tama-trip canvas {
+  pointer-events:auto; cursor:grab; touch-action:none;
+}
+.tama-trip[data-phase=carry] canvas { cursor:grabbing }

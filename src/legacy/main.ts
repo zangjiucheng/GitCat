@@ -1,5 +1,6 @@
 // @ts-nocheck
-import { portrait } from "../tama/portrait";
+import { portrait, respondToGit } from "../tama/portrait";
+import { installVisits } from "../tama/visits";
 import { painted } from "../tama/painted";
 import poster from "../tama/portrait.webp";
 import { resolver } from "../islands/resolver/resolver.svelte.ts";
@@ -1882,7 +1883,12 @@ class TamaMascot{
     // "warn" calls in a row) doesn't replay the chime.
     const prevState=this.nook.dataset.state;
     this.nook.dataset.state=s;
+    respondToGit(s);
     if(prevState!==s){const kind=STATE_SOUND[s];if(kind)playTamaSound(kind);}
+    // Completion toasts must not resurrect the loading pose when they
+    // expire. Temporary hints and sticky safety warnings keep priority.
+    if((s==="curious" || s==="celebrate" || s==="greeting") &&
+       (this.sticky==="thinking" || this.sticky==="syncing")) this.sticky=null;
     if(cfg.sticky)this.sticky=s;
     if(!cfg.sticky&&cfg.dwell)this.dwellT=setTimeout(()=>this.set(this.sticky||"idle"),cfg.dwell*tamaDwellScale);
     if(!cfg.sticky&&!cfg.dwell)this.sticky=null;}
@@ -4135,6 +4141,29 @@ setTamaEnabled(loadSettings().tamaEnabled);
 // worth a startup toast). Async, so the two static images below paint the
 // built-ins first and repaintTamaSkin() swaps them once the skin resolves.
 portrait($("#tamaNook"));
+// A stop is a snapshot of a visible commit dot. Any graph replacement,
+// scroll, pan or zoom invalidates it. Never walk the full history here.
+installVisits($("#canvasWrap"), $("#tamaVisit"), manual => {
+  if(!G?.N || state.drag || view.cssW<220 || view.cssH<125) return null;
+  const graph=G, {scrollTop,panX}=state, {rowH}=layout, band=bandH();
+  const first=Math.max(0,Math.ceil(scrollTop/rowH));
+  const end=Math.min(G.N,Math.floor((scrollTop+view.cssH-band)/rowH));
+  const visible=[];
+  for(let r=first; r<end; r++){
+    const x=laneX(G.commitLane[r]);
+    if(!isFoldRow(r) && x>=10 && x<view.cssW-98) visible.push(r);
+  }
+  if(!visible.length) return null;
+  const row=manual && visible.includes(state.selectedRow) ? state.selectedRow :
+    visible[Math.floor(Math.random()*visible.length)];
+  const x=laneX(G.commitLane[row]);
+  return {
+    x, y:(row+.5)*rowH-scrollTop+band, sha:hhex(row), subject:msgOf(row),
+    current:()=>G===graph && !state.drag && state.scrollTop===scrollTop && state.panX===panX &&
+      layout.rowH===rowH && bandH()===band && x===laneX(G.commitLane[row]),
+  };
+}, ()=>loadSettings().tamaVisits);
+
 void applyPersistedTamaSkin().then(()=>{
   document.body.classList.toggle("tama-model", modelMode);
 });

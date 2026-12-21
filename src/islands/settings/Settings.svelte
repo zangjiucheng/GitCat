@@ -497,6 +497,13 @@
         <input type="checkbox" checked={settingsCtrl.tamaEnabled} onchange={(e) => settingsCtrl.setTamaEnabled((e.target as HTMLInputElement).checked)} />
         {t("settings.tama_show")}
       </label>
+      {#if !settingsCtrl.tamaSkinPluginId}
+      <label class="set-toggle" style="margin-bottom:10px">
+        <input type="checkbox" checked={settingsCtrl.tamaVisits} disabled={!settingsCtrl.tamaEnabled}
+          onchange={(e) => settingsCtrl.setTamaVisits((e.target as HTMLInputElement).checked)} />
+        {t("tamagallery.visits")}
+      </label>
+      {/if}
       <label class="set-toggle" style="margin-bottom:10px" title={t("settings.sound_hint")}>
         <input
           type="checkbox"

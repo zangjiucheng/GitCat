@@ -1,8 +1,13 @@
 <script lang="ts">
   import { portrait } from "../../tama/portrait";
+  import type { Reaction } from "../../tama/behavior";
   import { tamaGalleryCtrl, POSES, poseImg } from "./tamagallery.svelte.ts";
   import Sparkles from "@lucide/svelte/icons/sparkles";
   import { t } from "@/i18n/i18n.svelte.ts";
+
+  const expressions = ["rest", "greeting", "thinking", "working", "cheer", "concern", "sleep", "inspect"] as const;
+  let preview = $state<Reaction>("rest");
+  $effect(() => { if (!tamaGalleryCtrl.open) preview = "rest"; });
 
   function onKeydown(e: KeyboardEvent) {
     if (e.key === "Escape" && tamaGalleryCtrl.open) tamaGalleryCtrl.close();
@@ -23,8 +28,14 @@
     <div class="modal-body">
       {#if tamaGalleryCtrl.model}
         <div class="model-preview">
-          <canvas class="tama-figure" use:portrait width="390" height="500" role="slider"
+          <canvas class="tama-figure" use:portrait={preview} width="390" height="500" role="slider"
             aria-label="Tama 3D" aria-valuemin="-180" aria-valuemax="180" aria-valuenow="-8"></canvas>
+          <div class="expressions">
+            {#each expressions as key}
+              <button class="btn ghost" aria-pressed={preview === key}
+                onclick={() => preview = key}>{t(`tamagallery.${key}`)}</button>
+            {/each}
+          </div>
         </div>
       {:else}
         <div class="tg-grid">
@@ -44,6 +55,8 @@
 </div>
 
 <style>
-  .model-preview { display: grid; place-items: center; }
+  .model-preview { display: grid; place-items: center; gap: 14px; }
   .model-preview canvas { width: min(350px, 43vh, 100%); }
+  .expressions { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
+  .expressions button[aria-pressed=true] { background: var(--accent); color: var(--bg); }
 </style>

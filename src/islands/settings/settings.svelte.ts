@@ -279,6 +279,7 @@ export interface PersistedSettings {
   // personality trait of the app, not a bug users need to opt out of a
   // regression for.
   tamaEnabled: boolean;
+  tamaVisits: boolean;
   // PER-47/PER-53: id of the Tama look currently active, or null for the default
   // painted portraits. Broadened in PER-53 to hold EITHER a "builtin:*" character
   // id (Momo/Sora — see builtinskins.ts) OR an installed plugin's id; the field
@@ -341,6 +342,7 @@ export const DEFAULTS: PersistedSettings = {
   snapshotRetentionCount: 25,
   snapshotRetentionDays: 14,
   tamaEnabled: true,
+  tamaVisits: true,
   tamaSkinPluginId: null,
   tamaMotionPreset: "default",
   tamaPoseOverrides: {},
@@ -622,6 +624,7 @@ class SettingsState {
   snapshotRetentionCount = $state(BOOT.snapshotRetentionCount);
   snapshotRetentionDays = $state(BOOT.snapshotRetentionDays);
   tamaEnabled = $state(BOOT.tamaEnabled);
+  tamaVisits = $state(BOOT.tamaVisits);
 
   // ── Tama motion + expression remap (PER-54) — app-level, pure frontend ────
   // The motion preset drives her idle-animation liveliness + state-change timing
@@ -933,6 +936,7 @@ class SettingsState {
     this.snapshotRetentionCount = s.snapshotRetentionCount;
     this.snapshotRetentionDays = s.snapshotRetentionDays;
     this.tamaEnabled = s.tamaEnabled;
+    this.tamaVisits = s.tamaVisits;
     this.tamaSkinPluginId = s.tamaSkinPluginId;
     this.tamaSkinError = "";
     this.tamaMotionPreset = s.tamaMotionPreset;
@@ -1068,6 +1072,11 @@ class SettingsState {
     this.snapshotRetentionDays = n;
     saveSettings({ snapshotRetentionDays: n });
     void pushSafetySettings();
+  }
+
+  setTamaVisits(v: boolean): void {
+    this.tamaVisits = v;
+    saveSettings({ tamaVisits: v });
   }
 
   setTamaEnabled(v: boolean): void {
