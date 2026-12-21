@@ -136,9 +136,8 @@ export default {
 
   // 스킨
   skin: "스킨",
-  skin_desc:
-    "Tama의 모습과 목소리를 선택하세요 — 기본 그림 초상화, 내장 캐릭터, 설치된 플러그인이 제공하는 스킨 중에서 고를 수 있어요.",
-  skin_default: "기본값(내장)",
+  skin_desc: "Tama를 드래그해 3D 모델을 돌려 보세요. 움직이는 표정을 보려면 Tama 2D나 플러그인 스킨을 선택하세요.",
+  skin_default: "Tama 3D",
 
   // 움직임
   motion: "움직임",

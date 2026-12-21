@@ -293,6 +293,7 @@ describe("loadSettings / saveSettings — localStorage persistence", () => {
       snapshotRetentionCount: 25,
       snapshotRetentionDays: 14,
       tamaEnabled: true,
+      tamaVisits: true,
       tamaSkinPluginId: null,
       tamaMotionPreset: "default",
       tamaPoseOverrides: {},
@@ -323,6 +324,7 @@ describe("loadSettings / saveSettings — localStorage persistence", () => {
       snapshotRetentionCount: 25,
       snapshotRetentionDays: 14,
       tamaEnabled: true,
+      tamaVisits: true,
       tamaSkinPluginId: null,
       tamaMotionPreset: "default",
       tamaPoseOverrides: {},
@@ -351,6 +353,7 @@ describe("loadSettings / saveSettings — localStorage persistence", () => {
       snapshotRetentionCount: 25,
       snapshotRetentionDays: 14,
       tamaEnabled: true,
+      tamaVisits: true,
       tamaSkinPluginId: null,
       tamaMotionPreset: "default",
       tamaPoseOverrides: {},
@@ -388,6 +391,7 @@ describe("loadSettings / saveSettings — localStorage persistence", () => {
       snapshotRetentionCount: 25,
       snapshotRetentionDays: 14,
       tamaEnabled: true,
+      tamaVisits: true,
       tamaSkinPluginId: null,
       tamaMotionPreset: "default",
       tamaPoseOverrides: {},
@@ -942,12 +946,12 @@ describe("tama skin — setTamaSkin (interactive picker)", () => {
 });
 
 describe("tama skin — built-in characters (PER-53)", () => {
-  it("ships no built-in characters today; the picker's list mirrors BUILTIN_SKINS (empty)", () => {
-    // The hue-shift recolor built-ins (Momo/Sora) were removed — a global recolor
-    // tints Tama's skin and reads as "off". The mechanism stays for a future
-    // PAINTED built-in; until then alternate characters come from skin plugins.
-    expect(BUILTIN_SKINS).toEqual([]);
-    expect(settingsCtrl.builtinSkins).toEqual([]);
+  it("can switch back to the original 2D artwork without a plugin", async () => {
+    expect(settingsCtrl.builtinSkins).toEqual(BUILTIN_SKINS);
+    await settingsCtrl.setTamaSkin("builtin:classic");
+    expect(commands.loadPluginSkin).not.toHaveBeenCalled();
+    expect(bridge.applyTamaSkin).toHaveBeenCalledWith(BUILTIN_SKINS[0].poses, 1);
+    expect(loadSettings().tamaSkinPluginId).toBe("builtin:classic");
   });
 
   it("an unrecognised builtin:* id coerces to Default (clears + persists null), never loading it as a plugin", async () => {

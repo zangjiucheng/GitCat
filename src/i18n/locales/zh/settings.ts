@@ -133,9 +133,8 @@ export default {
 
   // 皮肤
   skin: "皮肤",
-  skin_desc:
-    "为 Tama 选择一种外观 — 以及声音:她默认的手绘画像、内置的某个角色,或由已安装插件提供的皮肤。",
-  skin_default: "默认(内置)",
+  skin_desc: "拖动 Tama 可以旋转 3D 模型。选择 Tama 2D 或插件皮肤可使用动画表情。",
+  skin_default: "Tama 3D",
 
   // 动态
   motion: "动态",

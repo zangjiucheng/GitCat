@@ -137,9 +137,8 @@ export default {
 
   // Skin
   skin: "Skin",
-  skin_desc:
-    "Choose a look — and voice — for Tama: her default painted portraits, one of the bundled characters, or a skin shipped by an installed plugin.",
-  skin_default: "Default (built-in)",
+  skin_desc: "Drag Tama to turn the 3D model. Choose Tama 2D or a plugin skin for animated expressions.",
+  skin_default: "Tama 3D",
 
   // Motion
   motion: "Motion",
