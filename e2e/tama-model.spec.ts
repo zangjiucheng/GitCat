@@ -12,8 +12,6 @@ test("Tama shares the colour and outline passes and reuses them for status hints
       return original.apply(this, args);
     };
   });
-  const meshes: string[] = [];
-  page.on("request", r => { if (r.url().endsWith("Tama.glb")) meshes.push(r.url()); });
   await page.goto("/");
   const figure = page.locator("#tamaNook");
   await expect(figure).toHaveAttribute("data-ready", "true");
@@ -53,6 +51,18 @@ test("Tama shares the colour and outline passes and reuses them for status hints
 
   await figure.press("Home");
   await expect(figure).toHaveAttribute("aria-valuenow", "-8");
+});
+
+test("the gallery shares the sidebar mesh and preserves rotation across expressions", async ({ page }) => {
+  // Check the eight rendered poses without competing with intermediate
+  // animation frames on software WebGL. Motion is exercised separately.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const meshes: string[] = [];
+  page.on("request", r => { if (r.url().endsWith("Tama.glb")) meshes.push(r.url()); });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Skip", exact: true }).click();
+  const figure = page.locator("#tamaNook");
+  await expect(figure).toHaveAttribute("data-ready", "true");
   await figure.click({ clickCount: 7 });
   const gallery = page.locator(".model-preview canvas");
   await expect(gallery).toHaveAttribute("data-ready", "true");
@@ -160,12 +170,19 @@ test("nearby pointer, pet, wink and git operation priority", async ({ page }) =>
 });
 
 test("Tama visits a visible commit without intercepting graph input", async ({ page }) => {
+  await page.clock.install();
   await page.goto("/");
   await page.getByRole("button", { name: "Skip", exact: true }).click();
+  await expect(page.locator("#tamaNook")).toHaveAttribute("data-ready", "true");
+  // The click can take longer than a whole walk on software WebGL.
+  // Hold each phase until its assertions have run, then skip to arrival.
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 1000)));
+  const walkMs = 4000; // walk() caps the longest trip at 3800 ms.
   const visit = page.locator("#tamaVisit");
   await visit.click();
   const trip = page.locator(".tama-trip");
   await expect(trip).toHaveAttribute("data-phase","approach");
+  await page.clock.fastForward(walkMs);
   await expect(trip).toHaveAttribute("data-phase","inspect");
   await expect(trip).toHaveCSS("pointer-events","none");
   await expect(trip.locator("strong")).not.toBeEmpty();
@@ -173,10 +190,12 @@ test("Tama visits a visible commit without intercepting graph input", async ({ p
   await page.mouse.move(520, 250);
   await page.mouse.wheel(0, 180);
   await expect(trip).toHaveCount(1);
+  await page.clock.fastForward(3000);
   await expect(trip).toHaveAttribute("data-phase", "rest");
   await expect(visit).toHaveAccessibleName("Call Tama home");
   await visit.click();
   await expect(trip).toHaveAttribute("data-phase","return");
+  await page.clock.fastForward(walkMs);
   await expect(trip).toHaveCount(0);
 });
 

@@ -4,7 +4,7 @@
 // real fixture repo through the mock backend (fixtures/tauriMock.ts).
 //
 // Chips are painted on the canvas, so a test finds one the way a user does:
-// by moving along the row until the label tooltip shows the ref's name.
+// by moving over the rows until the label tooltip shows the ref's name.
 import { test, expect } from "./fixtures/tauriMock";
 import type { Page } from "@playwright/test";
 import type { TempRepo } from "./fixtures/tempRepo";
@@ -35,14 +35,15 @@ async function open(page: Page) {
   await expect(page.locator("#cv")).toBeVisible();
 }
 
-/** Where on screen the chip naming `ref` is: scans each row left to right. */
+/** Each fixture row has one left-aligned chip. Probe the same x across
+ * rows before moving right, avoiding a scan of the entire subject column. */
 async function chipAt(page: Page, ref: string) {
   const box = (await page.locator("#cv").boundingBox())!;
   const tip = page.locator("#graphLabelTip");
   // A row is 26px, under a pinned one-row "Uncommitted changes" band.
-  for (let row = 0; row < 3; row++) {
-    const y = box.y + 26 + row * 26 + 13;
-    for (let x = box.x + 20; x < box.x + box.width - 220; x += 6) {
+  for (let x = box.x + 20; x < box.x + box.width - 220; x += 12) {
+    for (let row = 0; row < 3; row++) {
+      const y = box.y + 26 + row * 26 + 13;
       await page.mouse.move(x, y);
       if ((await tip.isVisible()) && (await tip.locator(".rt-name").allInnerTexts()).includes(ref)) return { x, y, row };
     }
@@ -100,7 +101,7 @@ test("hovering a chip dims the rows that aren't in that branch's history", async
   const moved = async (row: number, before: number[]) => (await line(row)).reduce((n, v, i) => n + Math.abs(v - before[i]), 0);
   const away = { x: 5, y: 26 * 8 }; // below the three rows, on no label
 
-  const { row } = await chipAt(page, "origin/feature");
+  const { x, y, row } = await chipAt(page, "origin/feature");
   const other = row === 0 ? 1 : 0;
   const box = (await page.locator("#cv").boundingBox())!;
   await page.mouse.move(box.x + away.x, box.y + away.y);
@@ -109,7 +110,7 @@ test("hovering a chip dims the rows that aren't in that branch's history", async
 
   // The fixture graph is drawn with no edges (one lane), so the traced history
   // is just the hovered commit: every other row dims.
-  await chipAt(page, "origin/feature");
+  await page.mouse.move(x, y);
   await expect.poll(() => moved(other, before)).toBeGreaterThan(1000);
   const dimmed = await moved(other, before);
 
