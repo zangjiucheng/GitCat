@@ -1,6 +1,7 @@
 // Shared on-demand WebGL rendering. Only the fixed, bundled mesh from
 // design/tama/model.py is supported. No scene graph, textures or frame loop.
 import url from "./Tama.glb?url";
+import { HAT_PART, santaHat } from "./santahat";
 
 // The spare byte after the normal packs a joint in the low nibble and
 // a material mask in the high nibble. Both passes reuse the same mesh.
@@ -29,6 +30,7 @@ uniform vec2 idleHands; // gather sleeves, rest cheek
 uniform vec4 life; // blink, head pitch, breath, wrist
 uniform float angle;
 uniform bool outline;
+uniform bool festive; // hat, red sweater and room above the head
 uniform float inkScale;
 uniform vec4 gaze; // x, y, tilt, raised ears
 uniform vec4 mood; // smile, wink, concern, wave
@@ -53,6 +55,9 @@ mat2 rot(float a) {
 void main() {
   vec3 p=position, n=normal, base=color.rgb;
   int id=int(part)&15, style=int(part)>>4;
+  // Dye the wool red and leave the cream hem and cuffs. The mesh's own
+  // red channel keeps the baked occlusion.
+  if (festive && style==3) base=vec3(.53,.026,.034)*(color.r/.83);
   // Work in the original head space so the weight shift never changes
   // which side owns a lash or the centre of the cat mouth.
   if (id>=1 && id<=6) {
@@ -212,8 +217,9 @@ void main() {
   p.y+=life.z*smoothstep(-.15,1.30,position.y);
   mat2 turn=rot(-angle);
   p.xz=turn*p.xz; n.xz=turn*n.xz;
-  float halfH=mix(2.46,4.05,motion.z);
-  p.y-=mix(2.25,.79,motion.z);
+  // Pull back just enough for the hat, keeping the bottom edge in place.
+  float halfH=festive ? mix(2.76,4.3,motion.z) : mix(2.46,4.05,motion.z);
+  p.y-=festive ? mix(2.55,1.04,motion.z) : mix(2.25,.79,motion.z);
   if (outline) {
     // Inverted hull. Displace in projected pixels, with a finer stroke
     // along the internal fringe and a lighter line on the wool.
@@ -237,6 +243,11 @@ void main() {
   vec3 albedo=srgb(base);
   vec3 lit=albedo*mix(vec3(.78,.59,.53),vec3(1.05,1.02,.98),soft);
   if (id==2 || id==3 || id==4 || id==6) lit=albedo;
+  if (id==2 && style==14) {
+    // Felt and fur: the same two-step warm ramp as the wool.
+    vec3 felt=mix(vec3(.66,.52,.50),vec3(.90,.84,.80),smoothstep(-.32,-.05,key));
+    lit=albedo*mix(felt,vec3(1.05,1.02,.98),smoothstep(.27,.50,key));
+  }
   if (id==2 && style==1 && local.z>.25) {
     // Flatten the cheek normals and paint a distance field under the
     // fringe. No view-dependent eye socket or nose shadow.
@@ -417,6 +428,7 @@ async function prepare() {
   gl.useProgram(program);
   gl.enable(gl.DEPTH_TEST);
   const hull = gl.getUniformLocation(program, "outline");
+  const dressed = gl.getUniformLocation(program, "festive");
   const inkScale = gl.getUniformLocation(program, "inkScale");
   const rotation = gl.getUniformLocation(program, "angle");
   for (const view of bufferViews.slice(0,2)) {
@@ -457,12 +469,36 @@ async function prepare() {
   // detail panel or resetting a rotation should not submit another draw.
   // Five shared samples per resting pose cover the whole breath. Limit
   // the cache to the default angle so dragging never retains extra frames.
+  // Built on the first festive draw, so the rest of the year pays nothing.
+  // Its own vertex array leaves the sparse pose attributes at zero.
+  let hat: { array: WebGLVertexArrayObject; count: number } | undefined;
+  function drawHat() {
+    if (!hat) {
+      const mesh = santaHat(), array = gl!.createVertexArray()!;
+      gl!.bindVertexArray(array);
+      const attributes = [[mesh.position, 3], [mesh.normal, 3], [mesh.color, 4],
+        [mesh.position.filter((_, i) => i % 3 === 0).fill(HAT_PART), 1]] as const;
+      attributes.forEach(([data, size], i) => {
+        gl!.bindBuffer(gl!.ARRAY_BUFFER, gl!.createBuffer());
+        gl!.bufferData(gl!.ARRAY_BUFFER, new Float32Array(data), gl!.STATIC_DRAW);
+        gl!.enableVertexAttribArray(i);
+        gl!.vertexAttribPointer(i, size, gl!.FLOAT, false, 0, 0);
+      });
+      gl!.bindBuffer(gl!.ELEMENT_ARRAY_BUFFER, gl!.createBuffer());
+      gl!.bufferData(gl!.ELEMENT_ARRAY_BUFFER, new Uint16Array(mesh.index), gl!.STATIC_DRAW);
+      hat = { array, count: mesh.index.length };
+    }
+    gl!.bindVertexArray(hat.array);
+    gl!.drawElements(gl!.TRIANGLES, hat.count, gl!.UNSIGNED_SHORT, 0);
+    gl!.bindVertexArray(null);
+  }
   const idleFrames = new Map<number, HTMLCanvasElement>();
   return (target: HTMLCanvasElement, degrees: number, pose?: Pose, asleep = false) => {
     const resting = degrees === -8 && (asleep || !pose || Object.keys(pose).every(key => key === "breath"));
     const amplitude = asleep ? .028 : .018;
     const sample = Math.min(4, Math.round((pose?.breath ?? 0)*4/amplitude));
-    const key = sample + (asleep ? 5 : 0);
+    const festive = document.documentElement.dataset.theme === "winter";
+    const key = sample + (asleep ? 5 : 0) + (festive ? 10 : 0);
     const cached = resting && idleFrames.get(key);
     const ctx = target.getContext("2d");
     if (!ctx || gl.isContextLost()) return false;
@@ -478,13 +514,16 @@ async function prepare() {
     gl.uniform4f(mood, pose?.smile ?? 0, pose?.wink ?? 0, pose?.worry ?? 0, pose?.wave ?? 0);
     gl.uniform4f(motion, pose?.lens ?? 0, pose?.step ?? 0, pose?.full ? 1 : 0, pose?.think ?? 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.uniform1i(dressed, festive ? 1 : 0);
     gl.uniform1i(hull, 0);
     gl.drawElements(gl.TRIANGLES, indices.count, indices.componentType, 0);
+    if (festive) drawHat();
     gl.uniform1i(hull, 1);
     gl.uniform1f(inkScale, pose?.full ? 1.36 : 1);
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.FRONT);
     gl.drawElements(gl.TRIANGLES, meshes[0].extras.outlineCount, indices.componentType, 0);
+    if (festive) drawHat();
     gl.disable(gl.CULL_FACE);
     // Snapshot synchronously, before the browser discards the drawing buffer.
     // The two portraits keep their own angles without retaining two contexts.

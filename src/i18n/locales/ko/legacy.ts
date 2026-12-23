@@ -42,6 +42,11 @@ export default {
   dialog_error: "대화상자 오류 — {error}",
   not_a_repo: '"{repo}"은(는) git 저장소가 아니에요.',
   safety_armed: "Safety Manager 준비 완료다옹 — 평소 히스토리를 바꾸기 전엔 먼저 스냅샷을 찍어둔다옹.",
+  winter_on: "모자 쓰고 전구도 켰어요. 메리 크리스마스, 따뜻하게 커밋해요. にゃ〜",
+  winter_invite_title: "곧 크리스마스예요!",
+  winter_invite_body: "산타 모자를 꺼내 왔어요. GitCat도 함께 꾸며 볼까요? 1월 중순이 되면 알아서 정리해 둘게요.",
+  winter_invite_yes: "꾸미기",
+  winter_invite_no: "나중에",
   op_working: "처리 중",
   // `.jp`는 색+굵기 강조(`.hero-bubble .jp`, `.tama-cheer .cheer-txt .jp`)로,
   // 타마의 감탄사에 붙는 자리예요.

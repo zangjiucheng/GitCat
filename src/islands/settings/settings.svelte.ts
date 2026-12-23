@@ -35,10 +35,20 @@ import * as bridge from "../../legacy/bridge";
 import { IN_TAURI } from "../../ipc/env";
 import { t, be } from "@/i18n/i18n.svelte.ts";
 import { pluginsCtrl } from "../plugins/plugins.svelte.ts";
+import { christmasSeason, themeBeforeWinter } from "../../legacy/season.ts";
 import { BUILTIN_SKINS, builtinSkinById, isBuiltinSkinId, type BuiltinSkin } from "./builtinskins.ts";
 import type { ConfigEntry, ConfigScope, GitIdentity, Plugin, RawConfigEntry } from "../../ipc/bindings";
 
-export type ThemeMode = "system" | "light" | "dark";
+export type ThemeMode = "system" | "light" | "dark" | "winter";
+
+// "winter" is a warm Christmas theme with snowfall (see index.html's
+// [data-theme="winter"] + legacy/winter.ts), offered only around Christmas
+// (legacy/season.ts). Tama suggests it; it is never switched on by date alone.
+export const THEME_MODES: ThemeMode[] = ["system", "light", "dark", "winter"];
+
+export function isThemeMode(v: unknown): v is ThemeMode {
+  return typeof v === "string" && (THEME_MODES as string[]).includes(v);
+}
 
 // ── Git config: curated fields ────────────────────────────────────────────
 // A small, deliberately-not-exhaustive set of well-known keys with dedicated
@@ -367,6 +377,9 @@ export function loadSettings(): PersistedSettings {
     // not a silent no-op) — every consumer of loadSettings() should be able
     // to trust this field is always a valid finite 0-1 number, not just the
     // one call site (the volume slider) that happens to go through the setter.
+    if (!isThemeMode(merged.themeMode)) merged.themeMode = DEFAULTS.themeMode;
+    // Out of season the easter egg is dormant: go back to the theme it replaced.
+    if (merged.themeMode === "winter" && !christmasSeason()) merged.themeMode = themeBeforeWinter();
     merged.soundEffectsVolume = Number.isFinite(merged.soundEffectsVolume) ? clamp01(merged.soundEffectsVolume) : DEFAULTS.soundEffectsVolume;
     // Same read-boundary discipline: a corrupt blob whose tamaPoseOverrides is a
     // non-plain-object (string/array/null) would survive the shallow spread — coerce
@@ -607,6 +620,8 @@ class SettingsState {
 
   // ── app-level prefs (instant-apply, no Save button) ─────────────────────
   themeMode = $state<ThemeMode>(BOOT.themeMode);
+  // Whether the theme picker lists winter — refreshed on every open.
+  winterAvailable = $state(christmasSeason() !== null);
   cherryPickRecordOriginDefault = $state(BOOT.cherryPickRecordOriginDefault);
   autoCheckUpdates = $state(BOOT.autoCheckUpdates);
   useNightlyChannel = $state(BOOT.useNightlyChannel);
@@ -919,6 +934,7 @@ class SettingsState {
     this.activeTab = "general";
     const s = loadSettings();
     this.themeMode = s.themeMode;
+    this.winterAvailable = christmasSeason() !== null;
     this.cherryPickRecordOriginDefault = s.cherryPickRecordOriginDefault;
     this.autoCheckUpdates = s.autoCheckUpdates;
     this.useNightlyChannel = s.useNightlyChannel;
@@ -966,7 +982,10 @@ class SettingsState {
 
   setThemeMode(mode: ThemeMode): void {
     this.themeMode = mode;
-    bridge.applyThemeMode(mode); // applies to the DOM AND persists — see legacy/main.ts
+    // Applies to the DOM AND persists — see legacy/main.ts. The winter
+    // Tama notice lives in applyTheme (single choke point, boot-suppressed,
+    // temporary only) so every entry path notices exactly once.
+    bridge.applyThemeMode(mode);
   }
 
   setCherryPickRecordOriginDefault(v: boolean): void {

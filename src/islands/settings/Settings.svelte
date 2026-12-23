@@ -145,6 +145,7 @@
           <option value="system">{t("settings.theme_system")}</option>
           <option value="light">{t("settings.theme_light")}</option>
           <option value="dark">{t("settings.theme_dark")}</option>
+          {#if settingsCtrl.winterAvailable}<option value="winter">{t("settings.theme_winter")}</option>{/if}
         </select>
       </div>
 

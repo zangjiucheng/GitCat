@@ -250,6 +250,7 @@ export function installVisits(
     tick();
   });
   window.addEventListener("focus", tick);
+  window.addEventListener("tama-outfit", tick);
   document.addEventListener("visibilitychange", tick);
   reduce.addEventListener("change", tick);
   new MutationObserver(() => {

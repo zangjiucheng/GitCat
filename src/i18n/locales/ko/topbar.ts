@@ -18,6 +18,7 @@ export default {
   undo: "실행 취소",
   undo_tip: "전역 실행 취소 — Safety Manager ({undoKey})",
   theme_tip: "테마 전환",
+  settings_tip: "설정",
   loading_repo: "저장소를 불러오는 중…",
   loading: "불러오는 중…",
 };

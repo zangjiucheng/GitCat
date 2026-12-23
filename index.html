@@ -59,6 +59,39 @@
   --skin:#F2D4B4; --skin-line:#8C6C4C; --eye:#F5B843; --eye-dark:#A96C14; --eye-lite:#FFD888;
   --sweater:#EADCC0; --sweater-line:#B49D74; --mouth:#CB6F65; color-scheme:dark;
 }
+/* Winter: Christmas by lamplight. Mulled-wine base, pine borders and holly,
+   candle gold for the accent so red stays reserved for danger. Seasonal, see
+   legacy/season.ts. Canvas picks these up via readTheme(). */
+:root[data-theme="winter"]{
+  --bg:#1C0E0E; --panel:#2B1414; --elevated:#3A1C1A; --border:#5E3429;
+  --text:#FFF3E2; --muted:#CFAF9A; --accent:#F6C35B; --on-accent:#2A1208; --accent2:#7CC48A;
+  --danger:#FF7A66; --warning:#F5D060; --success:#7FD08A;
+  --l0:#6CC287; --l1:#F2746B; --l2:#F6C35B; --l3:#E9A0B4; --l4:#B9D36C; --l5:#F29A55; --l6:#7CC9B8;
+  --brand-hi:#FFDE94; --brand-lo:#E5533D;
+  --fur:#E8B06A; --fur-shade:#C88A3E; --fur-line:#3B2C1B; --ear-in:#DC8B99;
+  --skin:#F2D4B4; --skin-line:#8C6C4C; --eye:#F5B843; --eye-dark:#A96C14; --eye-lite:#FFD888;
+  --sweater:#B3322F; --sweater-line:#7E2A2A; --mouth:#CB6F65; color-scheme:dark;
+}
+/* Snowfall overlay: above the app chrome, below scrims/popovers (z 300+),
+   never interactive. */
+.winter-snow{position:fixed;inset:0;z-index:60;pointer-events:none}
+/* The one loud piece: a pine bough across the top, strung with lights. */
+:root[data-theme="winter"] .topbar{--panel:#17382A;--elevated:#21493A;--border:#3B6B54;--muted:#B5CDB9;background:var(--panel);border-bottom-color:#0E2219}
+:root[data-theme="winter"] .topbar::after{content:"";position:absolute;left:0;right:0;top:100%;height:9px;pointer-events:none;
+  background:
+    radial-gradient(circle at 50% 4px,#FF6B57 0 2.4px,#FF6B5744 3px,transparent 5px) 0 0/112px 9px repeat-x,
+    radial-gradient(circle at 50% 4px,#FFD36B 0 2.4px,#FFD36B44 3px,transparent 5px) 28px 0/112px 9px repeat-x,
+    radial-gradient(circle at 50% 4px,#6FD08A 0 2.4px,#6FD08A44 3px,transparent 5px) 56px 0/112px 9px repeat-x,
+    radial-gradient(circle at 50% 4px,#FFF1D6 0 2.4px,#FFF1D644 3px,transparent 5px) 84px 0/112px 9px repeat-x}
+/* Tama's seasonal invitation, a bubble above her nook. */
+.winter-invite{position:fixed;left:12px;bottom:calc(var(--nook-h) + 10px);z-index:120;width:236px;box-sizing:border-box;padding:12px 14px;
+  background:#3A1C1A;color:#FFF3E2;border:1px solid #F6C35B;border-radius:14px 14px 14px 3px;box-shadow:0 10px 30px rgba(20,8,6,.35)}
+.winter-invite[hidden]{display:none}
+.winter-invite b{display:block;font-family:var(--display);font-size:14px;color:#F6C35B;margin-bottom:3px}
+.winter-invite p{margin:0 0 10px;font-size:12px;line-height:1.5}
+.winter-invite div{display:flex;gap:8px}
+.winter-invite .btn{padding:5px 12px;font-size:12px;background:transparent;border-color:#7A4A3A;color:#FFF3E2}
+.winter-invite #winterYes{background:#C8322E;border-color:#C8322E;color:#fff}
 *{box-sizing:border-box}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--text);font-family:var(--ui);font-size:13px;line-height:1.45;
@@ -2565,6 +2598,9 @@ body.diff-only .modal-foot{display:none}
       <button class="icon-btn" id="themeBtn" data-i18n-title="topbar.theme_tip" title="Toggle theme">
         <svg class="tb-ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 2.6a5.4 5.4 0 0 1 0 10.8z" fill="currentColor"/></svg>
       </button>
+      <button class="icon-btn" id="settingsBtn" data-i18n-title="topbar.settings_tip" title="Settings">
+        <svg class="tb-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+      </button>
     </div>
   </header>
 
@@ -2724,6 +2760,11 @@ body.diff-only .modal-foot{display:none}
 
 
 <!-- undo / rescue celebration popover -->
+<div class="winter-invite" id="winterInvite" role="region" data-i18n-aria="legacy.winter_invite_title" aria-label="It's almost Christmas!" hidden>
+  <b data-i18n="legacy.winter_invite_title">It's almost Christmas!</b>
+  <p data-i18n="legacy.winter_invite_body">I got my hat out. Shall I decorate GitCat too? I'll put everything back in mid-January.</p>
+  <div><button type="button" class="btn" id="winterYes" data-i18n="legacy.winter_invite_yes">Decorate</button><button type="button" class="btn" id="winterNo" data-i18n="legacy.winter_invite_no">Not now</button></div>
+</div>
 <div class="tama-cheer" id="tamaCheer"><img class="tama-pic" id="tamaCheerImg" alt="Tama, delighted"><div class="cheer-txt" id="tamaCheerTxt"></div></div>
 
 <script type="module" src="/src/main.ts"></script>

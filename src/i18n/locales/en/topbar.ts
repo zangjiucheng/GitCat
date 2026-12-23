@@ -25,6 +25,7 @@ export default {
   undo: "Undo",
   undo_tip: "Global Undo — Safety Manager ({undoKey})",
   theme_tip: "Toggle theme",
+  settings_tip: "Settings",
   loading_repo: "Loading repository…",
   loading: "Loading…",
 };

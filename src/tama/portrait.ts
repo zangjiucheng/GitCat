@@ -192,6 +192,8 @@ export function portrait(canvas: HTMLCanvasElement, preview: Reaction = "rest") 
   observer.observe(canvas);
   if (!gallery) listeners.add(settle);
   canvas.addEventListener("tama-return", schedule);
+  // A change of outfit repaints even a still, reduced-motion portrait.
+  window.addEventListener("tama-outfit", schedule);
 
   canvas.onpointerdown = e => {
     if (!e.isPrimary || e.button !== 0 || !canvas.dataset.ready) return;
@@ -282,6 +284,7 @@ export function portrait(canvas: HTMLCanvasElement, preview: Reaction = "rest") 
       visible = false;
       listeners.delete(settle);
       canvas.removeEventListener("tama-return", schedule);
+      window.removeEventListener("tama-outfit", schedule);
       clearTimeout(beat);
       observer.disconnect();
       clearTimeout(end);

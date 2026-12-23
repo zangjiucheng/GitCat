@@ -614,6 +614,12 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
+// Topbar gear — same entry as ⌘, above, so Settings is reachable without
+// the shortcut or ⌘K (the only entries before this button existed).
+document.getElementById("settingsBtn")?.addEventListener("click", () => {
+  settingsCtrl.show(bridge.CUR_REPO as unknown as string);
+});
+
 // @keymap-owns search.pickaxe
 // ⌘⇧F / Ctrl+Shift+F — Search Commit Content (pickaxe). The native menu owns
 // this accelerator too (menu.rs -> "pickaxe-search"), but there is no native
