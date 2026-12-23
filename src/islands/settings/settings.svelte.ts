@@ -585,9 +585,19 @@ const BOOT = loadSettings();
 class SettingsState {
   open = $state(false);
   activeTab = $state<SettingsTab>("general");
+  focusTarget = $state<"appearance" | null>(null);
 
   setActiveTab(tab: SettingsTab): void {
     this.activeTab = tab;
+  }
+
+  focusAppearance(): void {
+    this.activeTab = "general";
+    this.focusTarget = "appearance";
+  }
+
+  clearFocusTarget(): void {
+    this.focusTarget = null;
   }
 
   // ── Command line: "Install 'gitcat' command in PATH" (macOS only) ────────
@@ -978,6 +988,7 @@ class SettingsState {
   close(): void {
     if (this.identitySaving) return; // mid-save — same guard as every other modal's Close
     this.open = false;
+    this.focusTarget = null;
   }
 
   setThemeMode(mode: ThemeMode): void {

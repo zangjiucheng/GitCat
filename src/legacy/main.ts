@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { installWinterSnow } from "./winter";
-import { answerInvite, christmasSeason, rememberTheme, shouldInvite, themeBeforeWinter } from "./season";
+import { answerInvite, christmasSeason, rememberTheme, shouldInvite } from "./season";
 import { portrait, respondToGit } from "../tama/portrait";
 import { installVisits } from "../tama/visits";
 import { painted } from "../tama/painted";
@@ -1818,6 +1818,7 @@ function repaintTamaSkin(model){
     if(Tama.nook.dataset.state==="sleep") Tama.set("idle");
   } else if(activeTamaMotionPreset==="lively") startTamaIdleLoop();
   repaintTamaImages();
+  window.dispatchEvent(new Event("tama-outfit"));
 }
 function repaintTamaImages(){
   const spr=$("#sprite"); if(spr && spr.dataset.pose) spr.src=tamaPose(spr.dataset.pose);
@@ -2622,7 +2623,7 @@ const winterSnow=installWinterSnow();
 // Boot applies the persisted theme once (bottom of this file) — restoring a
 // saved winter is not "turning winter on", so the Tama notice is gated on
 // themeReady, set by applyThemeMode after that first call. Every later entry
-// into winter (Settings select via bridge, #themeBtn) notices exactly once.
+// into winter (Settings select via bridge, invitation) notices exactly once.
 let themeReady=false;
 function applyTheme(name){
   const prev=document.documentElement.getAttribute("data-theme");
@@ -2746,13 +2747,6 @@ function refKindLabel(kind){ return kind==="head"?"current":kind==="remote"?"rem
 // call site (500+ across the codebase, per an earlier audit) means this
 // setting needs zero wiring beyond this one function and one CSS rule.
 function setTamaEnabled(v){ document.body.classList.toggle("tama-off",!v); checkSeason(); }
-$("#themeBtn").addEventListener("click",()=>{
-  const cur=document.documentElement.getAttribute("data-theme")||(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light");
-  // Winter exits to whichever theme it replaced; re-entering it is via
-  // Settings ▸ Appearance.
-  if(cur==="winter") applyThemeMode(themeBeforeWinter());
-  else applyTheme(cur==="dark"?"light":"dark");
-});
 // painted-Tama celebration popover
 let cheerT=null;
 function cheer(msg,img: string|null=null){ $("#tamaCheerTxt").innerHTML=msg; $("#tamaCheerImg").src=img||tamaPose("happy"); const c=$("#tamaCheer"); c.classList.add("show");

@@ -141,7 +141,7 @@ export {
   doPush,
   doPushTo,
   // Settings island (src/islands/settings) calls this for its theme picker —
-  // applies "system"/"light"/"dark" to the DOM AND persists via
+  // applies "system"/"light"/"dark"/"winter" to the DOM AND persists via
   // settings.svelte.ts's saveSettings(), same live-re-export safety as
   // openRepo/pickRepo above (hoisted `function`, no TDZ risk).
   applyThemeMode,

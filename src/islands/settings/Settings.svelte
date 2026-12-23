@@ -77,6 +77,12 @@
       summonHotkeyCtrl.cancelRecording();
     }
   });
+  $effect(() => {
+    if (settingsCtrl.open && settingsCtrl.activeTab === "general" && settingsCtrl.focusTarget === "appearance") {
+      settingsCtrl.clearFocusTarget();
+      requestAnimationFrame(() => document.getElementById("appearanceSelect")?.focus());
+    }
+  });
   // Belt and braces: an island can be unmounted with its controller state still
   // true (DetailPanel swaps components out from under Detail/Workdir), and a
   // leaked scope would keep the stack modal forever.
@@ -139,9 +145,9 @@
       </div>
       <div class="mut" style="font-size:11.5px;margin:0 0 14px">{t("settings.language_hint")}</div>
 
-      <h4 class="d-lab">{t("settings.appearance")}</h4>
-      <div class="rm-form" style="margin-bottom:14px">
-        <select value={settingsCtrl.themeMode} onchange={onThemeChange}>
+      <label class="d-lab" for="appearanceSelect" style="display:block">{t("settings.appearance")}</label>
+      <div class="rm-form" style="margin-bottom:14px;max-width:220px">
+        <select id="appearanceSelect" value={settingsCtrl.themeMode} onchange={onThemeChange}>
           <option value="system">{t("settings.theme_system")}</option>
           <option value="light">{t("settings.theme_light")}</option>
           <option value="dark">{t("settings.theme_dark")}</option>

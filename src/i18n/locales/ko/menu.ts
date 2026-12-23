@@ -25,7 +25,7 @@ export default {
   pull: "풀",
   push: "푸시",
   refresh: "새로고침",
-  toggle_theme: "테마 전환",
+  toggle_theme: "외관 변경…",
   cmdk: "명령 팔레트…",
   code_search: "코드 검색…",
   pickaxe_search: "커밋 내용 검색…",

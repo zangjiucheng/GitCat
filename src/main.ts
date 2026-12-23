@@ -689,7 +689,8 @@ if (IN_TAURI) {
         sidebarCtrl.startNewBranch();
         break;
       case "toggle-theme":
-        document.getElementById("themeBtn")?.dispatchEvent(new MouseEvent("click"));
+        settingsCtrl.show(bridge.CUR_REPO as unknown as string);
+        settingsCtrl.focusAppearance();
         break;
       case "cmdk":
         cmdkCtrl.show();

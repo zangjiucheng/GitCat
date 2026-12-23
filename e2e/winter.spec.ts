@@ -16,9 +16,10 @@ async function open(page: Page, date: string, settings: object = {}) {
 const skipSetup = (page: Page) => page.getByRole("button", { name: "Skip", exact: true }).click();
 const theme = (page: Page) => page.evaluate(() => document.documentElement.getAttribute("data-theme"));
 
-test("Tama offers Christmas once, and the theme button restores the previous theme", async ({ page }) => {
+test("Tama offers Christmas once, and Settings switches Appearance cleanly without a topbar theme button", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await open(page, "2026-12-20T12:00:00", { themeMode: "light" });
+  await expect(page.locator("#themeBtn")).toHaveCount(0);
   const invite = page.locator("#winterInvite"), figure = page.locator("#tamaNook");
   await expect(invite).toBeVisible();
   expect(await theme(page)).toBe("light");
@@ -35,12 +36,24 @@ test("Tama offers Christmas once, and the theme button restores the previous the
   await page.reload();
   await skipSetup(page);
   expect(await theme(page)).toBe("winter");
-  await page.locator("#themeBtn").click();
+  await page.keyboard.press("Meta+k");
+  await page.keyboard.type("appearance");
+  await page.keyboard.press("Enter");
+  const appearance = page.locator("#appearanceSelect");
+  await expect(appearance).toBeVisible();
+  await expect(appearance).toBeFocused();
+  await expect(appearance).toHaveValue("winter");
+  await appearance.selectOption("light");
   expect(await theme(page)).toBe("light");
   await expect(page.locator("#winterSnow")).toHaveCount(0);
+  await appearance.selectOption("winter");
+  expect(await theme(page)).toBe("winter");
+  await expect(page.locator("#winterSnow")).toBeAttached();
+  await appearance.selectOption("light");
   await page.reload();
   await skipSetup(page);
   await expect(invite).toBeHidden();
+  expect(await theme(page)).toBe("light");
 });
 
 test("declining keeps the theme and is remembered", async ({ page }) => {

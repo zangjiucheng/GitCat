@@ -740,3 +740,23 @@ describe("ai settings entry copy", () => {
     expect(cmdk.ai_settings_h.toLowerCase()).toContain(ai.provider.toLowerCase());
   });
 });
+
+describe("appearance settings entry", () => {
+  beforeEach(() => resetCmdk());
+
+  it.each(["appearance", "theme", "dark", "light"])("lists Change Appearance for %s", (q) => {
+    cmdkCtrl.filter(q);
+    expect(cmdkCtrl.results.some((r: any) => r.id === "toggle-theme")).toBe(true);
+  });
+
+  it("opens Settings on General and targets the Appearance picker", () => {
+    settingsCtrl.activeTab = "tama";
+    cmdkCtrl.filter("appearance");
+    const entry = cmdkCtrl.results.find((r: any) => r.id === "toggle-theme") as any;
+    expect(entry).toBeTruthy();
+    entry.run();
+    expect(settingsCtrl.open).toBe(true);
+    expect(settingsCtrl.activeTab).toBe("general");
+    expect(settingsCtrl.focusTarget).toBe("appearance");
+  });
+});

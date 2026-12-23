@@ -1,7 +1,7 @@
 <script lang="ts">
   import { rebasePlanCtrl } from "./rebaseplan.svelte.ts";
   import type { PlanAction } from "./rebaseplan.svelte.ts";
-  import * as bridge from "../../legacy/bridge";
+  import { tamaImg } from "../../tama/outfit.svelte.ts";
   import { t } from "@/i18n/i18n.svelte.ts";
 
   const ACTIONS: PlanAction[] = ["pick", "edit", "squash", "fixup", "drop"];
@@ -56,7 +56,7 @@
 <div class="scrim" class:on={rebasePlanCtrl.open}>
   <div class="modal rebaseplan">
     <div class="modal-head">
-      <div class="modal-tama"><img class="tama-pic" src={bridge.TAMA_IMG.alarm} alt={t("rebaseplan.tama_alt")} /></div>
+      <div class="modal-tama"><img class="tama-pic" src={tamaImg("alarm")} alt={t("rebaseplan.tama_alt")} /></div>
       <div>
         <h3>{t("rebaseplan.header", { onto: rebasePlanCtrl.onto })}</h3>
         <p>{t("rebaseplan.subtitle")}</p>

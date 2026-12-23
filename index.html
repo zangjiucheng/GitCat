@@ -2576,10 +2576,10 @@ body.diff-only .modal-foot{display:none}
       <!-- Manual refresh: forces the same full resync the live file-watcher
            triggers on an external change (see src/main.ts's
            refreshFromExternalChange) — an explicit escape hatch for whenever
-           the graph looks out of sync with the repo on disk. Icon-only, like
-           themeBtn, since it needs no verb-label swap of its own (the
-           refresh it runs is near-instant and silently coalesces with any
-           auto-refresh already in flight). -->
+           the graph looks out of sync with the repo on disk. Icon-only, since
+           it needs no verb-label swap of its own (the refresh it runs is
+           near-instant and silently coalesces with any auto-refresh already in
+           flight). -->
       <button class="icon-btn" id="refreshBtn" data-i18n-title="topbar.refresh_tip" title="Refresh — resync with the repo on disk">
         <svg class="tb-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M2.5 8a5.5 5.5 0 0 1 9.6-3.7"/>
@@ -2594,9 +2594,6 @@ body.diff-only .modal-foot{display:none}
           <span data-i18n="topbar.undo">Undo</span>
         </span>
         <span class="badge" id="undoCount">214</span>
-      </button>
-      <button class="icon-btn" id="themeBtn" data-i18n-title="topbar.theme_tip" title="Toggle theme">
-        <svg class="tb-ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 2.6a5.4 5.4 0 0 1 0 10.8z" fill="currentColor"/></svg>
       </button>
       <button class="icon-btn" id="settingsBtn" data-i18n-title="topbar.settings_tip" title="Settings">
         <svg class="tb-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
