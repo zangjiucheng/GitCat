@@ -7,8 +7,10 @@ import type { Page } from "@playwright/test";
 
 async function open(page: Page) {
   await page.goto("/");
-  await page.locator(".repo-pick").click();
-  await page.locator(".db-add").click();
+  await page.locator(".rt-dash").click();
+  await page.locator(".rt-db-add").click();
+  // The Dashboard tab stays up (search focused) until the repo has loaded.
+  await expect(page.locator(".rt-dash-pane")).toHaveCount(0);
   await expect(page.locator("#cntLocal")).toHaveText("2");
 }
 

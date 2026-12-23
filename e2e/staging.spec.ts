@@ -32,7 +32,7 @@ import type { Page } from "@playwright/test";
 // that load the app WITHOUT this fixture), nothing here needs to dismiss the
 // setup wizard: tauriMock's installTauriMock already seeds
 // "gitcat.setupWizardDismissed" before every navigation (see e2e/open-repo.spec.ts,
-// which drives `.repo-pick` directly for the same reason).
+// which drives the Dashboard tab directly for the same reason).
 
 // Placement is read from the `gitcat.settings` localStorage blob at boot
 // (settings.svelte.ts's `BOOT.detailPanelPlacement`) — setting it via
@@ -55,8 +55,10 @@ async function setPlacement(page: Page, v: "right" | "bottom") {
 // arrived, i.e. that the repo is genuinely open before Ctrl+Shift+U is used
 // to jump to the working tree.
 async function openRepo(page: Page) {
-  await page.locator(".repo-pick").click();
-  await page.locator(".db-add").click();
+  await page.locator(".rt-dash").click();
+  await page.locator(".rt-db-add").click();
+  // The Dashboard tab stays up (search focused) until the repo has loaded.
+  await expect(page.locator(".rt-dash-pane")).toHaveCount(0);
   await expect(page.locator(".hero-stat .n")).toHaveText("1");
 }
 

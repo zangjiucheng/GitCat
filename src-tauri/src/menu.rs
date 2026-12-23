@@ -131,7 +131,7 @@ pub fn build(app: &AppHandle<Wry>, labels: &HashMap<String, String>) -> tauri::R
     let edit_menu = SubmenuBuilder::new(app, lb("sub.edit", "Edit")).cut().copy().paste().separator().select_all().build()?;
 
     let view_menu = {
-        let toggle_theme = MenuItemBuilder::with_id("toggle-theme", lb("toggle-theme", "Toggle Theme")).build(app)?;
+        let toggle_theme = MenuItemBuilder::with_id("toggle-theme", lb("toggle-theme", "Change Appearance…")).build(app)?;
         // No accelerator: ⌘K already works via the existing JS keydown
         // listener (see cmdk.svelte.ts) — this is a mouse-clickable way to
         // find the palette, not a second binding for the same shortcut.
@@ -270,8 +270,9 @@ pub fn build(app: &AppHandle<Wry>, labels: &HashMap<String, String>) -> tauri::R
         // dialog, so no "…" ellipsis. Ranked below the two Pull variants but
         // above Force Push, matching this menu's increasing-order-of-risk
         // ordering (a terminal is safe; the items below it are not).
-        // CmdOrCtrl+` mirrors the same shortcut's meaning in every other
-        // editor with an integrated terminal (VS Code, JetBrains IDEs, …).
+        // Ctrl+` (literal Control, every platform) is VS Code's own terminal
+        // toggle. Not CmdOrCtrl: macOS reserves ⌘` system-wide for "Move
+        // focus to next window", so the menu never saw it.
         let open_terminal = mk("open-terminal", "Open Terminal")?;
         // Force push: TWO separate items (never one item + a checkbox) so a
         // user can never reach the destructive raw-force action by

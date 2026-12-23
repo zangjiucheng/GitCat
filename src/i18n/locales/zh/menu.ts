@@ -23,7 +23,7 @@ export default {
   pull: "拉取",
   push: "推送",
   refresh: "刷新",
-  toggle_theme: "切换主题",
+  toggle_theme: "更改外观…",
   cmdk: "命令面板…",
   code_search: "搜索代码…",
   pickaxe_search: "搜索提交内容…",

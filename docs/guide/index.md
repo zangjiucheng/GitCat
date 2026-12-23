@@ -13,7 +13,7 @@ How to actually do things in GitCat: where they live, which key does what, and h
 ## A map of the window
 
 - **Repository tabs** — several repositories in one window, plus a pinned **Dashboard**. See [Opening a repository](/guide/opening-a-repository#working-on-several-repos-at-once).
-- **Top bar** — the repository name (click to switch), your branch, **Fetch / Pull / Push / Refresh**, the crosshair that recentres on `HEAD` (`⌘⇧H`), and the light/dark toggle.
+- **Top bar** — your branch, **Fetch / Pull / Push / Refresh**, the crosshair that recentres on `HEAD` (`⌘⇧H`), and the light/dark toggle.
 - **Sidebar** (left) — branches, remotes, tags and **Snapshots**. Right-click a branch for its actions; drag the edge to resize.
 - **Commit graph** (centre) — your history. The top row, **Uncommitted changes**, is your working directory. See [Reading the commit graph](/guide/commit-graph).
 - **Detail panel** (right, or bottom via Settings) — a selected commit's **Commit** and **Changes** tabs, or, for Uncommitted changes, the working-directory view where you [stage and commit](/guide/committing).

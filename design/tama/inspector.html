@@ -1,0 +1,473 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link rel="icon" href="data:," /><title>Tama · 几何检查</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      color: #f3e6d8;
+      background: #171517;
+      font: 15px/1.55 system-ui;
+    }
+    main {
+      padding: 24px;
+      max-width: 1440px;
+      margin: auto;
+    }
+    header,
+    nav,
+    footer,
+    section {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    header {
+      justify-content: space-between;
+    }
+    h1 {
+      font-size: 22px;
+    }
+    b,
+    a {
+      color: #f6b77c;
+    }
+    button,
+    select {
+      font: inherit;
+      background: #2c2726;
+      border: 1px solid #56463c;
+      color: inherit;
+      padding: 5px 11px;
+      border-radius: 7px;
+      cursor: pointer;
+    }
+    button:hover {
+      border-color: #f6b77c;
+    }
+    nav {
+      margin: 10px 0 18px;
+    }
+    aside {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      align-content: start;
+      padding: 17px;
+      border-radius: 10px;
+      background: #211e1e;
+    }
+    section {
+      align-items: stretch;
+      display: grid;
+      grid-template-columns: 245px 1fr;
+    }
+    article {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 420px;
+      overflow: hidden;
+      background: #1b191a;
+      border-radius: 10px;
+    }
+    figure {
+      margin: 0;
+      text-align: center;
+      min-width: 0;
+    }
+    canvas {
+      display: block;
+      margin: auto;
+      max-width: 100%;
+      max-height: 62vh;
+      object-fit: contain;
+    }
+    figcaption,
+    small {
+      color: #c5aca1;
+    }
+    input {
+      accent-color: #ffba80;
+    }
+    #angle {
+      flex: 1;
+    }
+    footer {
+      padding: 17px 0;
+    }
+    label {
+      cursor: pointer;
+    }
+    #sheets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+    }
+    #sheets a {
+      font-size: 14px;
+    }
+    @media (max-width: 800px) {
+      section {
+        grid-template-columns: 1fr;
+      }
+      aside {
+        grid-template-columns: repeat(4, 1fr);
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <h1><b>GitCat　/　Tama</b>　几何检查</h1>
+      <select aria-label="模型版本" id="version">
+        <option value="v4">第四版</option>
+        <option value="v3">第三版</option>
+        <option value="both">前后对照</option>
+      </select>
+    </header>
+    <nav>
+      <select aria-label="渲染模式" id="mode">
+        <option>原着色</option>
+        <option>灰模</option>
+        <option>剪影</option>
+      </select>
+      <select aria-label="取景" id="frame">
+        <option>头部</option>
+        <option>全身</option>
+        <option>躯干</option>
+        <option>头像</option>
+      </select>
+      <select aria-label="动作" id="pose">
+        <option>待机</option>
+        <option>闭眼笑</option>
+        <option>眨眼中</option>
+        <option>招手</option>
+        <option>放大镜</option>
+        <option>托腮</option>
+        <option>迈步</option>
+      </select>
+      <button id="bare">裸头</button><button id="eyes">眼睛与耳朵</button
+      ><button id="hair">完整发型</button><button id="sweater">毛衣</button
+      ><button id="all">全部</button>
+    </nav>
+    <section>
+      <aside></aside>
+      <article></article>
+    </section>
+    <footer>
+      <button id="spin">旋转 360°</button
+      ><input
+        type="range"
+        aria-label="角度"
+        id="angle"
+        min="0"
+        max="360"
+        step="1"
+      /><output></output>
+    </footer>
+    <nav id="angles"></nav>
+    <div id="sheets"><a href="turntable.mp4">360° 视频</a></div>
+  </main>
+  <script type="module">
+    import { assets } from "./assets.js";
+    import { prepare } from "./draw.js";
+    const $ = (s) => document.querySelector(s),
+      q = new URLSearchParams(location.search);
+    const names = [
+      "头部",
+      "眼睛睫毛",
+      "刘海",
+      "侧发",
+      "后发",
+      "猫耳",
+      "脖子",
+      "毛衣",
+      "尾巴",
+      "袖子手部",
+      "下身",
+      "饰品",
+      "五官细节",
+    ];
+    const frames = [
+      [1.99, 2.78, 1.02],
+      [4.05, 0.79, 0.78],
+      [1.85, 0.72, 1.13],
+      [2.46, 2.25, 0.78],
+    ];
+    const poses = [
+      {},
+      { smile: 0.9, ears: 0.14 },
+      { blink: 0.51 },
+      { wave: 1, smile: 0.9 },
+      { lens: 1 },
+      { think: 1 },
+      { step: 1 },
+    ];
+    const angles = [0, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 180];
+    const parts = (name, id) => {
+      if (id === 1)
+        return ["Cowlick", "Fringe"].includes(name)
+          ? 2
+          : [
+                "Hair cap",
+                "Back hair",
+                "Layer",
+                "Cascade",
+                "Nape",
+                "Ribbon",
+              ].includes(name)
+            ? 4
+            : 3;
+      if (id === 2) return name === "Cheeks" ? 0 : 12;
+      if ([3, 4, 6].includes(id)) return 1;
+      if (id === 5) return 5;
+      if (id === 7 || id === 8) return 9;
+      if (id === 10) return 8;
+      if (id === 9 || name === "Skirt") return 10;
+      if (name === "Neck") return 6;
+      if (["Sweater", "Hem"].includes(name)) return 7;
+      return 11;
+    };
+    const cache = {};
+    async function load(v) {
+      if (!cache[v])
+        cache[v] = (async () => {
+          const ranges = await (await fetch(v + ".json")).json();
+          return prepare(
+            v + ".glb",
+            ranges.map(([name, id, first, length]) => [
+              parts(name, id),
+              first,
+              length,
+            ]),
+          );
+        })();
+      return cache[v];
+    }
+    const root = $("article"),
+      controls = $("aside"),
+      version = $("#version"),
+      frame = $("#frame"),
+      mode = $("#mode"),
+      pose = $("#pose"),
+      angle = $("#angle");
+    for (const option of version.options) {
+      const needs = option.value === "both" ? ["v3", "v4"] : [option.value];
+      option.disabled = needs.some(
+        (id) => !assets.includes(id + ".glb") || !assets.includes(id + ".json"),
+      );
+    }
+    version.value =
+      Array.from(version.options).find(
+        (o) => !o.disabled && o.value === q.get("v"),
+      )?.value ?? version.querySelector("option:enabled").value;
+    const selected = (key, count) => {
+      const n = Number(q.get(key));
+      return Number.isInteger(n) && n >= 0 && n < count ? n : 0;
+    };
+    frame.selectedIndex = q.has("f") ? selected("f", frames.length) : 1;
+    angle.value = q.get("a") || 45;
+    mode.selectedIndex = selected("m", mode.options.length);
+    for (const name of names)
+      controls.insertAdjacentHTML(
+        "beforeend",
+        "<label><input type=checkbox checked> " + name + "</label>",
+      );
+    const inputs = Array.from(controls.querySelectorAll("input"));
+    const masks = {
+      bare: 1,
+      eyes: 35,
+      hair: 63 + 4096,
+      sweater: 64 + 128 + 512,
+      all: 8191,
+    };
+    for (const [name, mask] of Object.entries(masks))
+      $("#" + name).onclick = () => {
+        inputs.forEach((input, i) => (input.checked = !!(mask & (1 << i))));
+        frame.selectedIndex = name === "all" ? 1 : name === "sweater" ? 2 : 0;
+        if (name === "bare") mode.selectedIndex = 1;
+        update();
+      };
+    function canvas(v) {
+      const el = document.createElement("figure"),
+        c = document.createElement("canvas"),
+        text = document.createElement("figcaption");
+      text.textContent = v.toUpperCase();
+      el.append(c, text);
+      root.append(el);
+      return c;
+    }
+    function paint(draw, c, yaw, mask, f, m, p) {
+      const fr = frames[f],
+        w = Math.round(fr[2] * 500);
+      if (c.width !== w || c.height !== 500) {
+        c.width = w;
+        c.height = 500;
+      }
+      draw(c, yaw, { ...poses[p], full: f === 1 }, false, {
+        mask,
+        frame: fr,
+        mode: m,
+      });
+    }
+    let running = false,
+      animationId,
+      next = 0,
+      last = "";
+    async function update() {
+      const v = version.value,
+        vs = v === "both" ? ["v3", "v4"] : [v];
+      const mask = inputs.reduce(
+        (n, input, i) => n + (input.checked ? 1 << i : 0),
+        0,
+      );
+      if (last !== v) {
+        root.replaceChildren();
+        vs.forEach(canvas);
+        last = v;
+      }
+      const curs = root.querySelectorAll("canvas");
+      for (const [i, id] of vs.entries())
+        paint(
+          await load(id),
+          curs[i],
+          +angle.value,
+          mask,
+          frame.selectedIndex,
+          mode.selectedIndex,
+          pose.selectedIndex,
+        );
+      $("output").textContent = angle.value + "°";
+    }
+    function spin(ms) {
+      if (!running) return;
+      if (ms >= next) {
+        next = ms + 50;
+        angle.value = (+angle.value + 2) % 360;
+        update();
+      }
+      animationId = requestAnimationFrame(spin);
+    }
+    $("#spin").onclick = () => {
+      running = !running;
+      $("#spin").textContent = running ? "暂停" : "旋转 360°";
+      if (running) animationId = requestAnimationFrame(spin);
+      else cancelAnimationFrame(animationId);
+    };
+    for (const a of angles) {
+      let b = document.createElement("button");
+      b.textContent = a + "°";
+      b.onclick = () => {
+        angle.value = a;
+        update();
+      };
+      $("#angles").append(b);
+    }
+    document.oninput = update;
+    const groups = {
+      bare: [1, 0, 1],
+      eyes: [35, 0, 1],
+      neck: [65, 0, 1],
+      look: [4099, 0, 0],
+      hair: [4159, 0, 1],
+      body: [8191, 1, 1],
+      shaded: [8191, 1, 0],
+      torso: [704, 2, 1],
+      wool: [704, 2, 0],
+      core: [192, 2, 1],
+      face: [4159, 0, 0],
+      tail: [8191, 1, 2],
+      blink: [35, 0, 0, 2],
+      smile: [4159, 0, 0, 1],
+      inspect: [8191, 3, 0, 4],
+    };
+    window.sheet = async function (name, v, override, sz = 250, aa = angles) {
+      const [mask, f, m, p = 0] = groups[name];
+      const vs = v === "both" ? ["v3", "v4"] : [v];
+      const cols = aa.length > 7 ? 6 : aa.length,
+        rows = Math.ceil(aa.length / cols);
+      const w = Math.round(sz * frames[f][2]),
+        h = sz + 28;
+      const sheet = document.createElement("canvas");
+      sheet.width = cols * w;
+      sheet.height = rows * h * vs.length;
+      const ctx = sheet.getContext("2d");
+      ctx.fillStyle = "#1b191a";
+      ctx.fillRect(0, 0, sheet.width, sheet.height);
+      const c = document.createElement("canvas");
+      for (const [j, id] of vs.entries()) {
+        const draw = await load(id);
+        for (const [i, a] of aa.entries()) {
+          paint(draw, c, a, mask, f, override ?? m, p);
+          const x = (i % cols) * w,
+            y = (j * rows + Math.floor(i / cols)) * h;
+          ctx.drawImage(c, x, y, w, sz);
+          ctx.font = "14px system-ui";
+          ctx.fillStyle = j ? "#f3b26e" : "#e3d0ba";
+          ctx.textAlign = "center";
+          ctx.fillText(
+            id.toUpperCase() + "   /   " + a + "°",
+            x + w / 2,
+            y + sz + 17,
+          );
+        }
+      }
+      return sheet.toDataURL("image/png").split(",")[1];
+    };
+    window.turn = async (a, f) => {
+      const c = document.createElement("canvas");
+      paint(
+        await load(version.value === "both" ? "v4" : version.value),
+        c,
+        a,
+        f === 0 ? 7935 : 8191,
+        f,
+        0,
+        0,
+      );
+      return c.toDataURL().split(",")[1];
+    };
+    if (!assets.includes("turntable.mp4")) $("#sheets a").remove();
+    const files = {
+      "v4-focus-torso": "四角度毛衣灰模",
+      "v4-focus-wool": "四角度毛衣着色",
+      "both-shaded": "全身着色对比",
+      "both-eyes": "眼睛与耳朵对比",
+      "reverse-shaded": "另一侧全身",
+      "both-torso": "毛衣灰模对比",
+      "v4-bare": "裸头灰模",
+      "v4-eyes": "眼睛与耳朵",
+      "v4-hair": "完整发型",
+      "v4-body": "全身灰模",
+      "v4-shaded": "最终着色",
+      "both-bare": "裸头对比",
+      "both-wool": "毛衣着色对比",
+      "both-hair": "头部对比",
+      "both-body": "全身对比",
+      "both-core": "躯干对比",
+      "v4-torso": "毛衣灰模",
+      "v4-wool": "毛衣着色",
+      "v4-tail": "全身剪影",
+      "v4-hair-sil": "发型剪影",
+      "v4-bare-sil": "裸头剪影",
+      "v4-face": "头部着色",
+    };
+    for (const [key, label] of Object.entries(files)) {
+      if (!assets.includes(key + ".png")) continue;
+      const a = document.createElement("a");
+      a.href = key + ".png";
+      a.textContent = label;
+      a.target = "_blank";
+      $("#sheets").append(a);
+    }
+    if (Object.hasOwn(masks, q.get("part")))
+      document.getElementById(q.get("part"))?.click();
+    await update();
+    document.title = "Ready · Tama";
+  </script>
+</html>

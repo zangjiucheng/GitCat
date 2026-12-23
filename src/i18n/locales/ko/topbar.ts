@@ -1,8 +1,6 @@
 // 정적 상단 바 / 툴바 + 로딩 화면 문자열(index.html에 있으며 island가 아니라서
 // legacy/main.ts의 applyStaticI18n이 명령형으로 적용해요). 키는 `topbar.<key>`가 돼요.
 export default {
-  repo_pick_empty: "저장소 열기…",
-  wsl_tip: "이 저장소는 WSL 안에 있어요 — 자격 증명 확인을 위해 네트워크 명령은 wsl.exe를 거쳐요",
   goto_head: "현재 커밋(HEAD)으로 이동  {headKey}",
   goto_head_aria: "현재 커밋(HEAD)으로 이동",
   cmd_palette: "명령 팔레트",
@@ -19,7 +17,7 @@ export default {
   refresh_tip: "새로고침 — 디스크의 저장소와 다시 동기화해요",
   undo: "실행 취소",
   undo_tip: "전역 실행 취소 — Safety Manager ({undoKey})",
-  theme_tip: "테마 전환",
+  settings_tip: "설정",
   loading_repo: "저장소를 불러오는 중…",
   loading: "불러오는 중…",
 };

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { pickaxeSearchCtrl } from "./pickaxesearch.svelte.ts";
   import * as bridge from "../../legacy/bridge";
+  import { tamaImg } from "../../tama/outfit.svelte.ts";
   import { t } from "@/i18n/i18n.svelte.ts";
 
   function onKeydown(e: KeyboardEvent) {
@@ -18,7 +19,7 @@
 <div class="scrim" class:on={pickaxeSearchCtrl.open}>
   <div class="modal pickaxe">
     <div class="modal-head">
-      <div class="modal-tama"><img class="tama-pic" src={bridge.TAMA_IMG.curious} alt="Tama, curious" /></div>
+      <div class="modal-tama"><img class="tama-pic" src={tamaImg("curious")} alt="Tama, curious" /></div>
       <div>
         <h3>{t("pickaxesearch.title")}</h3>
         {#if pickaxeSearchCtrl.mode === "author"}

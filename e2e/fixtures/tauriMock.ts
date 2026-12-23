@@ -348,10 +348,9 @@ function commitDetail(repo: TempRepo, sha: string) {
   };
 }
 
-// The repositories dashboard is the only way into a repo now: the topbar chip,
-// the empty hero and the sidebar all funnel through it (see legacy/main.ts's
-// `.repo-pick` handler), and its "+ Add repository…" picker opens whatever it
-// adds. So driving a real open means standing in for its persisted
+// The repositories dashboard is the only way into a repo now: the Dashboard
+// tab, the empty hero and the sidebar all funnel through it, and its
+// "+ Add repository…" picker opens whatever it adds. So driving a real open means standing in for its persisted
 // tracked_repos.json too — one list per test, in memory, no file involved.
 function dashboardRepoStatus(repo: TempRepo) {
   const branch = repo.git("symbolic-ref", "-q", "--short", "HEAD").trim() || null;
@@ -811,6 +810,16 @@ function makeInvokeHandler(repo: TempRepo, calls: RecordedCall[], sync: PendingS
         });
         return true;
       }
+      // Tab drag between windows (tab_transfer.rs): this harness is one
+      // window, so there is never another tab bar under the cursor.
+      case "set_tab_bar_rect":
+      case "tab_drag_end":
+        return null;
+      case "tab_drag_probe":
+        return { target: null, origin: null };
+      case "pop_out_repo":
+        calls.push({ cmd, args });
+        return null;
       // @tauri-apps/api/event's listen/unlisten/emit via invoke — unused by the
       // graph stream (that goes through window.__TAURI__.event.listen below).
       // No test here drives these, so they stay inert stubs.
@@ -844,7 +853,7 @@ async function installTauriMock(page: Page, repo: TempRepo, calls: RecordedCall[
   await page.addInitScript((repoDir: string) => {
     // Skip the first-run setup wizard (src/islands/setupwizard) — it auto-opens
     // over the hero card whenever IN_TAURI is true and no repo is open yet,
-    // which would otherwise block every `.repo-pick` click behind its scrim.
+    // which would otherwise block every Dashboard-tab click behind its scrim.
     localStorage.setItem("gitcat.setupWizardDismissed", "1");
     const w = window as any;
     // Real listener registry — openRepo()'s graph path registers

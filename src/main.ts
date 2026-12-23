@@ -6,6 +6,7 @@
 // listeners exist even if legacy/main.ts throws during module evaluation. See
 // src/keymap/boot.ts for what the hoist does and does not buy.
 import "./keymap/boot.ts";
+import "./assets/fonts/brand-font.css";
 import "./legacy/main.ts";
 import { mount } from "svelte";
 import Resolver from "./islands/resolver/Resolver.svelte";
@@ -613,6 +614,12 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
+// Topbar gear — same entry as ⌘, above, so Settings is reachable without
+// the shortcut or ⌘K (the only entries before this button existed).
+document.getElementById("settingsBtn")?.addEventListener("click", () => {
+  settingsCtrl.show(bridge.CUR_REPO as unknown as string);
+});
+
 // @keymap-owns search.pickaxe
 // ⌘⇧F / Ctrl+Shift+F — Search Commit Content (pickaxe). The native menu owns
 // this accelerator too (menu.rs -> "pickaxe-search"), but there is no native
@@ -682,7 +689,8 @@ if (IN_TAURI) {
         sidebarCtrl.startNewBranch();
         break;
       case "toggle-theme":
-        document.getElementById("themeBtn")?.dispatchEvent(new MouseEvent("click"));
+        settingsCtrl.show(bridge.CUR_REPO as unknown as string);
+        settingsCtrl.focusAppearance();
         break;
       case "cmdk":
         cmdkCtrl.show();

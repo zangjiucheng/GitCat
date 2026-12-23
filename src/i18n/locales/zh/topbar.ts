@@ -1,8 +1,6 @@
 // 顶栏 / 工具栏 + 加载状态文案(位于 index.html,不是 island,
 // 由 legacy/main.ts 的 applyStaticI18n 手动套用)。键会变成 `topbar.<key>`。
 export default {
-  repo_pick_empty: "打开一个仓库…",
-  wsl_tip: "这个仓库位于 WSL 内,网络命令会经由 wsl.exe 走凭据解析",
   goto_head: "跳到当前提交(HEAD) {headKey}",
   goto_head_aria: "跳到当前提交(HEAD)",
   cmd_palette: "命令面板",
@@ -19,7 +17,7 @@ export default {
   refresh_tip: "刷新:与磁盘上的仓库重新同步",
   undo: "撤销",
   undo_tip: "全局撤销:Safety Manager({undoKey})",
-  theme_tip: "切换主题",
+  settings_tip: "设置",
   loading_repo: "正在加载仓库…",
   loading: "加载中…",
 };

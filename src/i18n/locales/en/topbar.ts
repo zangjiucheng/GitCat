@@ -2,8 +2,6 @@
 // island, so it's applied imperatively by legacy/main.ts's applyStaticI18n).
 // Keys become `topbar.<key>`.
 export default {
-  repo_pick_empty: "Open a repository…",
-  wsl_tip: "This repository lives inside WSL — network commands route through wsl.exe for credential resolution",
   goto_head: "Jump to the current commit (HEAD)  {headKey}",
   goto_head_aria: "Jump to current commit (HEAD)",
   cmd_palette: "Command palette",
@@ -26,7 +24,7 @@ export default {
   refresh_tip: "Refresh — resync with the repo on disk",
   undo: "Undo",
   undo_tip: "Global Undo — Safety Manager ({undoKey})",
-  theme_tip: "Toggle theme",
+  settings_tip: "Settings",
   loading_repo: "Loading repository…",
   loading: "Loading…",
 };

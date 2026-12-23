@@ -3763,6 +3763,72 @@ async clearOpenRepo() : Promise<void> {
     await TAURI_INVOKE("clear_open_repo");
 },
 /**
+ * JS: `commands.setTabBarRect(rect)` — the frontend reports where its tab bar
+ * is (client CSS px), or `null` when it can't take tabs. Plain sync `fn`: it
+ * only swaps a value under an uncontended in-process lock.
+ */
+async setTabBarRect(rect: TabBarRect | null) : Promise<void> {
+    await TAURI_INVOKE("set_tab_bar_rect", { rect });
+},
+/**
+ * JS: `commands.tabDragProbe(hint)` — while a tab is dragged OUTSIDE its own
+ * window: which other window's tab bar is under the cursor? With `hint`, that
+ * window also shows an insertion marker (and the previous one drops its own).
+ */
+async tabDragProbe(hint: boolean) : Promise<TabDropProbe> {
+    return await TAURI_INVOKE("tab_drag_probe", { hint });
+},
+/**
+ * JS: `commands.tabDragEnd()` — the drag is over; clear any hover marker this
+ * window put on another one.
+ */
+async tabDragEnd() : Promise<void> {
+    await TAURI_INVOKE("tab_drag_end");
+},
+/**
+ * JS: `commands.tabAdoptInto(port, path, clientX)` — hand the repo to the
+ * window on `port`. `true` once that window has accepted it; only then may
+ * the caller drop its own tab.
+ */
+async tabAdoptInto(port: number, path: string, clientX: number) : Promise<boolean> {
+    return await TAURI_INVOKE("tab_adopt_into", { port, path, clientX });
+},
+/**
+ * JS: `commands.popOutRepo(path, origin)` — open `path` in a NEW window (its
+ * own process), placed at `origin` when given. The caller removes the tab.
+ */
+async popOutRepo(path: string, origin: WindowOrigin | null) : Promise<void> {
+    await TAURI_INVOKE("pop_out_repo", { path, origin });
+},
+/**
+ * JS: `commands.summonHotkeyGet()` — the stored setting and the owner's
+ * registration status.
+ */
+async summonHotkeyGet() : Promise<SummonHotkeyInfo> {
+    return await TAURI_INVOKE("summon_hotkey_get");
+},
+/**
+ * JS: `commands.summonHotkeySet(config)` — store the setting (every window
+ * reads the same file) and have the owner re-register now. The returned
+ * status is the owner's result, so a refusal shows in THIS window's Settings.
+ */
+async summonHotkeySet(config: SummonHotkeyConfig) : Promise<Result<SummonHotkeyInfo, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("summon_hotkey_set", { config }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * JS: `commands.summonHotkeyPause(paused)` — suspend the hotkey while the
+ * Settings recorder listens (so the current chord can be recorded rather than
+ * hiding the window), and resume it after.
+ */
+async summonHotkeyPause(paused: boolean) : Promise<HotkeyStatus> {
+    return await TAURI_INVOKE("summon_hotkey_pause", { paused });
+},
+/**
  * Rebuild the native menu with frontend-supplied labels and swap it in — the
  * runtime half of i18n for the OS menu (PER-80). Called by `syncNativeMenu` in
  * legacy/main.ts on boot (when the locale isn't the English default) and on
@@ -4334,6 +4400,36 @@ fold: boolean }
  * The captured result of ONE plugin hook firing on a lifecycle event.
  */
 export type HookRun = { pluginId: string; event: PluginEvent; output: CommandOutput }
+export type HotkeyState = 
+/**
+ * Turned off in Settings.
+ */
+"off" | 
+/**
+ * Held by GitCat and working.
+ */
+"registered" | 
+/**
+ * The OS refused it — usually another app holds the same chord.
+ */
+"conflict" | 
+/**
+ * Suspended while a Settings window records a new chord.
+ */
+"paused" | 
+/**
+ * Not available here (Wayland, or the OS hotkey service failed to start).
+ */
+"unsupported" | 
+/**
+ * No GitCat window answered for the owner (it is handing over).
+ */
+"unknown"
+export type HotkeyStatus = { state: HotkeyState; chord: string; 
+/**
+ * The OS's own words for a refusal, for the curious; not translated.
+ */
+detail: string | null }
 /**
  * One hunk's selection. `header` is `DiffHunkRow::header` byte-for-byte, as
  * last fetched by `workdir_file_diff` — the anchor this module re-verifies
@@ -5417,6 +5513,12 @@ backupRef: string | null;
  * where the submodule's own tree genuinely had nothing to lose.
  */
 backupPatch: string | null }
+export type SummonHotkeyConfig = { enabled: boolean; 
+/**
+ * Canonical chord, e.g. `Ctrl+Alt+KeyG` (see [`canonical_chord`]).
+ */
+chord: string }
+export type SummonHotkeyInfo = { config: SummonHotkeyConfig; status: HotkeyStatus }
 /**
  * One live progress segment emitted to the frontend during a streaming
  * fetch/pull/push (see `fetch_stream`/`pull_stream`/`push_stream`). Emitted as
@@ -5434,6 +5536,22 @@ phase: string;
  * One raw git progress segment (see `procutil::feed_progress`'s `\r`/`\n` split).
  */
 line: string }
+/**
+ * The tab bar's drop zone in this window's client (CSS px) space, pushed by
+ * the frontend whenever the bar is laid out. `None` = this window takes no
+ * tabs (a diff-only window, or the bar is not mounted yet).
+ */
+export type TabBarRect = { left: number; top: number; right: number; bottom: number }
+export type TabDropProbe = { 
+/**
+ * Another window whose tab bar is under the cursor.
+ */
+target: TabDropTarget | null; 
+/**
+ * Where a popped-out window should go; `None` = let the OS decide.
+ */
+origin: WindowOrigin | null }
+export type TabDropTarget = { port: number; clientX: number }
 export type TagObject = { sha: string; name: string; tagger: PlumbingPerson | null; message: string; targetOid: string; targetKind: string }
 /**
  * A loaded Tama SKIN, ready for the frontend: `poses` maps each built-in pose
@@ -5639,6 +5757,10 @@ export type VisibleBranches = { local: string[] | null; remote: string[] | null;
  * See `TrackedRepo::auto_branch_visibility`'s own doc comment.
  */
 auto: boolean }
+/**
+ * Window placement for a popped-out tab (logical desktop px, top-left).
+ */
+export type WindowOrigin = { x: number; y: number }
 /**
  * One working-tree/index entry. `status` reuses `FileChange`'s vocabulary
  * (A/M/D/R/T) plus `"?"` for untracked (git's own porcelain symbol; distinct

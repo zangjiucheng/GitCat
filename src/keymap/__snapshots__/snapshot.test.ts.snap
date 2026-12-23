@@ -71,7 +71,7 @@ tabs.select9.overview  repositories  MA|code:Digit9  js  live  -  -  -  allowInT
 tabs.switchProject  global  M|code:KeyP  js  live  -  -  -  allowInTextInput  noScrimOpen,noPopoverOpen,notInTerminal  -  projectswitcher.title
 tabs.switchProject.overview  repositories  M|code:KeyP  js  live  -  -  -  allowInTextInput  noScrimOpen,noPopoverOpen,notInTerminal  -  projectswitcher.title
 terminal.focusOut  terminal  S|key:Escape  js  live  -  -  -  allowInTextInput  -  -  terminal.focus_out
-terminal.toggle  global  M|code:Backquote  accelerator  live  -  toggle  -  -  -  open-terminal  menu.open_terminal
+terminal.toggle  global  C|code:Backquote  accelerator  live  -  toggle  -  -  -  open-terminal  menu.open_terminal
 view.focusMode  global  M|code:Backslash MS|code:Backslash  js  shadow  -  toggle  -  -  notTextInput  -  vimnav.focus_mode
 window.new  global  M|code:KeyN  accelerator  live  -  -  -  -  -  new-window  menu.new_window
 workdir.amend  workdir  MS|key:Enter  js  live  -  -  -  allowInTextInput  repoOpen  -  vimnav.amend

@@ -19,9 +19,13 @@ description: GitCat's command palette and keyboard shortcuts — the ⌘K palett
 | `⌘N` | New window |
 | `⌘F` | Search Code |
 | `⌘⇧F` | Search Commit Content (pickaxe) |
-| `` ⌘` `` | Toggle the built-in terminal |
+| `` ⌃` `` | Toggle the built-in terminal — Control on every platform, not `⌘` |
 
 On Windows and Linux, use `Ctrl` for `⌘`. More: [working-directory keys](/guide/committing), [tab keys](/guide/opening-a-repository#working-on-several-repos-at-once).
+
+## Global hotkey
+
+**`⌃⌥G`** (`Ctrl+Alt+G` on Windows and Linux) works from any app. With GitCat in front it hides every GitCat window; anywhere else it brings them all back, the one you used last on top. On Windows and Linux "hide" means minimize. Change or turn it off in [Settings](/guide/settings#general). Not available in Wayland sessions.
 
 ## What isn't on the keyboard
 

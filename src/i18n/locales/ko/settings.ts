@@ -18,11 +18,30 @@ export default {
   cli_err: "gitcat 명령을 설치하지 못했어요.",
   cli_err_e: "gitcat 명령을 설치하지 못했어요. {e}",
 
+  // 전역(시스템 전체) 호출 단축키
+  hotkey_h4: "전역 단축키",
+  hotkey_desc:
+    "어떤 앱에서든 GitCat을 보이거나 숨겨요. GitCat이 앞에 있을 때 누르면 모든 창을 숨기고, 다른 곳에서 누르면 모든 창을 다시 불러오며 마지막으로 쓴 창이 맨 위에 와요.",
+  hotkey_toggle: "전역 단축키 사용",
+  hotkey_field_label: "전역 단축키",
+  hotkey_record_hint: "클릭한 다음 새 단축키를 누르세요. Esc를 누르면 취소돼요.",
+  hotkey_press: "단축키를 누르세요…",
+  hotkey_reset: "{chord}(으)로 되돌리기",
+  hotkey_needs_modifier: "타이핑을 방해하지 않도록 Ctrl, Alt/Option 또는 Cmd/Win 키를 함께 누르세요.",
+  hotkey_unsupported_key: "이 키는 쓸 수 없어요. 문자, 숫자, F1–F19, 스페이스, 방향키 또는 문장 부호를 쓰세요.",
+  hotkey_status_registered: "사용 중: {chord}",
+  hotkey_status_conflict: "{chord}을(를) 등록하지 못했어요. 다른 앱이 쓰고 있는 것 같으니 다른 단축키를 고르세요.",
+  hotkey_status_unsupported: "이 시스템에서는 전역 단축키를 쓸 수 없어요.",
+  hotkey_status_wayland: "Wayland 세션에서는 전역 단축키를 지원하지 않아요.",
+  hotkey_status_unknown: "저장했어요. 다른 GitCat 창이 단축키를 넘겨받는 중이에요. 설정을 다시 열어 켜졌는지 확인하세요.",
+  hotkey_mac_note: "눌러도 반응이 없으면 다른 앱이 같은 단축키를 쓰고 있을 수 있어요.",
+
   // 테마
   appearance: "테마",
   theme_system: "시스템 설정 따르기",
   theme_light: "밝게",
   theme_dark: "어둡게",
+  theme_winter: "크리스마스 🎄",
 
   // 그래프
   graph: "그래프",
@@ -118,9 +137,8 @@ export default {
 
   // 스킨
   skin: "스킨",
-  skin_desc:
-    "Tama의 모습과 목소리를 선택하세요 — 기본 그림 초상화, 내장 캐릭터, 설치된 플러그인이 제공하는 스킨 중에서 고를 수 있어요.",
-  skin_default: "기본값(내장)",
+  skin_desc: "Tama를 드래그해 3D 모델을 돌려 보세요. 움직이는 표정을 보려면 Tama 2D나 플러그인 스킨을 선택하세요.",
+  skin_default: "Tama 3D",
 
   // 움직임
   motion: "움직임",

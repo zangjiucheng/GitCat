@@ -293,6 +293,7 @@ describe("loadSettings / saveSettings — localStorage persistence", () => {
       snapshotRetentionCount: 25,
       snapshotRetentionDays: 14,
       tamaEnabled: true,
+      tamaVisits: true,
       tamaSkinPluginId: null,
       tamaMotionPreset: "default",
       tamaPoseOverrides: {},
@@ -323,6 +324,7 @@ describe("loadSettings / saveSettings — localStorage persistence", () => {
       snapshotRetentionCount: 25,
       snapshotRetentionDays: 14,
       tamaEnabled: true,
+      tamaVisits: true,
       tamaSkinPluginId: null,
       tamaMotionPreset: "default",
       tamaPoseOverrides: {},
@@ -351,6 +353,7 @@ describe("loadSettings / saveSettings — localStorage persistence", () => {
       snapshotRetentionCount: 25,
       snapshotRetentionDays: 14,
       tamaEnabled: true,
+      tamaVisits: true,
       tamaSkinPluginId: null,
       tamaMotionPreset: "default",
       tamaPoseOverrides: {},
@@ -388,6 +391,7 @@ describe("loadSettings / saveSettings — localStorage persistence", () => {
       snapshotRetentionCount: 25,
       snapshotRetentionDays: 14,
       tamaEnabled: true,
+      tamaVisits: true,
       tamaSkinPluginId: null,
       tamaMotionPreset: "default",
       tamaPoseOverrides: {},
@@ -480,6 +484,36 @@ describe("setThemeMode / setCherryPickRecordOriginDefault / setAutoCheckUpdates 
 
     expect(settingsCtrl.themeMode).toBe("light");
     expect(bridge.applyThemeMode).toHaveBeenCalledWith("light");
+  });
+
+  it("setThemeMode('winter') applies via bridge (Tama notice lives in legacy applyTheme)", () => {
+    settingsCtrl.setThemeMode("winter");
+
+    expect(settingsCtrl.themeMode).toBe("winter");
+    expect(bridge.applyThemeMode).toHaveBeenCalledWith("winter");
+    // No duplicate notice here: applyTheme notices once, boot-suppressed.
+    expect(bridge.tama.say).not.toHaveBeenCalled();
+  });
+
+  it("loadSettings keeps winter in season and restores the replaced theme afterwards", async () => {
+    const { loadSettings } = await import("./settings.svelte.ts");
+    localStorage.setItem("gitcat.settings", JSON.stringify({ themeMode: "winter" }));
+    localStorage.setItem("gitcat.winter", JSON.stringify({ previous: "light" }));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(2027, 0, 15, 12));
+      expect(loadSettings().themeMode).toBe("winter");
+      vi.setSystemTime(new Date(2027, 0, 16, 12));
+      expect(loadSettings().themeMode).toBe("light");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("loadSettings rejects an unknown persisted themeMode", async () => {
+    const { loadSettings } = await import("./settings.svelte.ts");
+    localStorage.setItem("gitcat.settings", JSON.stringify({ themeMode: "neon" }));
+    expect(loadSettings().themeMode).toBe("dark");
   });
 
   it("setCherryPickRecordOriginDefault updates state and persists directly (no bridge call)", () => {
@@ -942,12 +976,12 @@ describe("tama skin — setTamaSkin (interactive picker)", () => {
 });
 
 describe("tama skin — built-in characters (PER-53)", () => {
-  it("ships no built-in characters today; the picker's list mirrors BUILTIN_SKINS (empty)", () => {
-    // The hue-shift recolor built-ins (Momo/Sora) were removed — a global recolor
-    // tints Tama's skin and reads as "off". The mechanism stays for a future
-    // PAINTED built-in; until then alternate characters come from skin plugins.
-    expect(BUILTIN_SKINS).toEqual([]);
-    expect(settingsCtrl.builtinSkins).toEqual([]);
+  it("can switch back to the original 2D artwork without a plugin", async () => {
+    expect(settingsCtrl.builtinSkins).toEqual(BUILTIN_SKINS);
+    await settingsCtrl.setTamaSkin("builtin:classic");
+    expect(commands.loadPluginSkin).not.toHaveBeenCalled();
+    expect(bridge.applyTamaSkin).toHaveBeenCalledWith(BUILTIN_SKINS[0].poses, 1);
+    expect(loadSettings().tamaSkinPluginId).toBe("builtin:classic");
   });
 
   it("an unrecognised builtin:* id coerces to Default (clears + persists null), never loading it as a plugin", async () => {

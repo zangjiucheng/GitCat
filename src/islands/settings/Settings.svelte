@@ -30,6 +30,12 @@
   import type { ScopeHandle } from "@/keymap/scopes.ts";
   import { IN_TAURI } from "../../ipc/env";
   import AiSettings from "../aisettings/AiSettings.svelte";
+  import { summonHotkeyCtrl } from "./summonhotkey.svelte.ts";
+  import { DEFAULT_SUMMON_CHORD, formatSummonChord } from "./summonhotkey.ts";
+  import { platform } from "@/keymap/platform.ts";
+
+  const PLATFORM = platform();
+  const chordLabel = (spec: string) => formatSummonChord(spec, PLATFORM);
 
   // Switching update channel: persist the choice, then immediately surface what's
   // available on the NEWLY-selected channel — turning nightly ON offers the
@@ -57,10 +63,24 @@
   let scope: ScopeHandle | null = null;
   $effect(() => {
     if (settingsCtrl.open && root && !scope) {
-      scope = keymap.pushScope("modal", { el: root, onEscape: () => settingsCtrl.close() });
+      // Escape reaches this scope before any element sees it, so while the
+      // global-hotkey recorder is listening it must cancel THAT, not close
+      // the dialog out from under it.
+      scope = keymap.pushScope("modal", {
+        el: root,
+        onEscape: () => (summonHotkeyCtrl.recording ? summonHotkeyCtrl.cancelRecording() : settingsCtrl.close()),
+      });
+      void summonHotkeyCtrl.refresh();
     } else if (!settingsCtrl.open && scope) {
       scope.release();
       scope = null;
+      summonHotkeyCtrl.cancelRecording();
+    }
+  });
+  $effect(() => {
+    if (settingsCtrl.open && settingsCtrl.activeTab === "general" && settingsCtrl.focusTarget === "appearance") {
+      settingsCtrl.clearFocusTarget();
+      requestAnimationFrame(() => document.getElementById("appearanceSelect")?.focus());
     }
   });
   // Belt and braces: an island can be unmounted with its controller state still
@@ -125,12 +145,13 @@
       </div>
       <div class="mut" style="font-size:11.5px;margin:0 0 14px">{t("settings.language_hint")}</div>
 
-      <h4 class="d-lab">{t("settings.appearance")}</h4>
-      <div class="rm-form" style="margin-bottom:14px">
-        <select value={settingsCtrl.themeMode} onchange={onThemeChange}>
+      <label class="d-lab" for="appearanceSelect" style="display:block">{t("settings.appearance")}</label>
+      <div class="rm-form" style="margin-bottom:14px;max-width:220px">
+        <select id="appearanceSelect" value={settingsCtrl.themeMode} onchange={onThemeChange}>
           <option value="system">{t("settings.theme_system")}</option>
           <option value="light">{t("settings.theme_light")}</option>
           <option value="dark">{t("settings.theme_dark")}</option>
+          {#if settingsCtrl.winterAvailable}<option value="winter">{t("settings.theme_winter")}</option>{/if}
         </select>
       </div>
 
@@ -305,6 +326,79 @@
         </div>
       {/if}
 
+      <!-- System-wide summon hotkey. Stored by the backend, not localStorage
+           (see summonhotkey.svelte.ts's header for why). -->
+      <h4 class="d-lab">{t("settings.hotkey_h4")}</h4>
+      <p class="mut" style="font-size:11.5px;margin:0 0 8px">{t("settings.hotkey_desc")}</p>
+      <label class="set-toggle" style="margin-bottom:8px">
+        <input
+          type="checkbox"
+          data-testid="summon-hotkey-enabled"
+          checked={summonHotkeyCtrl.config?.enabled ?? false}
+          disabled={!summonHotkeyCtrl.config || summonHotkeyCtrl.busy}
+          onchange={(e) => summonHotkeyCtrl.setEnabled((e.target as HTMLInputElement).checked)}
+        />
+        {t("settings.hotkey_toggle")}
+      </label>
+      {#if summonHotkeyCtrl.config?.enabled}
+        <div class="rm-form" style="display:flex;gap:8px;align-items:center;margin:0 0 6px 26px;max-width:340px">
+          <!-- An <input>, so the keymap's text-input guard keeps in-page
+               bindings from firing while a chord is pressed into it; readonly,
+               because the recorder writes it, never the keyboard. -->
+          <input
+            readonly
+            data-testid="summon-hotkey-recorder"
+            aria-label={t("settings.hotkey_field_label")}
+            title={t("settings.hotkey_record_hint")}
+            style="width:170px;text-align:center;cursor:pointer"
+            style:border-color={summonHotkeyCtrl.recording ? "var(--accent)" : null}
+            value={summonHotkeyCtrl.recording ? t("settings.hotkey_press") : chordLabel(summonHotkeyCtrl.config.chord)}
+            onclick={() => summonHotkeyCtrl.startRecording()}
+            onkeydown={(e) => {
+              if (summonHotkeyCtrl.recording) void summonHotkeyCtrl.onRecordKey(e);
+              else if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                summonHotkeyCtrl.startRecording();
+              }
+            }}
+            onblur={() => summonHotkeyCtrl.cancelRecording()}
+          />
+          {#if summonHotkeyCtrl.config.chord !== DEFAULT_SUMMON_CHORD}
+            <button class="btn ghost" style="padding:4px 10px;font-size:11.5px" disabled={summonHotkeyCtrl.busy} onclick={() => summonHotkeyCtrl.resetToDefault()}>
+              {t("settings.hotkey_reset", { chord: chordLabel(DEFAULT_SUMMON_CHORD) })}
+            </button>
+          {/if}
+        </div>
+      {/if}
+      {#if summonHotkeyCtrl.error}
+        <div class="pl-err" data-testid="summon-hotkey-error" style="margin:0 0 10px 26px">{summonHotkeyCtrl.error}</div>
+      {/if}
+      {#if summonHotkeyCtrl.status && !summonHotkeyCtrl.recording}
+        {@const st = summonHotkeyCtrl.status}
+        {#if st.state === "conflict"}
+          <div class="pl-err" data-testid="summon-hotkey-status" style="margin:0 0 14px 26px">
+            {t("settings.hotkey_status_conflict", { chord: chordLabel(st.chord) })}
+            {#if st.detail}<div class="mut" style="font-size:11px;margin-top:4px">{st.detail}</div>{/if}
+          </div>
+        {:else if st.state === "unsupported"}
+          <div class="mut" data-testid="summon-hotkey-status" style="font-size:11.5px;margin:0 0 14px 26px">
+            {PLATFORM === "linux" && !st.detail ? t("settings.hotkey_status_wayland") : t("settings.hotkey_status_unsupported")}
+            {#if st.detail}<div style="font-size:11px;margin-top:4px">{st.detail}</div>{/if}
+          </div>
+        {:else if st.state === "unknown"}
+          <div class="mut" data-testid="summon-hotkey-status" style="font-size:11.5px;margin:0 0 14px 26px">{t("settings.hotkey_status_unknown")}</div>
+        {:else if st.state === "registered"}
+          <div class="mut" data-testid="summon-hotkey-status" style="font-size:11.5px;margin:0 0 14px 26px">
+            {t("settings.hotkey_status_registered", { chord: chordLabel(st.chord) })}
+            {#if PLATFORM === "macos"}<br />{t("settings.hotkey_mac_note")}{/if}
+          </div>
+        {:else}
+          <div style="margin:0 0 14px"></div>
+        {/if}
+      {:else}
+        <div style="margin:0 0 14px"></div>
+      {/if}
+
       <h4 class="d-lab">{t("settings.autofetch")}</h4>
       <label
         class="set-toggle"
@@ -410,6 +504,13 @@
         <input type="checkbox" checked={settingsCtrl.tamaEnabled} onchange={(e) => settingsCtrl.setTamaEnabled((e.target as HTMLInputElement).checked)} />
         {t("settings.tama_show")}
       </label>
+      {#if !settingsCtrl.tamaSkinPluginId}
+      <label class="set-toggle" style="margin-bottom:10px">
+        <input type="checkbox" checked={settingsCtrl.tamaVisits} disabled={!settingsCtrl.tamaEnabled}
+          onchange={(e) => settingsCtrl.setTamaVisits((e.target as HTMLInputElement).checked)} />
+        {t("tamagallery.visits")}
+      </label>
+      {/if}
       <label class="set-toggle" style="margin-bottom:10px" title={t("settings.sound_hint")}>
         <input
           type="checkbox"
@@ -460,6 +561,7 @@
       {/if}
       <div style="margin-bottom:8px"></div>
 
+      {#if settingsCtrl.tamaSkinPluginId}
       <h4 class="d-lab">{t("settings.motion")}</h4>
       <p class="mut" style="font-size:11.5px;margin:0 0 8px">
         {@html t("settings.motion_desc")}
@@ -499,6 +601,7 @@
           {t("settings.reset_expressions")}
         </button>
       </div>
+      {/if}
       {/if}
 
       {#if settingsCtrl.activeTab === "identity"}

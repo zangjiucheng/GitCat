@@ -4,7 +4,7 @@ description: GitCat's built-in terminal and pluggable external diff/merge tools 
 
 # Terminal & external tools
 
-- **Built-in terminal** — a real PTY-backed shell rooted at the open repository. Toggle it with `` ⌘` `` or **Tools ▸ Open Terminal**; scrollback survives hiding it.
+- **Built-in terminal** — a real PTY-backed shell rooted at the open repository. Toggle it with `` ⌃` `` (Control+backtick) or **Tools ▸ Open Terminal**; scrollback survives hiding it.
 - **External diff/merge tools** — set up VS Code, Beyond Compare or anything else under **Tools ▸ External Tools**, then use **Open in external diff** on working-directory and commit file rows, or **Resolve with external tool** in the conflict resolver. The same dialog sets the **Editor** used by [Open as project](/guide/branches#peeking-at-another-branch).
 
 ## Shell startup hooks that attach a multiplexer

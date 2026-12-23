@@ -145,10 +145,33 @@ fn focus_if_open_at(reg: &PathBuf, path: &str) -> bool {
     focused
 }
 
-/// Bind this process's focus listener and remember its port. On each incoming
-/// connection, raise the "main" window on the main thread. Call once, right
-/// after the window is built. Best-effort: a bind failure just means this window
-/// can't be focus-routed to (a later `gitcat <same repo>` would open a new one).
+/// This window's listener port, once [`start_listener`] has bound it.
+pub fn focus_port() -> Option<u16> {
+    FOCUS_PORT.get().copied()
+}
+
+/// Bring this process's window to the front. Window ops must run on the main
+/// thread (see event_util's own note on background-thread AppHandle calls).
+pub fn raise_main_window(app: &AppHandle<Wry>) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(w) = handle.get_webview_window("main") {
+            // ⌘W hides the whole app on macOS (windows.rs close_action).
+            #[cfg(target_os = "macos")]
+            let _ = handle.show();
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+    });
+}
+
+/// Bind this process's focus listener and remember its port. Each connection
+/// carries one line: the original `focus` ping raises the window, and a JSON
+/// request is a tab-transfer message answered with one JSON line (see
+/// `tab_transfer.rs`). Call once, right after the window is built. Best-effort:
+/// a bind failure just means this window can't be focus-routed to (a later
+/// `gitcat <same repo>` would open a new one) or receive dragged tabs.
 pub fn start_listener(app: &AppHandle<Wry>) {
     let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, 0)) {
         Ok(l) => l,
@@ -164,25 +187,36 @@ pub fn start_listener(app: &AppHandle<Wry>) {
     let _ = FOCUS_PORT.set(port);
     let app = app.clone();
     std::thread::spawn(move || {
+        // Here and not in the caller: the live-window list takes a blocking
+        // cross-process file lock, which must never run on the main thread.
+        crate::tab_transfer::register_live(&app, port);
         for stream in listener.incoming() {
-            let Ok(mut s) = stream else { continue };
-            let mut buf = [0u8; 16];
-            let _ = s.read(&mut buf); // we only need the wakeup, not the content
-            let app = app.clone();
-            // Window ops must run on the main thread (see event_util's own note
-            // on background-thread AppHandle calls).
-            let _ = app.clone().run_on_main_thread(move || {
-                if let Some(w) = app.get_webview_window("main") {
-                    // ⌘W hides the whole app on macOS (windows.rs close_action).
-                    #[cfg(target_os = "macos")]
-                    let _ = app.show();
-                    let _ = w.unminimize();
-                    let _ = w.show();
-                    let _ = w.set_focus();
-                }
-            });
+            let Ok(s) = stream else { continue };
+            serve_connection(&app, s);
         }
     });
+}
+
+fn serve_connection(app: &AppHandle<Wry>, s: TcpStream) {
+    use crate::tab_transfer::{handle_request, parse_incoming, Incoming, MAX_LINE};
+    use std::io::{BufRead, BufReader};
+    // Connections are served one at a time, so a peer that connects and never
+    // writes must not wedge the listener.
+    let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
+    let mut line = String::new();
+    let Ok(reader) = s.try_clone() else { return };
+    let _ = BufReader::new(reader.take(MAX_LINE)).read_line(&mut line);
+    match parse_incoming(&line) {
+        Incoming::Focus => raise_main_window(app),
+        Incoming::Request(req) => {
+            let reply = handle_request(app, req);
+            if let Ok(json) = serde_json::to_string(&reply) {
+                let mut s = s;
+                let _ = s.write_all(format!("{json}\n").as_bytes());
+            }
+        }
+        Incoming::Unknown => {}
+    }
 }
 
 /// JS: `commands.setOpenRepo(path)` — called by the frontend whenever it opens

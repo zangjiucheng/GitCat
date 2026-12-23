@@ -287,6 +287,39 @@ describe("filter", () => {
     }
   });
 
+  it("offers Move Tab to New Window only when the active tab can actually move", () => {
+    setBackendGraph([]);
+    const tab = (path: string) => ({ path, status: null, loading: false, error: null });
+    repoTabsCtrl.tabs = [tab("/r/a"), tab("/r/b")];
+    repoTabsCtrl.activePath = "/r/a";
+    repoTabsCtrl.dashboardActive = false;
+    const can = vi.spyOn(repoTabsCtrl, "canPopOut").mockReturnValue(true);
+    const move = vi.spyOn(repoTabsCtrl, "moveToNewWindow").mockResolvedValue(true);
+    const ids = () => {
+      cmdkCtrl.show();
+      cmdkCtrl.filter("");
+      return cmdkCtrl.results.map((r: any) => r.id);
+    };
+    expect(ids()).toContain("move-tab-new-window");
+    (cmdkCtrl.results.find((r: any) => r.id === "move-tab-new-window") as any).run();
+    expect(move).toHaveBeenCalledWith("/r/a");
+    cmdkCtrl.close();
+
+    can.mockReturnValue(false); // e.g. the window's only tab
+    expect(ids()).not.toContain("move-tab-new-window");
+    cmdkCtrl.close();
+
+    can.mockReturnValue(true);
+    repoTabsCtrl.dashboardActive = true; // the Dashboard is not a movable tab
+    expect(ids()).not.toContain("move-tab-new-window");
+    cmdkCtrl.close();
+
+    can.mockRestore();
+    move.mockRestore();
+    repoTabsCtrl.dashboardActive = false;
+    repoTabsCtrl.activePath = null;
+  });
+
   it("runs the same bridge calls as the menu for fetch / pull / push / close (#140)", () => {
     setBackendGraph([]);
     cmdkCtrl.show();
@@ -705,5 +738,25 @@ describe("ai settings entry copy", () => {
     const ai = (await import(`../../i18n/locales/${loc}/aisettings.ts`)).default;
     expect(cmdk.ai_settings).toBe(ai.heading + "…");
     expect(cmdk.ai_settings_h.toLowerCase()).toContain(ai.provider.toLowerCase());
+  });
+});
+
+describe("appearance settings entry", () => {
+  beforeEach(() => resetCmdk());
+
+  it.each(["appearance", "theme", "dark", "light"])("lists Change Appearance for %s", (q) => {
+    cmdkCtrl.filter(q);
+    expect(cmdkCtrl.results.some((r: any) => r.id === "toggle-theme")).toBe(true);
+  });
+
+  it("opens Settings on General and targets the Appearance picker", () => {
+    settingsCtrl.activeTab = "tama";
+    cmdkCtrl.filter("appearance");
+    const entry = cmdkCtrl.results.find((r: any) => r.id === "toggle-theme") as any;
+    expect(entry).toBeTruthy();
+    entry.run();
+    expect(settingsCtrl.open).toBe(true);
+    expect(settingsCtrl.activeTab).toBe("general");
+    expect(settingsCtrl.focusTarget).toBe("appearance");
   });
 });

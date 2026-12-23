@@ -1,6 +1,6 @@
 //! Tauri commands exposed to the frontend.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -398,7 +398,7 @@ pub fn stream_graph_core(
     mut on_batch: impl FnMut(GraphBatch),
 ) {
     let t0 = Instant::now();
-    let head_oid = head_commit_oid(path);
+    let mut focus = FocusTips::new(path);
     let mut folder = FoldingLayout::new(fold, expanded.clone());
     let mut total = 0usize;
     // The first batch flushes at FIRST_BATCH_SIZE rows instead of `batch_size`,
@@ -507,7 +507,7 @@ pub fn stream_graph_core(
 
         let id = raw.id;
         let row_refs = refs.get(&id.to_string()).cloned().unwrap_or_default();
-        let pinned = !row_refs.is_empty() || Some(id) == head_oid;
+        let pinned = fold && focus.keep_visible(&raw, &row_refs);
         // Only this commit can carry chips: a held member released by it was
         // foldable, i.e. unpinned, i.e. chip-less.
         let mut row_refs = Some(row_refs);
@@ -548,6 +548,39 @@ pub fn stream_graph_core(
 
     let error = result.err().map(|e| e.message().to_string());
     flush!(true, error, hit_ceiling);
+}
+
+/// Keep a short first-parent history for HEAD and each visible branch. A
+/// second commit should not immediately bury the first in an older fold.
+/// Track by oid, not row number or wall time: walks interleave branches, and
+/// the later ancestor-flag pass must reproduce exactly the same boundaries.
+struct FocusTips {
+    head: Option<git2::Oid>,
+    remaining: HashMap<git2::Oid, u8>,
+}
+
+impl FocusTips {
+    const DEPTH: u8 = 5;
+
+    fn new(path: &str) -> Self {
+        Self { head: head_commit_oid(path), remaining: HashMap::new() }
+    }
+
+    fn keep_visible(&mut self, commit: &crate::git_read::RawCommit, chips: &[RefChip]) -> bool {
+        // The walk is topological. All children have contributed by now.
+        let mut depth = self.remaining.remove(&commit.id).unwrap_or(0);
+        if self.head == Some(commit.id) || chips.iter().any(|c| matches!(c.t.as_str(), "head" | "branch" | "remote")) {
+            depth = Self::DEPTH;
+        }
+        if depth > 1 {
+            if let Some(&parent) = commit.parents.first() {
+                let left = self.remaining.entry(parent).or_default();
+                *left = (*left).max(depth - 1);
+            }
+        }
+        // Tags keep their own row without opening up another five commits.
+        depth > 0 || !chips.is_empty()
+    }
 }
 
 /// HEAD's commit, resolved once before a graph walk: focus mode never folds
@@ -667,7 +700,7 @@ pub fn head_ancestor_flags_core(
         });
         return AncestorFlags { n: flags.len(), flags };
     }
-    let head_oid = head_commit_oid(path);
+    let mut focus = FocusTips::new(path);
     let mut folder = FoldingLayout::new(fold, expanded.clone());
     // Mirrors `stream_graph_core` EXACTLY so the row count/order (and thus
     // every index) matches: the same folder, the same pinned test, the same
@@ -681,7 +714,8 @@ pub fn head_ancestor_flags_core(
         if folder.walked() >= MAX_LIVE_COMMITS {
             return false;
         }
-        let pinned = refs.get(&raw.id.to_string()).is_some_and(|chips| !chips.is_empty()) || Some(raw.id) == head_oid;
+        let chips = refs.get(&raw.id.to_string()).map(Vec::as_slice).unwrap_or_default();
+        let pinned = focus.keep_visible(&raw, chips);
         push_flags(folder.push(raw, pinned));
         true
     });

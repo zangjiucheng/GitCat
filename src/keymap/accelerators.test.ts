@@ -18,7 +18,7 @@ const BEFORE: Record<string, string> = {
   "code-search": "CmdOrCtrl+F",
   "pickaxe-search": "CmdOrCtrl+Shift+F",
   settings: "CmdOrCtrl+,",
-  "open-terminal": "CmdOrCtrl+`",
+  "open-terminal": "Ctrl+`",
   "new-window": "CmdOrCtrl+N",
 };
 

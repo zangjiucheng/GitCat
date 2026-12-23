@@ -145,8 +145,10 @@ repoTest.describe("code search text-input guard", () => {
     repo.writeFile("docs/plan.md", "the plan\n");
 
     await page.goto("/");
-    await page.locator(".repo-pick").click();
-    await page.locator(".db-add").click();
+    await page.locator(".rt-dash").click();
+    await page.locator(".rt-db-add").click();
+    // The Dashboard tab stays up (search focused) until the repo has loaded.
+    await expect(page.locator(".rt-dash-pane")).toHaveCount(0);
     await repoExpect(page.locator(".hero-stat .n")).toHaveText("1");
 
     // Ctrl+Shift+U lands on the working tree, whose Commit tab holds the
@@ -188,8 +190,10 @@ repoTest.describe("the ⌘⇧F collision", () => {
     repo.commit("Initial commit");
 
     await page.goto("/");
-    await page.locator(".repo-pick").click();
-    await page.locator(".db-add").click();
+    await page.locator(".rt-dash").click();
+    await page.locator(".rt-db-add").click();
+    // The Dashboard tab stays up (search focused) until the repo has loaded.
+    await expect(page.locator(".rt-dash-pane")).toHaveCount(0);
     await repoExpect(page.locator(".hero-stat .n")).toHaveText("1");
 
     await page.keyboard.press("Control+Shift+F");

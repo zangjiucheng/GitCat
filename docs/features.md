@@ -45,6 +45,6 @@ Everything that touches your history is reversible. Each item links to the [guid
 
 ## Make it yours
 
-- **Light and dark themes**; English, 中文 and 한국어, switchable live. → [Settings](/guide/settings)
+- **Light and dark themes**, plus a Christmas one in season; English, 中文 and 한국어, switchable live. → [Settings](/guide/settings)
 - **Tama** — eight expressions wired to real moments, with skins, sounds and motion presets. → [Tama](/guide/tama)
 - **Plugins** — ⌘K commands, hooks, panels, languages and skins, in shell or sandboxed Luau. → [Plugins](/guide/plugins) · [Writing a plugin](/plugins)
