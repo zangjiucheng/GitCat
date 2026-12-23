@@ -1807,7 +1807,7 @@ dependencies = [
 
 [[package]]
 name = "gitcat"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "base64 0.22.1",
  "console-subscriber",
