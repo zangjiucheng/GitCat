@@ -1,8 +1,11 @@
 // @ts-nocheck
+import { installWinterSnow } from "./winter";
+import { answerInvite, christmasSeason, rememberTheme, shouldInvite } from "./season";
 import { portrait, respondToGit } from "../tama/portrait";
 import { installVisits } from "../tama/visits";
 import { painted } from "../tama/painted";
 import poster from "../tama/portrait.webp";
+import winterPoster from "../tama/portrait-winter.webp";
 import { resolver } from "../islands/resolver/resolver.svelte.ts";
 import { bisectCtrl } from "../islands/bisect/bisect.svelte.ts";
 import { cmdkCtrl } from "../islands/cmdk/cmdk.svelte.ts";
@@ -83,7 +86,9 @@ const FONT_MONO=getComputedStyle(document.documentElement).getPropertyValue("--m
 const app=$("#app");
 
 // Small icons reuse a Blender render. Only the rotatable portraits use GL.
-const stills=Object.fromEntries(Object.keys(painted).map(key=>[key,poster]));
+const stillsOf=image=>Object.fromEntries(Object.keys(painted).map(key=>[key,image]));
+const stills=stillsOf(poster), winterStills=stillsOf(winterPoster);
+const isWinter=()=>document.documentElement.dataset.theme==="winter";
 let TAMA_IMG=stills;
 let modelMode=true;
 
@@ -1793,10 +1798,15 @@ export const applyTamaSkin = (poses, voicePitch) => {
   repaintTamaSkin(false);
 };
 export const clearTamaSkin = () => {
-  TAMA_IMG = stills;
+  TAMA_IMG = isWinter() ? winterStills : stills;
   setVoicePitch(1);
   repaintTamaSkin(true);
 };
+// The winter theme dresses the 3D Tama. Image skins keep their own artwork.
+function dressTama(){
+  if(modelMode){ TAMA_IMG=isWinter()?winterStills:stills; repaintTamaImages(); }
+  window.dispatchEvent(new Event("tama-outfit"));
+}
 function repaintTamaSkin(model){
   modelMode=model;
   syncPortraitMotion();
@@ -1807,6 +1817,10 @@ function repaintTamaSkin(model){
     Tama.spriteWrap.classList.remove("glance");
     if(Tama.nook.dataset.state==="sleep") Tama.set("idle");
   } else if(activeTamaMotionPreset==="lively") startTamaIdleLoop();
+  repaintTamaImages();
+  window.dispatchEvent(new Event("tama-outfit"));
+}
+function repaintTamaImages(){
   const spr=$("#sprite"); if(spr && spr.dataset.pose) spr.src=tamaPose(spr.dataset.pose);
   const d=$("#dangerTamaImg"); if(d) d.src=tamaPose("alarm");
   const c=$("#tamaCheerImg"); if(c) c.src=tamaPose("happy");
@@ -2605,14 +2619,43 @@ document.addEventListener("keydown",e=>{
 });
 
 // theme
-function applyTheme(name){ document.documentElement.setAttribute("data-theme",name); readTheme(); saveSettings({themeMode:name}); }
+const winterSnow=installWinterSnow();
+// Boot applies the persisted theme once (bottom of this file) — restoring a
+// saved winter is not "turning winter on", so the Tama notice is gated on
+// themeReady, set by applyThemeMode after that first call. Every later entry
+// into winter (Settings select via bridge, invitation) notices exactly once.
+let themeReady=false;
+function applyTheme(name){
+  const prev=document.documentElement.getAttribute("data-theme");
+  if(name==="winter") rememberTheme(loadSettings().themeMode);
+  document.documentElement.setAttribute("data-theme",name); readTheme(); saveSettings({themeMode:name}); winterSnow.setEnabled(name==="winter");
+  if((prev==="winter")!==(name==="winter")) dressTama();
+  if(name==="winter"){
+    // However winter was switched on, this season's invitation is answered.
+    answerInvite(); showWinterInvite(false);
+    if(themeReady && prev!=="winter"){ Tama.set("celebrate"); Tama.say(t("legacy.winter_on"),3600); }
+  }
+}
 // "system" removes the explicit override entirely, letting index.html's own
 // `@media(prefers-color-scheme:dark)` rule decide — see settings.svelte.ts's
 // header doc for why this (and applyTheme above) persist via localStorage
 // rather than a new Rust settings file.
 function applyThemeMode(mode){
-  if(mode==="system"){ document.documentElement.removeAttribute("data-theme"); readTheme(); saveSettings({themeMode:"system"}); }
+  if(mode==="system"){ const was=isWinter(); document.documentElement.removeAttribute("data-theme"); readTheme(); saveSettings({themeMode:"system"}); winterSnow.setEnabled(false); if(was) dressTama(); }
   else applyTheme(mode);
+  themeReady=true;
+}
+// ── The Christmas invitation (see season.ts for the dates) ──────────────────
+// Tama asks once per season, from a bubble above her nook, and never switches
+// the theme by herself. The bubble sits below modal scrims and waits.
+function showWinterInvite(on){ $("#winterInvite").hidden=!on; }
+$("#winterYes").addEventListener("click",()=>applyThemeMode("winter"));
+$("#winterNo").addEventListener("click",()=>{ answerInvite(); showWinterInvite(false); });
+// Re-checked on focus and hourly: GitCat can stay open across either end of the
+// season. loadSettings() already maps an expired winter to the previous theme.
+function checkSeason(){
+  if(!christmasSeason() && isWinter()) applyThemeMode(loadSettings().themeMode);
+  showWinterInvite(shouldInvite() && !isWinter() && !document.body.classList.contains("tama-off") && !document.body.classList.contains("diff-only"));
 }
 // The detail panel's edge, as one attribute on the document root — the same
 // route applyTheme uses, so the shell's layout stays entirely in CSS (see
@@ -2703,11 +2746,7 @@ function refKindLabel(kind){ return kind==="head"?"current":kind==="remote"?"rem
 // A pure CSS toggle rather than touching every Tama.say()/warn()/event()
 // call site (500+ across the codebase, per an earlier audit) means this
 // setting needs zero wiring beyond this one function and one CSS rule.
-function setTamaEnabled(v){ document.body.classList.toggle("tama-off",!v); }
-$("#themeBtn").addEventListener("click",()=>{
-  const cur=document.documentElement.getAttribute("data-theme")||(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light");
-  applyTheme(cur==="dark"?"light":"dark");
-});
+function setTamaEnabled(v){ document.body.classList.toggle("tama-off",!v); checkSeason(); }
 // painted-Tama celebration popover
 let cheerT=null;
 function cheer(msg,img: string|null=null){ $("#tamaCheerTxt").innerHTML=msg; $("#tamaCheerImg").src=img||tamaPose("happy"); const c=$("#tamaCheer"); c.classList.add("show");
@@ -4138,6 +4177,8 @@ setGraphLabelPriority(loadSettings().graphLabelPriority);
 setGraphLabelLayout(loadSettings().graphLabelLayout);
 applyDetailPlacement(loadSettings().detailPanelPlacement);
 setTamaEnabled(loadSettings().tamaEnabled);
+window.addEventListener("focus",checkSeason);
+setInterval(checkSeason,3600000);
 // PER-47: re-apply a persisted Tama skin at boot. Fire-and-forget + self-gates
 // on IN_TAURI internally; if the skin's plugin was removed/disabled or its load
 // fails, it stays silently on the built-in poses (a decorative skin is never

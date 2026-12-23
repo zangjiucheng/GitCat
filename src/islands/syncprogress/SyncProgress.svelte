@@ -1,6 +1,6 @@
 <script lang="ts">
   import { syncProgressCtrl } from "./syncprogress.svelte.ts";
-  import * as bridge from "../../legacy/bridge";
+  import { tamaImg } from "../../tama/outfit.svelte.ts";
   import { t } from "@/i18n/i18n.svelte.ts";
 
   let logEl: HTMLElement | undefined = $state();
@@ -20,7 +20,7 @@
 <div class="scrim" class:on={syncProgressCtrl.open}>
   <div class="modal syncprogress">
     <div class="modal-head">
-      <div class="modal-tama"><img class="tama-pic" src={bridge.TAMA_IMG.thinking} alt="Tama, working" /></div>
+      <div class="modal-tama"><img class="tama-pic" src={tamaImg("thinking")} alt="Tama, working" /></div>
       <div>
         <h3>{syncProgressCtrl.title || t("syncprogress.title")}</h3>
         <p>{t("syncprogress.body")}</p>

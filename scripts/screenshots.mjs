@@ -108,15 +108,10 @@ try {
   await page.keyboard.press("Enter");
   await sleep(1000);
   await shot(page, "settings");
+  await page.locator("#appearanceSelect").selectOption("light");
   await page.keyboard.press("Escape");
-  await sleep(400);
-
-  const themeBtn = page.locator("#themeBtn");
-  if (await themeBtn.count()) {
-    await themeBtn.click();
-    await sleep(1200);
-    await shot(page, "graph-light");
-  }
+  await sleep(1200);
+  await shot(page, "graph-light");
 
   // ── one fresh context per non-English locale ─────────────────────────────────
   // A fresh context each time, not a language switch inside the existing one:

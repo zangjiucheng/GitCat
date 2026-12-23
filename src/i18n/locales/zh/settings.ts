@@ -41,6 +41,7 @@ export default {
   theme_system: "跟随系统",
   theme_light: "浅色",
   theme_dark: "深色",
+  theme_winter: "圣诞 🎄",
 
   // 提交图
   graph: "提交图",

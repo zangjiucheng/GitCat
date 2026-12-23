@@ -41,6 +41,7 @@ export default {
   theme_system: "시스템 설정 따르기",
   theme_light: "밝게",
   theme_dark: "어둡게",
+  theme_winter: "크리스마스 🎄",
 
   // 그래프
   graph: "그래프",

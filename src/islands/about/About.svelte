@@ -10,7 +10,7 @@
   // unmounting is free.
   import { aboutCtrl } from "./about.svelte.ts";
   import { updaterCtrl } from "../updater/updater.svelte.ts";
-  import * as bridge from "../../legacy/bridge";
+  import { tamaImg } from "../../tama/outfit.svelte.ts";
   import { t } from "@/i18n/i18n.svelte.ts";
   import Link from "@lucide/svelte/icons/link";
   import { keymap } from "@/keymap/registry.ts";
@@ -53,7 +53,7 @@
         <span class="about-sparkle s1">&#10022;</span>
         <span class="about-sparkle s2">&#10022;</span>
         <span class="about-sparkle s3">&#10022;</span>
-        <img class="about-tama" src={bridge.TAMA_IMG.happy} alt={t("about.tama_alt")} />
+        <img class="about-tama" src={tamaImg("happy")} alt={t("about.tama_alt")} />
       </div>
 
       {#if aboutCtrl.loading}

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { plumbing } from "./plumbing.svelte.ts";
   import * as bridge from "../../legacy/bridge";
+  import { tamaImg } from "../../tama/outfit.svelte.ts";
   import { t } from "@/i18n/i18n.svelte.ts";
 
   let revInput = $state("");
@@ -52,7 +53,7 @@
 <div class="scrim" class:on={plumbing.open}>
   <div class="modal plumbing">
     <div class="modal-head">
-      <div class="modal-tama"><img class="tama-pic" src={bridge.TAMA_IMG.curious} alt={t("plumbing.tama_alt")} /></div>
+      <div class="modal-tama"><img class="tama-pic" src={tamaImg("curious")} alt={t("plumbing.tama_alt")} /></div>
       <div>
         <h3>{t("plumbing.title")}</h3>
         <p>{t("plumbing.subtitle")}</p>

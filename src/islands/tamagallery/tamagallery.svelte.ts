@@ -12,6 +12,7 @@
 // no visible button hints this exists anywhere in the UI.
 
 import * as bridge from "../../legacy/bridge";
+import { tamaImg } from "../../tama/outfit.svelte.ts";
 
 export type PoseCard = { key: string; label: string; previewState: string };
 
@@ -41,7 +42,7 @@ export const POSES: PoseCard[] = [
 // plugin skin (PER-47) shows here too, with the built-in painted art as the
 // always-present fallback. This is the de-dupe: no separate TAMA_IMG read path.
 export function poseImg(key: string): string {
-  return (bridge.tamaPose as (key: string) => string)(key) ?? "";
+  return tamaImg(key);
 }
 
 class TamaGalleryState {

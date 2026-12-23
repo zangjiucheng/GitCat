@@ -509,7 +509,10 @@ function buildActions(withSwitcher: boolean): ActionItem[] {
     id: "toggle-theme",
     label: t("cmdk.toggle_theme"),
     hint: t("cmdk.toggle_theme_h"),
-    run: () => document.getElementById("themeBtn")?.dispatchEvent(new MouseEvent("click")),
+    run: () => {
+      settingsCtrl.show(bridge.CUR_REPO as unknown as string);
+      settingsCtrl.focusAppearance();
+    },
   },
   {
     type: "action",

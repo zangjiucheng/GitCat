@@ -27,7 +27,7 @@ export default {
   push: "Push",
   push_to: "Push to…",
   refresh: "Refresh",
-  toggle_theme: "Toggle Theme",
+  toggle_theme: "Change Appearance…",
   cmdk: "Command Palette…",
   code_search: "Search Code…",
   pickaxe_search: "Search Commit Content…",

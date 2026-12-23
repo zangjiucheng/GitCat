@@ -1,7 +1,7 @@
 <script lang="ts">
   import { multimergeCtrl } from "./multimerge.svelte.ts";
   import type { MultiMergeMode, MultiMergeStrategy } from "./multimerge.svelte.ts";
-  import * as bridge from "../../legacy/bridge";
+  import { tamaImg } from "../../tama/outfit.svelte.ts";
   import { t } from "@/i18n/i18n.svelte.ts";
 
   function onKeydown(e: KeyboardEvent) {
@@ -17,7 +17,7 @@
 <div class="scrim" class:on={multimergeCtrl.open}>
   <div class="modal multimerge">
     <div class="modal-head">
-      <div class="modal-tama"><img class="tama-pic" src={bridge.TAMA_IMG.alarm} alt={t("multimerge.tama_alt")} /></div>
+      <div class="modal-tama"><img class="tama-pic" src={tamaImg("alarm")} alt={t("multimerge.tama_alt")} /></div>
       <div>
         <h3>{t("multimerge.title")}</h3>
         <p>{t("multimerge.subtitle")}</p>

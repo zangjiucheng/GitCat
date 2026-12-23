@@ -486,6 +486,36 @@ describe("setThemeMode / setCherryPickRecordOriginDefault / setAutoCheckUpdates 
     expect(bridge.applyThemeMode).toHaveBeenCalledWith("light");
   });
 
+  it("setThemeMode('winter') applies via bridge (Tama notice lives in legacy applyTheme)", () => {
+    settingsCtrl.setThemeMode("winter");
+
+    expect(settingsCtrl.themeMode).toBe("winter");
+    expect(bridge.applyThemeMode).toHaveBeenCalledWith("winter");
+    // No duplicate notice here: applyTheme notices once, boot-suppressed.
+    expect(bridge.tama.say).not.toHaveBeenCalled();
+  });
+
+  it("loadSettings keeps winter in season and restores the replaced theme afterwards", async () => {
+    const { loadSettings } = await import("./settings.svelte.ts");
+    localStorage.setItem("gitcat.settings", JSON.stringify({ themeMode: "winter" }));
+    localStorage.setItem("gitcat.winter", JSON.stringify({ previous: "light" }));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(2027, 0, 15, 12));
+      expect(loadSettings().themeMode).toBe("winter");
+      vi.setSystemTime(new Date(2027, 0, 16, 12));
+      expect(loadSettings().themeMode).toBe("light");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("loadSettings rejects an unknown persisted themeMode", async () => {
+    const { loadSettings } = await import("./settings.svelte.ts");
+    localStorage.setItem("gitcat.settings", JSON.stringify({ themeMode: "neon" }));
+    expect(loadSettings().themeMode).toBe("dark");
+  });
+
   it("setCherryPickRecordOriginDefault updates state and persists directly (no bridge call)", () => {
     settingsCtrl.setCherryPickRecordOriginDefault(true);
 

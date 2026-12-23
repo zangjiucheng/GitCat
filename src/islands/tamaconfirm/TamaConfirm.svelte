@@ -1,11 +1,9 @@
 <script lang="ts">
   import { tamaConfirmCtrl } from "./tamaconfirm.svelte.ts";
-  import * as bridge from "../../legacy/bridge";
+  import { tamaImg } from "../../tama/outfit.svelte.ts";
 
   // Tama's face matches the tone: alarmed for a warning/danger, curious for info.
-  const face = $derived(
-    tamaConfirmCtrl.kind === "info" ? bridge.TAMA_IMG.curious : bridge.TAMA_IMG.alarm,
-  );
+  const face = $derived(tamaImg(tamaConfirmCtrl.kind === "info" ? "curious" : "alarm"));
 
   function onKeydown(e: KeyboardEvent) {
     if (!tamaConfirmCtrl.open) return;

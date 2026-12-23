@@ -41,6 +41,7 @@ export default {
   theme_system: "Match system",
   theme_light: "Light",
   theme_dark: "Dark",
+  theme_winter: "Christmas 🎄",
 
   // Graph
   graph: "Graph",

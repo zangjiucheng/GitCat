@@ -17,7 +17,7 @@ export default {
   refresh_tip: "刷新:与磁盘上的仓库重新同步",
   undo: "撤销",
   undo_tip: "全局撤销:Safety Manager({undoKey})",
-  theme_tip: "切换主题",
+  settings_tip: "设置",
   loading_repo: "正在加载仓库…",
   loading: "加载中…",
 };

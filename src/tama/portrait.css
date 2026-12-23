@@ -4,6 +4,7 @@
 .tama-figure[data-ready]{background:none;cursor:grab;touch-action:none}
 .tama-figure[data-ready]:active{cursor:grabbing}
 #tamaNook{width:78px}
+:root[data-theme="winter"] .tama-figure:not([data-ready]){background-image:url("./portrait-winter.webp")}
 .tama-model .sprite-wrap{will-change:auto;animation:none!important;transition:none}
 .tama-model .sprite-wrap> :is(.sprite,.spark,.zz),.tama-model .tama-hero-img{display:none;animation:none!important}
 .tama-model .about-tama{animation:none!important}

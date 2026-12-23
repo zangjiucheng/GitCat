@@ -131,7 +131,7 @@ pub fn build(app: &AppHandle<Wry>, labels: &HashMap<String, String>) -> tauri::R
     let edit_menu = SubmenuBuilder::new(app, lb("sub.edit", "Edit")).cut().copy().paste().separator().select_all().build()?;
 
     let view_menu = {
-        let toggle_theme = MenuItemBuilder::with_id("toggle-theme", lb("toggle-theme", "Toggle Theme")).build(app)?;
+        let toggle_theme = MenuItemBuilder::with_id("toggle-theme", lb("toggle-theme", "Change Appearance…")).build(app)?;
         // No accelerator: ⌘K already works via the existing JS keydown
         // listener (see cmdk.svelte.ts) — this is a mouse-clickable way to
         // find the palette, not a second binding for the same shortcut.

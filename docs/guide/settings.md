@@ -9,7 +9,7 @@ Open with `⌘,` or **Tools ▸ Settings…**.
 ### General
 
 - **Language** — English, 中文 or 한국어; applies immediately.
-- **Appearance** — theme: match system, light or dark.
+- **Appearance** — theme: match system, light or dark. From 10 December to 15 January there is also **Christmas**, with snowfall, lights and a hat for Tama. She offers it once per season, and your previous theme returns when the season ends.
 - **Graph** — show all tags on a commit; tags or branches first in a crowded gutter; the [detail panel](/guide/commit-graph#selecting-a-commit) on the **right** (default) or **bottom**.
 - **Cherry-pick** — record origin (`-x`) by default.
 - **Updates** — check now, check on launch, and the nightly channel.

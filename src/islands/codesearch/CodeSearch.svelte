@@ -1,6 +1,7 @@
 <script lang="ts">
   import { codeSearchCtrl } from "./codesearch.svelte.ts";
   import * as bridge from "../../legacy/bridge";
+  import { tamaImg } from "../../tama/outfit.svelte.ts";
   import { t } from "@/i18n/i18n.svelte.ts";
   import { isTextInputFocused } from "../vimnav/vimnav.svelte.ts";
   import Eye from "@lucide/svelte/icons/eye";
@@ -45,7 +46,7 @@
 <div class="scrim" class:on={codeSearchCtrl.open}>
   <div class="modal codesearch">
     <div class="modal-head">
-      <div class="modal-tama"><img class="tama-pic" src={bridge.TAMA_IMG.curious} alt="Tama, curious" /></div>
+      <div class="modal-tama"><img class="tama-pic" src={tamaImg("curious")} alt="Tama, curious" /></div>
       <div>
         <h3>{t("codesearch.title")}</h3>
         <p>{t("codesearch.subtitle")}</p>

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { mainlinePickerCtrl } from "./mainlinepicker.svelte.ts";
-  import * as bridge from "../../legacy/bridge";
+  import { tamaImg } from "../../tama/outfit.svelte.ts";
   import { t } from "@/i18n/i18n.svelte.ts";
 
   // Parent 1 is the branch the merge was made ON (merged into); parent 2 is the
@@ -21,7 +21,7 @@
 <div class="scrim" class:on={mainlinePickerCtrl.open}>
   <div class="modal mainline">
     <div class="modal-head">
-      <div class="modal-tama"><img class="tama-pic" src={bridge.TAMA_IMG.curious} alt={t("mainlinepicker.tama_alt")} /></div>
+      <div class="modal-tama"><img class="tama-pic" src={tamaImg("curious")} alt={t("mainlinepicker.tama_alt")} /></div>
       <div>
         <h3>{t("mainlinepicker.title")}</h3>
         <p>
