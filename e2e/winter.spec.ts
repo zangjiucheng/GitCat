@@ -36,8 +36,9 @@ test("Tama offers Christmas once, and Settings switches Appearance cleanly witho
   await page.reload();
   await skipSetup(page);
   expect(await theme(page)).toBe("winter");
-  await page.keyboard.press("Meta+k");
-  await page.keyboard.type("appearance");
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(page.locator("#cmdkInput")).toBeFocused();
+  await page.locator("#cmdkInput").fill("Change Appearance");
   await page.keyboard.press("Enter");
   const appearance = page.locator("#appearanceSelect");
   await expect(appearance).toBeVisible();
